@@ -1,0 +1,211 @@
+# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/index.py
+import json
+from typing import Any
+
+from storage import append_log, ensure_base_secrets
+from yandex_oauth import (
+    handle_oauth_authorize,
+    handle_oauth_authorize_post,
+    handle_oauth_token,
+    handle_settings,
+    parse_request_payload,
+    unpack_token,
+)
+from yandex_ui_api import handle_action, handle_discovery, handle_query, handle_unlink
+
+
+def _extract_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _resolve_trigger(event: dict[str, Any], body_data: dict[str, Any]) -> str:
+    for src in (body_data, event):
+        if isinstance(src, dict):
+            val = str(src.get("trigger") or src.get("request_type") or "").strip().lower()
+            if val in ("cron",):
+                return val
+
+    messages = event.get("messages")
+    if isinstance(messages, list):
+        for msg in messages:
+            m = _extract_dict(msg)
+            if not m:
+                continue
+            details = _extract_dict(m.get("details"))
+            meta = _extract_dict(m.get("event_metadata"))
+            event_type = str(meta.get("event_type") or "")
+            if (
+                "timer_message" in details
+                or event_type.endswith("TimerTrigger")
+                or event_type.endswith("TimerMessage")
+            ):
+                return "cron"
+
+    return ""
+
+
+def _extract_bearer_token(event: dict[str, Any]) -> str:
+    headers = event.get("headers") or {}
+    if not isinstance(headers, dict):
+        return ""
+    low = {str(k).lower(): v for k, v in headers.items()}
+    auth = str(low.get("authorization") or "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return auth.strip()
+
+
+def _format_response(data: dict[str, Any], raw_mode: bool, status_code: int = 200) -> dict[str, Any]:
+    if raw_mode:
+        return data
+    return {
+        "statusCode": status_code,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(data, ensure_ascii=False),
+    }
+
+
+def _dispatch_smart_home_request(
+    req_type: str,
+    event: dict[str, Any],
+    payload: dict[str, Any],
+    context: Any = None,
+    raw_mode: bool = False,
+) -> dict[str, Any]:
+    token = _extract_bearer_token(event)
+    if not token and isinstance(payload, dict):
+        p_headers = payload.get("headers") or {}
+        if isinstance(p_headers, dict):
+            auth = str(p_headers.get("authorization") or p_headers.get("Authorization") or "")
+            token = auth[7:].strip() if auth.lower().startswith("bearer ") else auth.strip()
+
+    req_headers = {
+        str(k).lower(): v
+        for k, v in ((event.get("headers") or {}) if isinstance(event.get("headers"), dict) else {}).items()
+    }
+    if isinstance(payload.get("headers"), dict):
+        for k, v in payload["headers"].items():
+            req_headers.setdefault(str(k).lower(), v)
+    request_id = str(
+        req_headers.get("x-request-id") or req_headers.get("request_id") or payload.get("request_id") or ""
+    )
+
+    session = unpack_token(token)
+    if not session or not session.get("user_id"):
+        append_log(
+            "anonymous",
+            "uya_unauthorized",
+            {"req_type": req_type, "request_id": request_id},
+            level="debug",
+        )
+        return _format_response(
+            {"request_id": request_id, "error": "unauthorized"},
+            raw_mode=raw_mode,
+            status_code=401,
+        )
+
+    user_id = str(session["user_id"])
+    append_log(
+        user_id,
+        f"uya_request_{req_type}",
+        {"request_id": request_id, "payload": payload},
+        level="debug",
+    )
+
+    if req_type == "discovery":
+        res = handle_discovery(user_id=user_id, request_id=request_id, session=session)
+    elif req_type == "query":
+        res = handle_query(user_id=user_id, request_id=request_id, payload=payload, session=session)
+    elif req_type == "action":
+        res = handle_action(user_id=user_id, request_id=request_id, payload=payload, session=session)
+    elif req_type == "unlink":
+        res = handle_unlink(user_id=user_id, request_id=request_id)
+    else:
+        return _format_response({"request_id": request_id, "error": "not_found"}, raw_mode=raw_mode, status_code=404)
+
+    append_log(
+        user_id,
+        f"uya_response_{req_type}",
+        {"request_id": request_id, "response": res},
+        level="debug",
+    )
+    return _format_response(res, raw_mode=raw_mode, status_code=200)
+
+
+def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+    if not isinstance(event, dict):
+        return {
+            "statusCode": 400,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"error": "invalid_event"}),
+        }
+
+    ensure_base_secrets()
+
+    path = str(event.get("path") or event.get("url") or "/")
+    method = str(event.get("httpMethod") or "GET").upper()
+
+    if path.startswith("/settings"):
+        return handle_settings(event)
+
+    if path.startswith("/oauth/authorize"):
+        if method == "POST":
+            return handle_oauth_authorize_post(event)
+        return handle_oauth_authorize(event)
+
+    if path.startswith("/oauth/token"):
+        return handle_oauth_token(event)
+
+    parsed_body, body_ok = parse_request_payload(event, allow_form_qs=False)
+    if not body_ok or parsed_body is None:
+        return {
+            "statusCode": 400,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"error": "invalid_json"}),
+        }
+
+    trig = _resolve_trigger(event, parsed_body)
+    if trig == "cron":
+        append_log("system", "cron_stub_triggered", {}, level="debug")
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"ok": True, "mode": "stub_cron"}, ensure_ascii=False),
+        }
+
+    if path == "/v1.0" and method == "GET":
+        append_log("system", "uya_ping", {"path": path}, level="debug")
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"status": "ok"}),
+        }
+
+    req_type = str(event.get("request_type") or parsed_body.get("request_type") or "").strip().lower()
+    if req_type in ("discovery", "query", "action", "unlink"):
+        return _dispatch_smart_home_request(req_type, event, parsed_body, context, raw_mode=True)
+
+    if path.startswith("/v1.0/"):
+        if path.endswith("/user/devices") and method == "GET":
+            return _dispatch_smart_home_request("discovery", event, parsed_body, context, raw_mode=False)
+        if path.endswith("/user/devices/query") and method == "POST":
+            return _dispatch_smart_home_request("query", event, parsed_body, context, raw_mode=False)
+        if path.endswith("/user/devices/action") and method == "POST":
+            return _dispatch_smart_home_request("action", event, parsed_body, context, raw_mode=False)
+        if path.endswith("/user/unlink") and method == "POST":
+            return _dispatch_smart_home_request("unlink", event, parsed_body, context, raw_mode=False)
+
+    return {
+        "statusCode": 404,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps({"error": "not_found"}),
+    }
+# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/index.py | smart-ic entrypoint with UYA contracts, OAuth, and debug logging

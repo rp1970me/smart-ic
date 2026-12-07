@@ -1,0 +1,101 @@
+# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/smart-ic-api-gw.yaml
+openapi: 3.0.0
+info:
+  title: Smart-IC Yandex Smart Home Bridge
+  version: 1.0.0
+
+x-yc-apigateway:
+  variables:
+    FUNC_ID:
+      default: d4ensdk8cb5f84c9p6b8
+    SA_ID:
+      default: aje6m6konlco7q2m81so
+
+paths:
+  /v1.0/{proxy+}:
+    x-yc-apigateway-any-method:
+      parameters:
+        - name: proxy
+          in: path
+          required: true
+          schema:
+            type: string
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+
+  /v1.0:
+    get:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+
+  /oauth/authorize:
+    get:
+      parameters:
+        - name: redirect_uri
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+    post:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+
+  /oauth/token:
+    post:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+
+  /settings:
+    get:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+    post:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/smart-ic-api-gw.yaml | initial API Gateway OpenAPI spec for smart-ic
