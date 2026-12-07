@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261207T1700Z-8c3e1a47 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -32,16 +32,19 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "id": dev_id,
                 "name": str(dev.get("device_name") or f"AC {dev_id[:6]}").strip(),
                 "type": "devices.types.thermostat.ac",
+                "status_info": {
+                    "reportable": False,
+                },
                 "capabilities": [
                     {
                         "type": "devices.capabilities.on_off",
                         "retrievable": True,
-                        "reportable": True,
+                        "reportable": False,
                     },
                     {
                         "type": "devices.capabilities.range",
                         "retrievable": True,
-                        "reportable": True,
+                        "reportable": False,
                         "parameters": {
                             "instance": "temperature",
                             "unit": "unit.temperature.celsius",
@@ -51,7 +54,7 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     {
                         "type": "devices.capabilities.mode",
                         "retrievable": True,
-                        "reportable": True,
+                        "reportable": False,
                         "parameters": {
                             "instance": "thermostat",
                             "modes": [
@@ -60,26 +63,18 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                             ],
                         },
                     },
-                    {
-                        "type": "devices.capabilities.toggle",
-                        "retrievable": True,
-                        "reportable": True,
-                        "parameters": {
-                            "instance": "pause",
-                        },
-                    },
                 ],
                 "properties": [
                     {
                         "type": "devices.properties.float",
                         "retrievable": True,
-                        "reportable": True,
+                        "reportable": False,
                         "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"},
                     },
                     {
                         "type": "devices.properties.float",
                         "retrievable": True,
-                        "reportable": True,
+                        "reportable": False,
                         "parameters": {"instance": "humidity", "unit": "unit.percent"},
                     },
                 ],
@@ -138,7 +133,6 @@ def handle_query(
         target_temp = dev.get("target_temp_c")
         if not _is_valid_number(target_temp):
             target_temp = 24.0
-        vacation = bool(dev.get("vacation_mode", False))
 
         caps: list[dict[str, Any]] = [
             {"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": is_on}},
@@ -149,10 +143,6 @@ def handle_query(
             {
                 "type": "devices.capabilities.mode",
                 "state": {"instance": "thermostat", "value": thermostat_mode},
-            },
-            {
-                "type": "devices.capabilities.toggle",
-                "state": {"instance": "pause", "value": vacation},
             },
         ]
 
@@ -236,10 +226,6 @@ def handle_action(
                 mode_val = str(val or "").strip().lower()
                 if mode_val in ("heat", "cool"):
                     dev["season_mode"] = "summer" if mode_val == "cool" else "winter"
-            elif cap_type == "devices.capabilities.toggle" and instance == "pause":
-                dev["vacation_mode"] = bool(val)
-                if dev["vacation_mode"]:
-                    dev["assumed_is_on"] = False
 
         saved = upsert_ic_device(user_id, dev, wait_timeout=1.5)
         action_res = {"status": "DONE"} if saved else {"status": "ERROR", "error_code": "INTERNAL_ERROR"}
@@ -275,4 +261,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/yandex_ui_api.py | Yandex Smart Home discovery, query, action, unlink handlers for smart-ic
+# BUILD_END: bld-20261207T1700Z-8c3e1a47 | src/yandex_ui_api.py | remove toggle:pause and set reportable=False with status_info
