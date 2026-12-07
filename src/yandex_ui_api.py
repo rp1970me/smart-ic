@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1752Z-4a9b2c10 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261207T1801Z-7e4d9a12 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -31,7 +31,7 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "id": dev_id,
                 "name": str(dev.get("device_name") or f"AC {dev_id[:6]}").strip(),
-                "type": "devices.types.thermostat.ac",
+                "type": "devices.types.thermostat",
                 "capabilities": [
                     {
                         "type": "devices.capabilities.on_off",
@@ -203,4 +203,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261207T1752Z-4a9b2c10 | src/yandex_ui_api.py | minimal device card: on_off and temperature property only
+# BUILD_END: bld-20261207T1801Z-7e4d9a12 | src/yandex_ui_api.py | test devices.types.thermostat with minimal on_off and temperature
