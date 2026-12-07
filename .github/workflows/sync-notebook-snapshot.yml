@@ -1,0 +1,124 @@
+# FILE_BUILD: bld-20261207T1200Z-a1c4e910 | .github/workflows/sync-notebook-snapshot.yml
+name: Sync Notebook Snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests_confirmed:
+        description: "Confirm tests passed before marking verified release (yes/no)"
+        required: true
+        default: "yes"
+      release_tag:
+        description: "Optional release tag or note"
+        required: false
+        default: "verified-release"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Build notebook release snapshot with source code, YAML and DDL
+        env:
+          TESTS_CONFIRMED: ${{ inputs.tests_confirmed }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/notebook-snapshot
+
+          python3 - <<'PY' > dist/notebook-snapshot/notebook_release_snapshot.md
+          import datetime
+          import os
+          import pathlib
+          import re
+
+          repo_url = os.environ.get("REPO_URL", "").strip()
+          ref_name = os.environ.get("REF_NAME", "main").strip()
+          sha = os.environ.get("COMMIT_SHA", "").strip()
+          short_sha = sha[:7] if sha else "unknown"
+          run_ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
+          tests_confirmed = os.environ.get("TESTS_CONFIRMED", "yes").strip()
+          release_tag = os.environ.get("RELEASE_TAG", "verified-release").strip()
+
+          skip_parts = {".git", "dist", "__pycache__", ".venv", "venv", "node_modules"}
+          include_exts = {".py", ".yml", ".yaml", ".yql", ".sql", ".ps1", ".txt"}
+          max_bytes = 300_000
+
+          root = pathlib.Path(".")
+          all_files = []
+          code_files = []
+
+          for p in sorted(root.rglob("*")):
+              if not p.is_file():
+                  continue
+              if any(part in skip_parts for part in p.parts):
+                  continue
+              rel = p.as_posix()
+              all_files.append((rel, p))
+              if p.suffix.lower() in include_exts:
+                  code_files.append((rel, p))
+
+          max_build = "не найден"
+          build_pattern = re.compile(r"#\s*(?:FILE_BUILD|BUILD_END):\s*([^\s|]+)")
+          found_builds = []
+          for _, p in code_files:
+              try:
+                  txt = p.read_text(encoding="utf-8", errors="replace")
+                  found_builds.extend(build_pattern.findall(txt))
+              except Exception:
+                  pass
+          if found_builds:
+              max_build = sorted(found_builds)[-1]
+
+          tests_label = "пройдены" if tests_confirmed.lower() in ("yes", "true", "1") else "не подтверждены"
+
+          print("# Проверенный снапшот релиза smart-ic\n")
+          print(f"- **Репозиторий:** {repo_url} (ветка `{ref_name}`)")
+          print(f"- **Коммит:** `{sha}` (`{short_sha}`)")
+          print(f"- **Метка запуска (UTC):** `{run_ts}`")
+          print(f"- **Максимальный FILE_BUILD / BUILD_END в коде:** `{max_build}`")
+          print(f"- **Метка релиза:** {release_tag}")
+          print(f"- **Подтверждение тестов:** {tests_label} (`tests_confirmed={tests_confirmed}`)\n")
+
+          print("## Файлы в репозитории")
+          for rel, _ in all_files:
+              print(f"- `{rel}`")
+
+          print("\n## Исходный код, YAML и DDL\n")
+          for rel, p in code_files:
+              size = p.stat().st_size
+              if size > max_bytes:
+                  print(f"### `{rel}`\n*(пропущен файл крупнее {max_bytes} байт: {size} байт)*\n")
+                  continue
+              content = p.read_text(encoding="utf-8", errors="replace").rstrip("\n")
+              ext = p.suffix.lstrip(".").lower()
+              fence = (
+                  "yaml" if ext in ("yml", "yaml")
+                  else "python" if ext == "py"
+                  else "sql" if ext in ("yql", "sql")
+                  else "powershell" if ext == "ps1"
+                  else ""
+              )
+              print(f"### `{rel}`\n```{fence}\n{content}\n```\n")
+          PY
+
+          ls -lh dist/notebook-snapshot/notebook_release_snapshot.md
+
+      - name: Upload notebook snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notebook-release-snapshot
+          path: dist/notebook-snapshot/notebook_release_snapshot.md
+          if-no-files-found: error
+# BUILD_END: bld-20261207T1200Z-a1c4e910 | .github/workflows/sync-notebook-snapshot.yml | initial snapshot workflow

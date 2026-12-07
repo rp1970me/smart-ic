@@ -1,0 +1,114 @@
+# FILE_BUILD: bld-20261207T1200Z-a1c4e910 | .github/workflows/deploy.yml
+name: Deploy smart-ic Cloud Function
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Validate Python syntax
+        run: |
+          if ls src/*.py >/dev/null 2>&1; then
+            python3 -m py_compile src/*.py
+          else
+            echo "No Python files in src/ yet, skipping py_compile."
+          fi
+
+      - name: Check deployment secrets
+        id: check_secrets
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          YC_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
+        run: |
+          if [ -z "$YC_SA_JSON_CREDENTIALS" ] || [ -z "$YC_FUNCTION_ID" ]; then
+            echo "ready=false" >> $GITHUB_OUTPUT
+            echo "Cloud Function secrets are not configured yet; skipping deploy."
+          else
+            echo "ready=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Install Yandex Cloud CLI
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -a
+          echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
+
+      - name: Configure yc CLI credentials
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+        run: |
+          echo "$YC_SA_JSON_CREDENTIALS" > sa-key.json
+          yc config profile create sa-profile
+          yc config set service-account-key sa-key.json
+          yc config set folder-id b1g88rv7jp85gi8nease
+          rm -f sa-key.json
+
+      - name: Deploy Cloud Function
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          YC_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
+        run: |
+          yc serverless function version list \
+            --function-id "$YC_FUNCTION_ID" \
+            --format json > versions.json
+
+          python3 - << 'EOF'
+          import json, subprocess, os
+
+          with open("versions.json", encoding="utf-8") as f:
+              versions = json.load(f)
+
+          if not isinstance(versions, list):
+              versions = []
+
+          func_id = os.environ["YC_FUNCTION_ID"]
+
+          latest_with_sa = next(
+              (v for v in versions if isinstance(v, dict) and "$latest" in (v.get("tags") or []) and v.get("service_account_id")),
+              None,
+          )
+          prev = latest_with_sa or next(
+              (v for v in versions if isinstance(v, dict) and v.get("service_account_id")),
+              None,
+          )
+          if not prev:
+              raise RuntimeError("No previous version with service_account_id found!")
+
+          sa_id = prev["service_account_id"]
+          env_dict = prev.get("environment") or {}
+          mem_bytes = int((prev.get("resources") or {}).get("memory", 268435456))
+          mem_mb = f"{max(128, mem_bytes // (1024 * 1024))}m"
+          timeout = prev.get("execution_timeout") or "30s"
+
+          cmd = [
+              "yc", "serverless", "function", "version", "create",
+              "--function-id", func_id,
+              "--runtime", "python312",
+              "--entrypoint", "index.handler",
+              "--memory", mem_mb,
+              "--execution-timeout", timeout,
+              "--service-account-id", sa_id,
+              "--source-path", "./src",
+          ]
+
+          if isinstance(env_dict, dict) and env_dict:
+              env_str = ",".join(f"{k}={v}" for k, v in env_dict.items())
+              cmd.extend(["--environment", env_str])
+
+          subprocess.run(cmd, check=True)
+          EOF
+          rm -f versions.json
+# BUILD_END: bld-20261207T1200Z-a1c4e910 | .github/workflows/deploy.yml | initial deploy workflow with safe secret guard

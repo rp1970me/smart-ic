@@ -1,0 +1,26 @@
+# FILE_BUILD: bld-20261207T1200Z-a1c4e910 | .gitignore
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+
+# Local dumps & artifacts
+dumps/
+dist/
+*.zip
+
+# Secrets & local configs
+.env
+.env.*
+sa-key.json
+*credentials*.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# BUILD_END: bld-20261207T1200Z-a1c4e910 | .gitignore | initial repo ignore rules

@@ -1,0 +1,13 @@
+# FILE_BUILD: bld-20261207T1200Z-a1c4e910 | .gitattributes
+* text=auto eol=lf
+
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.yql text eol=lf
+*.sql text eol=lf
+*.ps1 text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+# BUILD_END: bld-20261207T1200Z-a1c4e910 | .gitattributes | enforce LF line endings
