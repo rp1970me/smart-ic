@@ -1,0 +1,243 @@
+# FILE_BUILD: bld-20261207T1405Z-9b4e1d2a | src/tuya_client.py
+import hashlib
+import hmac
+import json
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+from config import TUYA_API_BASE, TUYA_CLIENT_ID, TUYA_SECRET
+from storage import append_log, get_secret
+
+_TUYA_TOKEN_LOCK = threading.Lock()
+_TUYA_TOKEN_CACHE: dict[str, Any] = {"token": "", "expires_at": 0.0}
+
+
+def _tuya_creds() -> tuple[str, str, str]:
+    api_base = get_secret("tuya", "api_base", TUYA_API_BASE).rstrip("/")
+    client_id = get_secret("tuya", "client_id", TUYA_CLIENT_ID).strip()
+    client_secret = get_secret("tuya", "client_secret", TUYA_SECRET)
+    return api_base or "https://openapi.tuyaeu.com", client_id, client_secret
+
+
+def _http_json(
+    url: str,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: dict[str, Any] | None = None,
+    timeout: float = 4.0,
+) -> tuple[int, Any]:
+    req_headers = {"Accept": "application/json", **(headers or {})}
+    data_bytes = None
+    if body is not None:
+        req_headers.setdefault("Content-Type", "application/json")
+        data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data_bytes, headers=req_headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        try:
+            parsed = json.loads(raw) if raw.strip() else {"error": raw}
+        except Exception:
+            parsed = {"error": raw or str(exc)}
+        return exc.code, parsed
+    except Exception as exc:
+        return 0, {"error": str(exc)}
+
+
+def _tuya_sign(
+    client_id: str,
+    client_secret: str,
+    method: str,
+    path_with_query: str,
+    body_str: str,
+    access_token: str = "",
+) -> dict[str, str]:
+    t = str(int(time.time() * 1000))
+    content_hash = hashlib.sha256(body_str.encode("utf-8")).hexdigest()
+    string_to_sign = f"{method.upper()}\n{content_hash}\n\n{path_with_query}"
+    sign_str = f"{client_id}{access_token}{t}{string_to_sign}"
+    sign = hmac.new(
+        client_secret.encode("utf-8"),
+        sign_str.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest().upper()
+    headers = {
+        "client_id": client_id,
+        "sign": sign,
+        "t": t,
+        "sign_method": "HMAC-SHA256",
+    }
+    if access_token:
+        headers["access_token"] = access_token
+    return headers
+
+
+def get_tuya_token(force_refresh: bool = False) -> str:
+    api_base, client_id, client_secret = _tuya_creds()
+    if not client_id or not client_secret:
+        return ""
+    now = time.time()
+    with _TUYA_TOKEN_LOCK:
+        if not force_refresh and _TUYA_TOKEN_CACHE.get("token") and now < float(_TUYA_TOKEN_CACHE.get("expires_at", 0)) - 300:
+            return str(_TUYA_TOKEN_CACHE["token"])
+
+        path = "/v1.0/token?grant_type=1"
+        headers = _tuya_sign(client_id, client_secret, "GET", path, "", access_token="")
+        status, data = _http_json(f"{api_base}{path}", method="GET", headers=headers)
+        if status == 200 and isinstance(data, dict) and data.get("success") and isinstance(data.get("result"), dict):
+            res = data["result"]
+            token = str(res.get("access_token") or "")
+            expire_sec = float(res.get("expire_time") or 7200)
+            if token:
+                _TUYA_TOKEN_CACHE["token"] = token
+                _TUYA_TOKEN_CACHE["expires_at"] = now + expire_sec
+                return token
+        append_log(
+            "system",
+            "tuya_token_error",
+            {"status": status, "code": data.get("code") if isinstance(data, dict) else None, "msg": data.get("msg") if isinstance(data, dict) else None},
+            level="warn",
+        )
+        return ""
+
+
+def tuya_request(path_with_query: str, method: str = "GET", body: dict[str, Any] | None = None) -> dict[str, Any]:
+    api_base, client_id, client_secret = _tuya_creds()
+    token = get_tuya_token(force_refresh=False)
+    if not token or not client_id or not client_secret:
+        return {}
+    body_str = json.dumps(body, ensure_ascii=False) if body is not None else ""
+    headers = _tuya_sign(client_id, client_secret, method, path_with_query, body_str, access_token=token)
+    status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body)
+    code = data.get("code") if isinstance(data, dict) else None
+    if status == 401 or code in (1010, "1010"):
+        token = get_tuya_token(force_refresh=True)
+        if not token:
+            return {}
+        headers = _tuya_sign(client_id, client_secret, method, path_with_query, body_str, access_token=token)
+        status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body)
+    if status != 200 or not isinstance(data, dict):
+        append_log(
+            "system",
+            "tuya_http_error",
+            {"path": path_with_query, "status": status},
+            level="warn",
+        )
+        return {}
+    return data
+
+
+def _extract_devices_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
+    res = resp.get("result")
+    if isinstance(res, list):
+        return [d for d in res if isinstance(d, dict)]
+    if isinstance(res, dict):
+        for key in ("list", "devices", "items", "records"):
+            arr = res.get(key)
+            if isinstance(arr, list):
+                return [d for d in arr if isinstance(d, dict)]
+    return []
+
+
+def _is_ac_remote(item: dict[str, Any]) -> bool:
+    cat = str(item.get("category") or "").strip().lower()
+    cat_id = str(item.get("category_id") or "").strip()
+    cat_name = str(item.get("category_name") or "").strip().lower()
+    if cat == "infrared_ac" or cat_id == "5":
+        return True
+    if "air" in cat_name or "ac" in cat_name or "кондиц" in cat_name:
+        return True
+    return False
+
+
+def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
+    resp = tuya_request("/v2.0/cloud/thing/device?page_size=100", method="GET")
+    all_devices = _extract_devices_list(resp)
+
+    append_log(
+        user_id,
+        "tuya_v2_devices_raw",
+        {
+            "success": resp.get("success"),
+            "code": resp.get("code"),
+            "msg": resp.get("msg"),
+            "count": len(all_devices),
+            "devices": [
+                {
+                    "id": d.get("id") or d.get("devId"),
+                    "name": d.get("name") or d.get("customName"),
+                    "category": d.get("category"),
+                    "product_id": d.get("product_id"),
+                    "product_name": d.get("product_name"),
+                    "is_online": d.get("is_online"),
+                    "sub": d.get("sub"),
+                }
+                for d in all_devices
+            ],
+        },
+        level="debug",
+    )
+
+    hubs: list[dict[str, Any]] = []
+    for d in all_devices:
+        cat = str(d.get("category") or "").strip().lower()
+        hub_id = str(d.get("id") or d.get("devId") or "").strip()
+        if not hub_id or cat != "wnykq":
+            continue
+        hub_name = str(d.get("name") or d.get("customName") or f"IR Hub {hub_id[:6]}").strip()
+
+        rem_resp = tuya_request(f"/v2.0/infrareds/{urllib.parse.quote(hub_id)}/remotes", method="GET")
+        remotes_raw = _extract_devices_list(rem_resp)
+
+        append_log(
+            user_id,
+            "tuya_v2_ir_remotes_raw",
+            {
+                "hub_id": hub_id,
+                "hub_name": hub_name,
+                "success": rem_resp.get("success"),
+                "code": rem_resp.get("code"),
+                "msg": rem_resp.get("msg"),
+                "count": len(remotes_raw),
+                "remotes": remotes_raw,
+            },
+            level="debug",
+        )
+
+        acs: list[dict[str, Any]] = []
+        for r in remotes_raw:
+            if not _is_ac_remote(r):
+                continue
+            rem_id = str(r.get("remote_id") or r.get("id") or "").strip()
+            if not rem_id:
+                continue
+            rem_name = str(r.get("remote_name") or r.get("name") or f"AC {rem_id[:6]}").strip()
+            acs.append(
+                {
+                    "device_id": rem_id,
+                    "device_name": rem_name,
+                    "ir_hub_id": hub_id,
+                    "sensor_id": hub_id,
+                    "category_id": str(r.get("category_id") or ""),
+                    "brand_name": str(r.get("brand_name") or ""),
+                }
+            )
+
+        hubs.append(
+            {
+                "hub_id": hub_id,
+                "hub_name": hub_name,
+                "is_online": bool(d.get("is_online", True)),
+                "acs": acs,
+            }
+        )
+
+    return hubs
+# BUILD_END: bld-20261207T1405Z-9b4e1d2a | src/tuya_client.py | Tuya OpenAPI v2.0 client for IR hubs (wnykq) and AC remotes

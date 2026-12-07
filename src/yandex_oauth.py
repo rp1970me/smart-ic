@@ -1,21 +1,29 @@
-# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261207T1410Z-6c3f8a21 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
 import html
 import json
+import math
 import os
 import time
 import urllib.parse
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from config import DEFAULT_USER_ID, SECRET_KEY
+from config import DEFAULT_USER_ID, SECRET_KEY, SUPPORTED_TIMEZONES
 from storage import (
     append_log,
+    get_active_tz,
+    get_active_tz_name,
     get_secret,
     hash_password,
     load_ic_devices,
+    set_secret,
+    sync_ic_devices,
 )
+from tuya_client import list_tuya_ir_hubs_with_acs
 
 
 def _token_key() -> bytes:
@@ -151,15 +159,20 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title>
 <style>
-body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
+body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
 .card{{background:#fff;border:1px solid #d0d7de;border-radius:12px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.04)}}
-h1{{font-size:20px;margin:0 0 16px}}
-label{{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}}
-input[type=text],input[type=password]{{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
-.dev{{border:1px solid #e5e8ec;border-radius:10px;padding:12px;margin:12px 0;background:#fbfcfd}}
+h1{{font-size:20px;margin:0 0 14px}}
+h2{{font-size:15px;margin:16px 0 8px;color:#0969da}}
+label{{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}}
+input[type=text],input[type=password],input[type=number],select{{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
+.hub{{border:1px solid #d0d7de;border-radius:10px;padding:12px;margin:12px 0;background:#f6f8fa}}
+.dev{{border:1px solid #e5e8ec;border-radius:8px;padding:10px;margin:8px 0;background:#fff}}
+.meta{{font-size:12px;color:#57606a;margin-bottom:6px}}
+.row{{display:grid;grid-template-columns:1fr 1fr;gap:8px}}
 button{{margin-top:16px;width:100%;padding:11px;border:0;border-radius:8px;background:#1f6feb;color:#fff;font-size:15px;font-weight:600;cursor:pointer}}
 button.sec{{background:#6e7781}}
 .err{{color:#cf222e;font-size:13px;margin-bottom:10px}}
+.ok{{color:#1a7f37;font-size:13px;margin-bottom:10px}}
 </style>
 </head>
 <body><div class="card">{body_html}</div></body>
@@ -168,35 +181,206 @@ button.sec{{background:#6e7781}}
     return {"statusCode": 200, "headers": headers, "body": page}
 
 
+def _parse_target_temp(raw: Any, fallback: float = 24.0) -> float:
+    try:
+        num = float(raw)
+        if math.isfinite(num):
+            return min(30.0, max(16.0, round(num * 2.0) / 2.0))
+    except (TypeError, ValueError):
+        pass
+    return fallback
+
+
+def _render_device_selection_blocks(
+    hubs: list[dict[str, Any]],
+    existing_devices: list[dict[str, Any]],
+) -> tuple[str, int]:
+    existing_by_id = {str(d.get("device_id") or ""): d for d in existing_devices if d.get("device_id")}
+    seen_ids: set[str] = set()
+    idx = 0
+    parts: list[str] = []
+
+    for hub in hubs:
+        hub_id = str(hub.get("hub_id") or "")
+        hub_name = str(hub.get("hub_name") or hub_id)
+        acs = hub.get("acs") if isinstance(hub.get("acs"), list) else []
+
+        ac_blocks: list[str] = []
+        for ac in acs:
+            dev_id = str(ac.get("device_id") or "").strip()
+            if not dev_id:
+                continue
+            seen_ids.add(dev_id)
+            prev = existing_by_id.get(dev_id)
+            checked = "checked" if prev is not None else ""
+            dev_name = str((prev or {}).get("device_name") or ac.get("device_name") or dev_id)
+            season = str((prev or {}).get("season_mode") or "winter").lower()
+            target_t = _parse_target_temp((prev or {}).get("target_temp_c"), 24.0)
+            sensor_id = str((prev or {}).get("sensor_id") or hub_id)
+            brand = str(ac.get("brand_name") or "").strip()
+            brand_txt = f" | Бренд: {html.escape(brand)}" if brand else ""
+
+            ac_blocks.append(f"""<div class="dev">
+<label><input type="checkbox" name="use_{idx}" value="1" {checked}> Добавить в Яндекс Дом</label>
+<input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
+<input type="hidden" name="hub_{idx}" value="{html.escape(hub_id)}">
+<input type="hidden" name="sensor_{idx}" value="{html.escape(sensor_id)}">
+<div class="meta">ID: <code>{html.escape(dev_id)}</code>{brand_txt}</div>
+<label>Название в Яндекс Доме</label>
+<input type="text" name="name_{idx}" value="{html.escape(dev_name)}">
+<div class="row">
+  <div>
+    <label>Сезонный режим</label>
+    <select name="season_{idx}">
+      <option value="winter" {'selected' if season != 'summer' else ''}>Зима (обогрев)</option>
+      <option value="summer" {'selected' if season == 'summer' else ''}>Лето (охлаждение)</option>
+    </select>
+  </div>
+  <div>
+    <label>Целевая температура (°C)</label>
+    <input type="number" name="target_{idx}" min="16" max="30" step="0.5" value="{target_t}">
+  </div>
+</div>
+</div>""")
+            idx += 1
+
+        inner = "".join(ac_blocks) if ac_blocks else '<div class="meta">Кондиционеры (infrared_ac) на этом пульте не найдены.</div>'
+        parts.append(f"""<div class="hub">
+<h2>Пульт: {html.escape(hub_name)}</h2>
+<div class="meta">ID пульта / датчика: <code>{html.escape(hub_id)}</code></div>
+{inner}
+</div>""")
+
+    orphan_blocks: list[str] = []
+    for dev_id, prev in existing_by_id.items():
+        if dev_id in seen_ids:
+            continue
+        dev_name = str(prev.get("device_name") or dev_id)
+        hub_id = str(prev.get("ir_hub_id") or "")
+        sensor_id = str(prev.get("sensor_id") or hub_id)
+        season = str(prev.get("season_mode") or "winter").lower()
+        target_t = _parse_target_temp(prev.get("target_temp_c"), 24.0)
+        orphan_blocks.append(f"""<div class="dev">
+<label><input type="checkbox" name="use_{idx}" value="1" checked> Сохранить в Яндекс Доме</label>
+<input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
+<input type="hidden" name="hub_{idx}" value="{html.escape(hub_id)}">
+<input type="hidden" name="sensor_{idx}" value="{html.escape(sensor_id)}">
+<div class="meta">ID: <code>{html.escape(dev_id)}</code> | Пульт: <code>{html.escape(hub_id or '—')}</code></div>
+<label>Название в Яндекс Доме</label>
+<input type="text" name="name_{idx}" value="{html.escape(dev_name)}">
+<div class="row">
+  <div>
+    <label>Сезонный режим</label>
+    <select name="season_{idx}">
+      <option value="winter" {'selected' if season != 'summer' else ''}>Зима (обогрев)</option>
+      <option value="summer" {'selected' if season == 'summer' else ''}>Лето (охлаждение)</option>
+    </select>
+  </div>
+  <div>
+    <label>Целевая температура (°C)</label>
+    <input type="number" name="target_{idx}" min="16" max="30" step="0.5" value="{target_t}">
+  </div>
+</div>
+</div>""")
+        idx += 1
+
+    if orphan_blocks:
+        parts.append(f"""<div class="hub">
+<h2>Сохранённые в БД (не найдены в текущем ответе Tuya)</h2>
+{"".join(orphan_blocks)}
+</div>""")
+
+    if not parts:
+        parts.append('<p>ИК-пульты категории <code>wnykq</code> в проекте Tuya не найдены.</p>')
+
+    return "".join(parts), idx
+
+
+def _collect_selected_devices(form: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        count = max(0, int(form.get("count") or 0))
+    except (TypeError, ValueError):
+        count = 0
+    selected: list[dict[str, Any]] = []
+    for idx in range(count):
+        if str(form.get(f"use_{idx}") or "") != "1":
+            continue
+        dev_id = str(form.get(f"id_{idx}") or "").strip()
+        if not dev_id:
+            continue
+        hub_id = str(form.get(f"hub_{idx}") or "").strip()
+        sensor_id = str(form.get(f"sensor_{idx}") or hub_id).strip()
+        dev_name = str(form.get(f"name_{idx}") or f"AC {dev_id[:6]}").strip()
+        season = str(form.get(f"season_{idx}") or "winter").strip().lower()
+        if season not in ("winter", "summer"):
+            season = "winter"
+        target_t = _parse_target_temp(form.get(f"target_{idx}"), 24.0)
+        selected.append(
+            {
+                "device_id": dev_id,
+                "device_name": dev_name,
+                "ir_hub_id": hub_id,
+                "sensor_id": sensor_id,
+                "season_mode": season,
+                "target_temp_c": target_t,
+            }
+        )
+    return selected
+
+
 def handle_oauth_authorize(event: dict[str, Any]) -> dict[str, Any]:
     q = _query_params(event)
     redirect_uri = q.get("redirect_uri", "")
     state = q.get("state", "")
     body = f"""<h1>Подключение smart-ic к Яндекс Дому</h1>
 <form method="post" action="/oauth/authorize">
+<input type="hidden" name="step" value="login">
 <input type="hidden" name="redirect_uri" value="{html.escape(redirect_uri)}">
 <input type="hidden" name="state" value="{html.escape(state)}">
 <label>Логин</label>
 <input type="text" name="login" required>
 <label>Пароль</label>
 <input type="password" name="password" required>
-<button type="submit">Подключить</button>
+<button type="submit">Найти устройства Tuya</button>
 </form>"""
     return _html_page("Авторизация smart-ic", body)
 
 
 def handle_oauth_authorize_post(event: dict[str, Any]) -> dict[str, Any]:
     form = _parse_form_or_json(event)
+    step = str(form.get("step") or "login").strip().lower()
     redirect_uri = str(form.get("redirect_uri") or "")
     state = str(form.get("state") or "")
+
+    if step == "select":
+        auth_session = unpack_token(str(form.get("auth_token") or ""))
+        if not auth_session or not auth_session.get("user_id"):
+            return _html_page("Ошибка сессии", '<div class="err">Сессия авторизации истекла. Вернитесь назад и войдите снова.</div>')
+        user_id = str(auth_session["user_id"])
+        login = str(auth_session.get("login") or "")
+        selected = _collect_selected_devices(form)
+        saved_count, deleted_count = sync_ic_devices(user_id, selected, wait_timeout=2.0)
+        append_log(
+            user_id,
+            "oauth_devices_linked",
+            {"saved": saved_count, "deleted": deleted_count},
+            level="info",
+        )
+        code = pack_token({"user_id": user_id, "login": login, "ts": int(time.time())})
+        if redirect_uri:
+            sep = "&" if "?" in redirect_uri else "?"
+            loc = f"{redirect_uri}{sep}code={urllib.parse.quote(code)}&state={urllib.parse.quote(state)}"
+            return {"statusCode": 302, "headers": {"Location": loc}, "body": ""}
+        return _html_page("Готово", f"<h1>Устройства подключены ({saved_count})</h1><p>Код авторизации сформирован.</p>")
+
     login = str(form.get("login") or form.get("email") or "").strip()
     password = str(form.get("password") or "")
-
     if not _verify_login(login, password):
         append_log("system", "oauth_login_failed", {"login": login}, level="warn")
         body = f"""<h1>Подключение smart-ic</h1>
 <div class="err">Неверный логин или пароль.</div>
 <form method="post" action="/oauth/authorize">
+<input type="hidden" name="step" value="login">
 <input type="hidden" name="redirect_uri" value="{html.escape(redirect_uri)}">
 <input type="hidden" name="state" value="{html.escape(state)}">
 <label>Логин</label><input type="text" name="login" value="{html.escape(login)}" required>
@@ -207,13 +391,23 @@ def handle_oauth_authorize_post(event: dict[str, Any]) -> dict[str, Any]:
 
     user_id = _resolve_user_id(login)
     append_log(user_id, "oauth_authorize_ok", {"login": login}, level="info")
-    code = pack_token({"user_id": user_id, "login": login, "ts": int(time.time())})
+    auth_token = pack_token({"user_id": user_id, "login": login, "ts": int(time.time())})
 
-    if redirect_uri:
-        sep = "&" if "?" in redirect_uri else "?"
-        loc = f"{redirect_uri}{sep}code={urllib.parse.quote(code)}&state={urllib.parse.quote(state)}"
-        return {"statusCode": 302, "headers": {"Location": loc}, "body": ""}
-    return _html_page("Готово", "<h1>Авторизация smart-ic выполнена</h1><p>Код сформирован.</p>")
+    hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
+    existing = load_ic_devices(user_id, wait_timeout=1.5)
+    blocks_html, total_count = _render_device_selection_blocks(hubs, existing)
+
+    body = f"""<h1>Выбор кондиционеров для Яндекс Дома</h1>
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="step" value="select">
+<input type="hidden" name="redirect_uri" value="{html.escape(redirect_uri)}">
+<input type="hidden" name="state" value="{html.escape(state)}">
+<input type="hidden" name="auth_token" value="{html.escape(auth_token)}">
+<input type="hidden" name="count" value="{total_count}">
+{blocks_html}
+<button type="submit">Подключить к Яндекс Дому</button>
+</form>"""
+    return _html_page("Выбор устройств smart-ic", body)
 
 
 def handle_oauth_token(event: dict[str, Any]) -> dict[str, Any]:
@@ -240,6 +434,17 @@ def handle_oauth_token(event: dict[str, Any]) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps(resp),
     }
+
+
+def _render_timezone_select(active_tz_name: str) -> str:
+    options_list = list(SUPPORTED_TIMEZONES)
+    if active_tz_name and active_tz_name not in options_list:
+        options_list.insert(0, active_tz_name)
+    opts_html = []
+    for tz_item in options_list:
+        sel = "selected" if tz_item == active_tz_name else ""
+        opts_html.append(f'<option value="{html.escape(tz_item)}" {sel}>{html.escape(tz_item)}</option>')
+    return "".join(opts_html)
 
 
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
@@ -292,24 +497,54 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             )
 
     user_id = str(auth_cookie["user_id"])
-    devices = load_ic_devices(user_id, wait_timeout=1.5)
-    blocks = []
-    for d in devices:
-        blocks.append(
-            f"""<div class="dev">
-<strong>{html.escape(d.get("device_name") or d.get("device_id") or "")}</strong>
-<div>ID: {html.escape(d.get("device_id") or "")}</div>
-<div>Режим: {html.escape(d.get("season_mode") or "winter")} | Уставка: {html.escape(str(d.get("target_temp_c") or "—"))} °C</div>
-<div>Vacation: {html.escape(str(bool(d.get("vacation_mode", False))))}</div>
-</div>"""
+    notice = ""
+    if method == "POST" and form.get("action") == "save":
+        req_tz = str(form.get("tz_name") or "").strip()
+        tz_msg = ""
+        if req_tz and req_tz != get_active_tz_name():
+            try:
+                ZoneInfo(req_tz)
+                if set_secret("smart-ic", "tz_name", req_tz, wait_timeout=1.5):
+                    append_log(user_id, "settings_timezone_updated", {"tz_name": req_tz}, level="info")
+                    tz_msg = f" Часовой пояс: {html.escape(req_tz)}."
+            except Exception:
+                pass
+        selected = _collect_selected_devices(form)
+        saved_count, deleted_count = sync_ic_devices(user_id, selected, wait_timeout=2.0)
+        append_log(
+            user_id,
+            "settings_devices_saved",
+            {"saved": saved_count, "deleted": deleted_count},
+            level="info",
         )
+        notice = f'<div class="ok">Сохранено устройств: {saved_count}, удалено: {deleted_count}.{tz_msg}</div>'
 
-    body = f"""<h1>Устройства smart-ic</h1>
-<p>Пользователь: <code>{html.escape(user_id)}</code></p>
-{''.join(blocks) if blocks else '<p>В таблице ic_devices пока нет устройств.</p>'}
+    active_tz_name = get_active_tz_name()
+    now_local = datetime.now(get_active_tz())
+    local_time_str = now_local.strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
+    tz_options_html = _render_timezone_select(active_tz_name)
+
+    hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
+    existing = load_ic_devices(user_id, wait_timeout=1.5)
+    blocks_html, total_count = _render_device_selection_blocks(hubs, existing)
+
+    body = f"""<h1>Настройки smart-ic</h1>
+<p class="meta">Пользователь: <code>{html.escape(user_id)}</code></p>
+<p class="meta">Локальное время: <code>{html.escape(local_time_str)}</code></p>
+{notice}
+<form method="post" action="/settings">
+<input type="hidden" name="action" value="save">
+<input type="hidden" name="count" value="{total_count}">
+<div class="hub">
+  <label for="tz_name">Часовой пояс (для логов и окон времени)</label>
+  <select id="tz_name" name="tz_name">{tz_options_html}</select>
+</div>
+{blocks_html}
+<button type="submit">Сохранить настройки</button>
+</form>
 <form method="post" action="/settings">
 <input type="hidden" name="action" value="logout">
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/yandex_oauth.py | OAuth 2.0 and settings handlers backed by base_secrets
+# BUILD_END: bld-20261207T1410Z-6c3f8a21 | src/yandex_oauth.py | display and configure Podgorica timezone in /settings

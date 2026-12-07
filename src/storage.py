@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/storage.py
+# FILE_BUILD: bld-20261207T1410Z-6c3f8a21 | src/storage.py
 import hashlib
 import json
 import math
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +17,10 @@ from config import (
     TUYA_API_BASE,
     TUYA_CLIENT_ID,
     TUYA_SECRET,
-    TZ,
+    TZ_NAME,
     YDB_DATABASE,
     YDB_ENDPOINT,
+    resolve_timezone,
 )
 
 _YDB_DRIVER = None
@@ -51,8 +52,20 @@ except ImportError:
     ydb = None
 
 
+def get_active_tz_name() -> str:
+    if _SECRETS_INIT_DONE:
+        cached = _SECRETS_CACHE.get(("smart-ic", "tz_name"))
+        if cached:
+            return str(cached).strip()
+    return TZ_NAME
+
+
+def get_active_tz() -> tzinfo:
+    return resolve_timezone(get_active_tz_name())
+
+
 def _now_dt() -> datetime:
-    return datetime.now(TZ)
+    return datetime.now(get_active_tz())
 
 
 def _now_iso() -> str:
@@ -223,6 +236,8 @@ def _seed_defaults_map() -> dict[tuple[str, str], str]:
         seeds[("smart-ic", "oauth_login")] = OAUTH_LOGIN
     if OAUTH_PASSWORD:
         seeds[("smart-ic", "oauth_password_hash")] = hash_password(OAUTH_PASSWORD)
+    if TZ_NAME:
+        seeds[("smart-ic", "tz_name")] = TZ_NAME
     if TUYA_API_BASE:
         seeds[("tuya", "api_base")] = TUYA_API_BASE
     if TUYA_CLIENT_ID:
@@ -306,6 +321,28 @@ def get_secret(scope: str, key: str, default: str = "") -> str:
     return val if val is not None else default
 
 
+def set_secret(scope: str, key: str, value: str, wait_timeout: float = 1.5) -> bool:
+    sc = str(scope or "").strip()
+    sk = str(key or "").strip()
+    sv = str(value or "").strip()
+    if not sc or not sk:
+        return False
+    now_utc = _to_utc_iso()
+    try:
+        q = f"""
+        UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
+        VALUES ({_yql_str(sc)}, {_yql_str(sk)}, {_yql_str(sv)}, Timestamp("{now_utc}"));
+        """
+        _ydb_exec(q, wait_timeout=wait_timeout)
+        with _SECRETS_LOCK:
+            _SECRETS_CACHE[(sc, sk)] = sv
+            _SECRETS_CACHE_TS = time.monotonic()
+        return True
+    except Exception as exc:
+        append_log("system", "base_secrets_write_error", {"scope": sc, "key": sk, "error": str(exc)}, level="warn")
+        return False
+
+
 def load_ic_devices(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, Any]]:
     uid = str(user_id or "").strip()
     if not uid:
@@ -377,4 +414,66 @@ def upsert_ic_device(user_id: str, dev: dict[str, Any], wait_timeout: float = 1.
     except Exception as exc:
         append_log(uid, "ydb_upsert_ic_device_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
         return False
-# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/storage.py | YDB storage, lazy base_secrets init, ic_devices CRUD, and S3 debug logger
+
+
+def delete_ic_device(user_id: str, device_id: str, wait_timeout: float = 1.5) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    try:
+        q = f"""
+        DELETE FROM ic_devices
+        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        """
+        _ydb_exec(q, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_delete_ic_device_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
+def sync_ic_devices(
+    user_id: str,
+    selected_devices: list[dict[str, Any]],
+    wait_timeout: float = 2.0,
+) -> tuple[int, int]:
+    uid = str(user_id or "").strip()
+    if not uid:
+        return 0, 0
+    existing = load_ic_devices(uid, wait_timeout=wait_timeout)
+    existing_by_id = {str(d.get("device_id") or ""): d for d in existing if d.get("device_id")}
+
+    selected_ids: set[str] = set()
+    saved_count = 0
+    for item in selected_devices:
+        if not isinstance(item, dict):
+            continue
+        dev_id = str(item.get("device_id") or item.get("id") or "").strip()
+        if not dev_id:
+            continue
+        selected_ids.add(dev_id)
+        prev = existing_by_id.get(dev_id) or {}
+        merged = {
+            "device_id": dev_id,
+            "device_name": str(item.get("device_name") or prev.get("device_name") or dev_id).strip(),
+            "ir_hub_id": str(item.get("ir_hub_id") or prev.get("ir_hub_id") or "").strip(),
+            "sensor_id": str(item.get("sensor_id") or prev.get("sensor_id") or item.get("ir_hub_id") or "").strip(),
+            "assumed_is_on": bool(prev.get("assumed_is_on", False)),
+            "season_mode": str(item.get("season_mode") or prev.get("season_mode") or "winter"),
+            "target_temp_c": item.get("target_temp_c") if item.get("target_temp_c") is not None else prev.get("target_temp_c", 24.0),
+            "vacation_mode": bool(prev.get("vacation_mode", False)),
+            "temperature_c": prev.get("temperature_c"),
+            "humidity_pct": prev.get("humidity_pct"),
+        }
+        if upsert_ic_device(uid, merged, wait_timeout=wait_timeout):
+            saved_count += 1
+
+    deleted_count = 0
+    for old_id in existing_by_id:
+        if old_id not in selected_ids:
+            if delete_ic_device(uid, old_id, wait_timeout=wait_timeout):
+                deleted_count += 1
+
+    return saved_count, deleted_count
+# BUILD_END: bld-20261207T1410Z-6c3f8a21 | src/storage.py | support dynamic tz_name in base_secrets with active tz helpers
