@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1200Z-a1c4e910 | .github/workflows/sync-notebook-snapshot.yml
+# FILE_BUILD: bld-20261207T1340Z-3a9c1f04 | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot
 
 on:
@@ -26,7 +26,7 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Build notebook release snapshot with source code, YAML and DDL
+      - name: Build smart-ic release snapshot with source code, YAML and DDL
         env:
           TESTS_CONFIRMED: ${{ inputs.tests_confirmed }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/notebook-snapshot
 
-          python3 - <<'PY' > dist/notebook-snapshot/notebook_release_snapshot.md
+          python3 - <<'PY' > dist/notebook-snapshot/smart_ic_release_snapshot.md
           import datetime
           import os
           import pathlib
@@ -91,6 +91,12 @@ jobs:
           print(f"- **Метка релиза:** {release_tag}")
           print(f"- **Подтверждение тестов:** {tests_label} (`tests_confirmed={tests_confirmed}`)\n")
 
+          print("## Ключевые компоненты контура")
+          print("- **Cloud Function:** `smart-ic-bridge` (`d4ensdk8cb5f84c9p6b8`), исходники `./src`, сервисный аккаунт `aje6m6konlco7q2m81so`")
+          print("- **API Gateway:** `smart-ic-apigw` (`d5dj9okms267mu427quv`, `d5dj9okms267mu427quv.xxg4zr82.apigw.yandexcloud.net`)")
+          print("- **YDB:** `prana-yandex-db` (`etnu729ga3o5ar7gemj5`) — таблицы `ic_*` и `base_secrets`")
+          print("- **S3-бакет:** `prana-co2-config-logs` (`logs/smart-ic/`)\n")
+
           print("## Файлы в репозитории")
           for rel, _ in all_files:
               print(f"- `{rel}`")
@@ -113,12 +119,12 @@ jobs:
               print(f"### `{rel}`\n```{fence}\n{content}\n```\n")
           PY
 
-          ls -lh dist/notebook-snapshot/notebook_release_snapshot.md
+          ls -lh dist/notebook-snapshot/smart_ic_release_snapshot.md
 
-      - name: Upload notebook snapshot artifact
+      - name: Upload smart-ic snapshot artifact
         uses: actions/upload-artifact@v4
         with:
-          name: notebook-release-snapshot
-          path: dist/notebook-snapshot/notebook_release_snapshot.md
+          name: smart-ic-release-snapshot
+          path: dist/notebook-snapshot/smart_ic_release_snapshot.md
           if-no-files-found: error
-# BUILD_END: bld-20261207T1200Z-a1c4e910 | .github/workflows/sync-notebook-snapshot.yml | initial snapshot workflow
+# BUILD_END: bld-20261207T1340Z-3a9c1f04 | .github/workflows/sync-notebook-snapshot.yml | rename snapshot to smart_ic_release_snapshot.md and update smart-ic metadata
