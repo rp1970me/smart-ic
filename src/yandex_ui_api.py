@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1700Z-8c3e1a47 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261207T1752Z-4a9b2c10 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -32,36 +32,11 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "id": dev_id,
                 "name": str(dev.get("device_name") or f"AC {dev_id[:6]}").strip(),
                 "type": "devices.types.thermostat.ac",
-                "status_info": {
-                    "reportable": False,
-                },
                 "capabilities": [
                     {
                         "type": "devices.capabilities.on_off",
                         "retrievable": True,
                         "reportable": False,
-                    },
-                    {
-                        "type": "devices.capabilities.range",
-                        "retrievable": True,
-                        "reportable": False,
-                        "parameters": {
-                            "instance": "temperature",
-                            "unit": "unit.temperature.celsius",
-                            "range": {"min": 16, "max": 30, "precision": 0.5},
-                        },
-                    },
-                    {
-                        "type": "devices.capabilities.mode",
-                        "retrievable": True,
-                        "reportable": False,
-                        "parameters": {
-                            "instance": "thermostat",
-                            "modes": [
-                                {"value": "heat"},
-                                {"value": "cool"},
-                            ],
-                        },
                     },
                 ],
                 "properties": [
@@ -70,12 +45,6 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "retrievable": True,
                         "reportable": False,
                         "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"},
-                    },
-                    {
-                        "type": "devices.properties.float",
-                        "retrievable": True,
-                        "reportable": False,
-                        "parameters": {"instance": "humidity", "unit": "unit.percent"},
                     },
                 ],
             }
@@ -128,22 +97,9 @@ def handle_query(
             continue
 
         is_on = bool(dev.get("assumed_is_on", False))
-        season = str(dev.get("season_mode") or "winter").lower()
-        thermostat_mode = "cool" if season == "summer" else "heat"
-        target_temp = dev.get("target_temp_c")
-        if not _is_valid_number(target_temp):
-            target_temp = 24.0
 
         caps: list[dict[str, Any]] = [
             {"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": is_on}},
-            {
-                "type": "devices.capabilities.range",
-                "state": {"instance": "temperature", "value": float(target_temp)},
-            },
-            {
-                "type": "devices.capabilities.mode",
-                "state": {"instance": "thermostat", "value": thermostat_mode},
-            },
         ]
 
         props: list[dict[str, Any]] = []
@@ -152,13 +108,6 @@ def handle_query(
                 {
                     "type": "devices.properties.float",
                     "state": {"instance": "temperature", "value": float(dev["temperature_c"])},
-                }
-            )
-        if _is_valid_number(dev.get("humidity_pct"), positive_only=True):
-            props.append(
-                {
-                    "type": "devices.properties.float",
-                    "state": {"instance": "humidity", "value": float(dev["humidity_pct"])},
                 }
             )
 
@@ -219,13 +168,6 @@ def handle_action(
 
             if cap_type == "devices.capabilities.on_off" and instance == "on":
                 dev["assumed_is_on"] = bool(val)
-            elif cap_type == "devices.capabilities.range" and instance == "temperature":
-                if _is_valid_number(val):
-                    dev["target_temp_c"] = float(val)
-            elif cap_type == "devices.capabilities.mode" and instance == "thermostat":
-                mode_val = str(val or "").strip().lower()
-                if mode_val in ("heat", "cool"):
-                    dev["season_mode"] = "summer" if mode_val == "cool" else "winter"
 
         saved = upsert_ic_device(user_id, dev, wait_timeout=1.5)
         action_res = {"status": "DONE"} if saved else {"status": "ERROR", "error_code": "INTERNAL_ERROR"}
@@ -261,4 +203,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261207T1700Z-8c3e1a47 | src/yandex_ui_api.py | remove toggle:pause and set reportable=False with status_info
+# BUILD_END: bld-20261207T1752Z-4a9b2c10 | src/yandex_ui_api.py | minimal device card: on_off and temperature property only
