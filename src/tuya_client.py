@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1423Z-7e5c3a91 | src/tuya_client.py
+# FILE_BUILD: bld-20261207T1449Z-4a8d2c19 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -200,6 +200,30 @@ def _fetch_all_tuya_devices(page_size: int = 10, max_pages: int = 20) -> tuple[l
     return all_devices, meta
 
 
+def _fetch_device_detail(device_id: str) -> dict[str, Any]:
+    dev_id = str(device_id or "").strip()
+    if not dev_id:
+        return {}
+    resp = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(dev_id)}", method="GET")
+    res = resp.get("result")
+    return res if isinstance(res, dict) else {}
+
+
+def _resolve_hub_display_name(item: dict[str, Any], detail: dict[str, Any], hub_id: str) -> str:
+    for candidate in (
+        detail.get("custom_name"),
+        detail.get("customName"),
+        item.get("custom_name"),
+        item.get("customName"),
+        detail.get("name"),
+        item.get("name"),
+    ):
+        val = str(candidate or "").strip()
+        if val:
+            return val
+    return f"IR Hub {hub_id[:6]}"
+
+
 def _is_ac_remote(item: dict[str, Any]) -> bool:
     cat = str(item.get("category") or "").strip().lower()
     cat_id = str(item.get("category_id") or "").strip()
@@ -227,6 +251,7 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
                 {
                     "id": d.get("id") or d.get("devId"),
                     "name": d.get("name") or d.get("customName"),
+                    "custom_name": d.get("custom_name") or d.get("customName"),
                     "category": d.get("category"),
                     "product_id": d.get("product_id"),
                     "product_name": d.get("product_name"),
@@ -245,7 +270,12 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
         hub_id = str(d.get("id") or d.get("devId") or "").strip()
         if not hub_id or cat != "wnykq":
             continue
-        hub_name = str(d.get("name") or d.get("customName") or f"IR Hub {hub_id[:6]}").strip()
+
+        has_custom = bool(str(d.get("custom_name") or d.get("customName") or "").strip())
+        detail = {} if has_custom else _fetch_device_detail(hub_id)
+        hub_name = _resolve_hub_display_name(d, detail, hub_id)
+        raw_online = detail.get("is_online") if detail.get("is_online") is not None else d.get("is_online")
+        is_online = True if raw_online is None else bool(raw_online)
 
         rem_resp = tuya_request(f"/v2.0/infrareds/{urllib.parse.quote(hub_id)}/remotes", method="GET")
         remotes_raw = _extract_devices_list(rem_resp)
@@ -288,10 +318,10 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
             {
                 "hub_id": hub_id,
                 "hub_name": hub_name,
-                "is_online": bool(d.get("is_online", True)),
+                "is_online": is_online,
                 "acs": acs,
             }
         )
 
     return hubs
-# BUILD_END: bld-20261207T1423Z-7e5c3a91 | src/tuya_client.py | paginate Tuya v2.0 device list by 10 items using last_id
+# BUILD_END: bld-20261207T1449Z-4a8d2c19 | src/tuya_client.py | fetch hub detail for custom_name and prioritize custom_name for IR hubs
