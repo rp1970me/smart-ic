@@ -1,0 +1,91 @@
+-- FILE_BUILD: bld-20261207T1235Z-4f8b2d1c | db/schema.yql
+-- YDB DDL schema for smart-ic and shared base_secrets
+-- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
+
+CREATE TABLE base_secrets (
+    scope Utf8 NOT NULL,
+    secret_key Utf8 NOT NULL,
+    secret_value Utf8,
+    updated_at Timestamp,
+    PRIMARY KEY (scope, secret_key)
+);
+
+CREATE TABLE ic_devices (
+    user_id Utf8 NOT NULL,
+    device_id Utf8 NOT NULL,
+    device_name Utf8,
+    ir_hub_id Utf8,
+    sensor_id Utf8,
+    assumed_is_on Bool,
+    season_mode Utf8,
+    target_temp_c Double,
+    vacation_mode Bool,
+    temperature_c Double,
+    humidity_pct Double,
+    last_command_at Timestamp,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id, device_id)
+);
+
+CREATE TABLE ic_regulation_rules (
+    user_id Utf8 NOT NULL,
+    device_id Utf8 NOT NULL,
+    device_name Utf8,
+    auto_enabled Bool,
+    predictive_enabled Bool,
+    hysteresis_c Double,
+    overshoot_margin_c Double,
+    temp_offset_c Double,
+    window_start Utf8,
+    window_end Utf8,
+    min_hold_minutes Int32,
+    ols_window_minutes Int32,
+    look_ahead_minutes Int32,
+    min_r2 Double,
+    min_slope_c_h Double,
+    min_points Int32,
+    smooth_points Int32,
+    gradient_check_min_delta_c Double,
+    max_retry_count Int32,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id, device_id)
+);
+
+CREATE TABLE ic_control_state (
+    user_id Utf8 NOT NULL,
+    device_id Utf8 NOT NULL,
+    fsm_state Utf8,
+    hold_until Timestamp,
+    hold_started_at Timestamp,
+    hold_start_temp_c Double,
+    retry_count Int32,
+    command_mismatch Bool,
+    window_reset_at Timestamp,
+    last_slope_c_h Double,
+    last_r2 Double,
+    last_predicted_temp_c Double,
+    last_reason Utf8,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id, device_id)
+);
+
+CREATE TABLE ic_telemetry_points (
+    user_id Utf8 NOT NULL,
+    device_id Utf8 NOT NULL,
+    ts Timestamp NOT NULL,
+    device_name Utf8,
+    raw_temp_c Double,
+    temperature_c Double,
+    humidity_pct Double,
+    assumed_is_on Bool,
+    fsm_state Utf8,
+    season_mode Utf8,
+    slope_c_h Double,
+    status Utf8,
+    expires_at Timestamp,
+    PRIMARY KEY (user_id, device_id, ts)
+)
+WITH (
+    TTL = Interval("PT0S") ON expires_at
+);
+-- BUILD_END: bld-20261207T1235Z-4f8b2d1c | db/schema.yql | add base_secrets and ic_* YDB tables for smart-ic
