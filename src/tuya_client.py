@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1405Z-9b4e1d2a | src/tuya_client.py
+# FILE_BUILD: bld-20261207T1423Z-7e5c3a91 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -146,6 +146,60 @@ def _extract_devices_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _fetch_all_tuya_devices(page_size: int = 10, max_pages: int = 20) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    all_devices: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    last_id = ""
+    pages = 0
+    last_success = True
+    last_code: Any = None
+    last_msg: Any = None
+
+    for _ in range(max_pages):
+        params: dict[str, str] = {"page_size": str(page_size)}
+        if last_id:
+            params["last_id"] = last_id
+        qs = urllib.parse.urlencode(sorted(params.items()))
+        resp = tuya_request(f"/v2.0/cloud/thing/device?{qs}", method="GET")
+        pages += 1
+
+        if not resp:
+            last_success = False
+            last_msg = "empty_response"
+            break
+
+        last_success = bool(resp.get("success"))
+        last_code = resp.get("code")
+        last_msg = resp.get("msg")
+        if not last_success:
+            break
+
+        batch = _extract_devices_list(resp)
+        if not batch:
+            break
+
+        new_last_id = ""
+        for d in batch:
+            dev_id = str(d.get("id") or d.get("devId") or "").strip()
+            if dev_id:
+                new_last_id = dev_id
+                if dev_id not in seen_ids:
+                    seen_ids.add(dev_id)
+                    all_devices.append(d)
+
+        if len(batch) < page_size or not new_last_id or new_last_id == last_id:
+            break
+        last_id = new_last_id
+
+    meta = {
+        "pages": pages,
+        "success": last_success,
+        "code": last_code,
+        "msg": last_msg,
+    }
+    return all_devices, meta
+
+
 def _is_ac_remote(item: dict[str, Any]) -> bool:
     cat = str(item.get("category") or "").strip().lower()
     cat_id = str(item.get("category_id") or "").strip()
@@ -158,16 +212,16 @@ def _is_ac_remote(item: dict[str, Any]) -> bool:
 
 
 def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
-    resp = tuya_request("/v2.0/cloud/thing/device?page_size=100", method="GET")
-    all_devices = _extract_devices_list(resp)
+    all_devices, meta = _fetch_all_tuya_devices(page_size=10, max_pages=20)
 
     append_log(
         user_id,
         "tuya_v2_devices_raw",
         {
-            "success": resp.get("success"),
-            "code": resp.get("code"),
-            "msg": resp.get("msg"),
+            "success": meta.get("success"),
+            "code": meta.get("code"),
+            "msg": meta.get("msg"),
+            "pages": meta.get("pages"),
             "count": len(all_devices),
             "devices": [
                 {
@@ -240,4 +294,4 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
         )
 
     return hubs
-# BUILD_END: bld-20261207T1405Z-9b4e1d2a | src/tuya_client.py | Tuya OpenAPI v2.0 client for IR hubs (wnykq) and AC remotes
+# BUILD_END: bld-20261207T1423Z-7e5c3a91 | src/tuya_client.py | paginate Tuya v2.0 device list by 10 items using last_id
