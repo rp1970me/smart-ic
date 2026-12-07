@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1801Z-7e4d9a12 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261207T1814Z-3b8f2d91 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -27,10 +27,15 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
         dev_id = str(dev.get("device_id") or dev.get("id") or "").strip()
         if not dev_id:
             continue
+        raw_name = str(dev.get("device_name") or f"AC {dev_id[:6]}").strip()
+        if raw_name.lower().startswith(("умный ", "smart ")):
+            display_name = raw_name
+        else:
+            display_name = f"Умный {raw_name}"
         out.append(
             {
                 "id": dev_id,
-                "name": str(dev.get("device_name") or f"AC {dev_id[:6]}").strip(),
+                "name": display_name,
                 "type": "devices.types.thermostat",
                 "capabilities": [
                     {
@@ -203,4 +208,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261207T1801Z-7e4d9a12 | src/yandex_ui_api.py | test devices.types.thermostat with minimal on_off and temperature
+# BUILD_END: bld-20261207T1814Z-3b8f2d91 | src/yandex_ui_api.py | prepend "Умный " prefix to device name in discovery
