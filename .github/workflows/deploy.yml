@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1801Z-7e4d9a12 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261208T0752Z-6c4e8a15 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
@@ -109,7 +109,20 @@ jobs:
               env_str = ",".join(f"{k}={v}" for k, v in env_dict.items())
               cmd.extend(["--environment", env_str])
 
+          for m in (prev.get("mounts") or []):
+              if not isinstance(m, dict):
+                  continue
+              os_m = m.get("object_storage") or m.get("objectStorage")
+              if isinstance(os_m, dict) and os_m.get("bucket_id"):
+                  mount_point = m.get("mount_point") or m.get("mountPoint") or "s3"
+                  mode = str(m.get("mode", "READ_WRITE")).upper()
+                  mode_flag = "rw" if "WRITE" in mode or mode == "RW" else "ro"
+                  cmd.extend([
+                      "--mount",
+                      f"type=object-storage,mount-point={mount_point},bucket={os_m['bucket_id']},mode={mode_flag}",
+                  ])
+
           subprocess.run(cmd, check=True)
           EOF
           rm -f versions.json
-# BUILD_END: bld-20261207T1801Z-7e4d9a12 | .github/workflows/deploy.yml | add --limit 10 to version list
+# BUILD_END: bld-20261208T0752Z-6c4e8a15 | .github/workflows/deploy.yml | preserve S3 mounts and limit version list to 10

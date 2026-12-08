@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/index.py
+# FILE_BUILD: bld-20261208T0752Z-6c4e8a15 | src/index.py
 import json
 from typing import Any
 
@@ -181,12 +181,12 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
             "body": json.dumps({"ok": True, "mode": "stub_cron"}, ensure_ascii=False),
         }
 
-    if path == "/v1.0" and method == "GET":
-        append_log("system", "uya_ping", {"path": path}, level="debug")
+    if path == "/v1.0" and method in ("GET", "HEAD"):
+        append_log("system", "uya_ping", {"path": path, "method": method}, level="debug")
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "application/json"},
-            "body": json.dumps({"status": "ok"}),
+            "body": "" if method == "HEAD" else json.dumps({"status": "ok"}),
         }
 
     req_type = str(event.get("request_type") or parsed_body.get("request_type") or "").strip().lower()
@@ -208,4 +208,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/index.py | smart-ic entrypoint with UYA contracts, OAuth, and debug logging
+# BUILD_END: bld-20261208T0752Z-6c4e8a15 | src/index.py | support HEAD /v1.0 availability check for API Gateway

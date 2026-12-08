@@ -1,8 +1,11 @@
-# FILE_BUILD: bld-20261207T1248Z-5e2a7c91 | src/smart-ic-api-gw.yaml
+# FILE_BUILD: bld-20261208T0752Z-6c4e8a15 | src/smart-ic-api-gw.yaml
 openapi: 3.0.0
 info:
   title: Smart-IC Yandex Smart Home Bridge
   version: 1.0.0
+
+servers:
+  - url: https://d5dj9okms267mu427quv.xxg4zr82.apigw.yandexcloud.net
 
 x-yc-apigateway:
   variables:
@@ -28,6 +31,15 @@ paths:
 
   /v1.0:
     get:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+    head:
       responses:
         '200':
           description: OK
@@ -98,4 +110,4 @@ paths:
         function_id: ${var.FUNC_ID}
         tag: $latest
         service_account_id: ${var.SA_ID}
-# BUILD_END: bld-20261207T1248Z-5e2a7c91 | src/smart-ic-api-gw.yaml | initial API Gateway OpenAPI spec for smart-ic
+# BUILD_END: bld-20261208T0752Z-6c4e8a15 | src/smart-ic-api-gw.yaml | add HEAD /v1.0 availability route for UYA validation
