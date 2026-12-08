@@ -1,10 +1,24 @@
-# FILE_BUILD: bld-20261208T1000Z-3f7a1c92 | src/index.py
+# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/index.py
 import json
 import math
 import re
+from datetime import datetime, timezone
 from typing import Any
 
-from storage import append_log, ensure_base_secrets, load_all_ic_devices, update_ic_device_telemetry
+from config import (
+    TELEMETRY_HEARTBEAT_SEC,
+    TELEMETRY_HUM_DEADBAND_PCT,
+    TELEMETRY_MIN_WRITE_SEC,
+    TELEMETRY_TEMP_DEADBAND_C,
+)
+from storage import (
+    append_ic_telemetry_point,
+    append_log,
+    ensure_base_secrets,
+    load_all_ic_devices,
+    load_last_ic_telemetry_point,
+    update_ic_device_telemetry,
+)
 from tuya_client import fetch_tuya_hub_climate
 from yandex_oauth import (
     handle_oauth_authorize,
@@ -118,10 +132,84 @@ def _format_response(data: dict[str, Any], raw_mode: bool, status_code: int = 20
     }
 
 
+def _numbers_equal(a: Any, b: Any, eps: float = 1e-4) -> bool:
+    if a is None and b is None:
+        return True
+    if a is None or b is None or isinstance(a, bool) or isinstance(b, bool):
+        return False
+    try:
+        fa = float(a)
+        fb = float(b)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(fa) and math.isfinite(fb)):
+        return False
+    return abs(fa - fb) <= eps
+
+
+def _parse_utc_iso(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        s = raw.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _should_write_telemetry_point(
+    last_pt: dict[str, Any] | None,
+    temp_c: float | None,
+    hum_pct: float | None,
+    assumed_is_on: bool,
+    season_mode: str,
+    now_utc: datetime,
+) -> tuple[bool, str]:
+    if not last_pt:
+        return True, "initial"
+
+    if bool(last_pt.get("assumed_is_on", False)) != bool(assumed_is_on):
+        return True, "state_change"
+    if str(last_pt.get("season_mode") or "winter") != str(season_mode or "winter"):
+        return True, "season_change"
+
+    last_dt = _parse_utc_iso(last_pt.get("ts"))
+    if last_dt is None:
+        return True, "ts_invalid"
+
+    elapsed_sec = (now_utc - last_dt).total_seconds()
+    if elapsed_sec >= max(60, int(TELEMETRY_HEARTBEAT_SEC)):
+        return True, "heartbeat"
+    if elapsed_sec < max(0, int(TELEMETRY_MIN_WRITE_SEC)):
+        return False, "min_interval"
+
+    if temp_c is not None:
+        prev_temp = last_pt.get("temperature_c")
+        if prev_temp is None or not math.isfinite(float(prev_temp)):
+            return True, "temp_appeared"
+        if abs(float(temp_c) - float(prev_temp)) + 1e-6 >= float(TELEMETRY_TEMP_DEADBAND_C):
+            return True, "temp_deadband"
+
+    if hum_pct is not None:
+        prev_hum = last_pt.get("humidity_pct")
+        if prev_hum is None or not math.isfinite(float(prev_hum)):
+            return True, "hum_appeared"
+        if abs(float(hum_pct) - float(prev_hum)) + 1e-6 >= float(TELEMETRY_HUM_DEADBAND_PCT):
+            return True, "hum_deadband"
+
+    return False, "deadband_skip"
+
+
 def _run_cron_telemetry_poll() -> dict[str, Any]:
     devices = load_all_ic_devices(wait_timeout=1.5)
     hub_cache: dict[str, dict[str, Any]] = {}
     updated = 0
+    points_written = 0
+    points_skipped = 0
+    now_utc = datetime.now(timezone.utc)
 
     for dev in devices:
         uid = str(dev.get("user_id") or "").strip()
@@ -141,14 +229,53 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         if not has_temp and not has_hum:
             continue
 
-        if update_ic_device_telemetry(
-            uid,
-            dev_id,
-            float(temp_c) if has_temp else None,
-            float(hum_pct) if has_hum else None,
-            wait_timeout=1.5,
-        ):
-            updated += 1
+        new_temp = float(temp_c) if has_temp else None
+        new_hum = float(hum_pct) if has_hum else None
+
+        temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
+        hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
+        if temp_changed or hum_changed:
+            if update_ic_device_telemetry(
+                uid,
+                dev_id,
+                new_temp if temp_changed else None,
+                new_hum if hum_changed else None,
+                wait_timeout=1.5,
+            ):
+                updated += 1
+
+        assumed_is_on = bool(dev.get("assumed_is_on", False))
+        season_mode = str(dev.get("season_mode") or "winter")
+        last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
+        should_write, write_reason = _should_write_telemetry_point(
+            last_pt,
+            new_temp,
+            new_hum,
+            assumed_is_on,
+            season_mode,
+            now_utc,
+        )
+        if should_write:
+            ok_pt = append_ic_telemetry_point(
+                uid,
+                {
+                    "device_id": dev_id,
+                    "device_name": str(dev.get("device_name") or dev_id),
+                    "ts": now_utc,
+                    "raw_temp_c": new_temp,
+                    "temperature_c": new_temp,
+                    "humidity_pct": new_hum,
+                    "assumed_is_on": assumed_is_on,
+                    "fsm_state": "POLL",
+                    "season_mode": season_mode,
+                    "status": write_reason,
+                },
+                wait_timeout=1.5,
+            )
+            if ok_pt:
+                points_written += 1
+        else:
+            points_skipped += 1
 
     summary = {
         "ok": True,
@@ -156,6 +283,8 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         "devices_total": len(devices),
         "hubs_polled": len(hub_cache),
         "updated": updated,
+        "points_written": points_written,
+        "points_skipped": points_skipped,
     }
     append_log("system", "cron_telemetry_poll", summary, level="debug")
     return summary
@@ -308,4 +437,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T1000Z-3f7a1c92 | src/index.py | normalize API Gateway {proxy+} path and add debug http_not_found log
+# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/index.py | write ic_telemetry_points with deadband, min/max intervals and skip idle ic_devices updates

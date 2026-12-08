@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1410Z-6c3f8a21 | src/config.py
+# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -23,7 +23,11 @@ LOGS_DIR = S3_MOUNT_DIR / "logs" / "smart-ic"
 
 YDB_ENDPOINT = os.environ.get("YDB_ENDPOINT", "").strip()
 YDB_DATABASE = os.environ.get("YDB_DATABASE", "").strip()
-TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "30"))
+TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
+TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
+TELEMETRY_HEARTBEAT_SEC = int(os.environ.get("TELEMETRY_HEARTBEAT_SEC", "300"))
+TELEMETRY_TEMP_DEADBAND_C = float(os.environ.get("TELEMETRY_TEMP_DEADBAND_C", "0.2"))
+TELEMETRY_HUM_DEADBAND_PCT = float(os.environ.get("TELEMETRY_HUM_DEADBAND_PCT", "3.0"))
 
 TZ_NAME = os.environ.get("TZ_NAME", "Europe/Podgorica").strip() or "Europe/Podgorica"
 SUPPORTED_TIMEZONES = (
@@ -45,4 +49,4 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
 
 
 TZ = resolve_timezone(TZ_NAME)
-# BUILD_END: bld-20261207T1410Z-6c3f8a21 | src/config.py | switch default timezone to Europe/Podgorica via ZoneInfo
+# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/config.py | set TELEMETRY_TTL_DAYS default to 7 and add telemetry write thresholds

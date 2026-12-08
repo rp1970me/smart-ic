@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/tuya_client.py
+# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -272,9 +272,13 @@ def fetch_tuya_hub_climate(hub_id: str, user_id: str = "system") -> dict[str, An
 
     temp_val: float | None = None
     hum_val: float | None = None
+    temp_exact = False
+    hum_exact = False
 
     for item in props:
         code = str(item.get("code") or item.get("dp_code") or "").strip().lower()
+        if not code or "calibration" in code or "offset" in code or "alarm" in code:
+            continue
         raw_val = item.get("value")
         if raw_val is None or isinstance(raw_val, bool):
             continue
@@ -285,14 +289,24 @@ def fetch_tuya_hub_climate(hub_id: str, user_id: str = "system") -> dict[str, An
         if not math.isfinite(num):
             continue
 
-        if "temp" in code and temp_val is None:
+        is_exact_temp = code in ("temp_current", "va_temperature", "temperature")
+        if is_exact_temp or ("temp" in code and temp_val is None):
             scaled = num / 10.0 if abs(num) > 80.0 else num
             if math.isfinite(scaled) and -50.0 <= scaled <= 80.0:
-                temp_val = round(scaled, 2)
-        elif ("humidity" in code or "hum" in code) and hum_val is None:
+                if is_exact_temp or not temp_exact:
+                    temp_val = round(scaled, 2)
+                    if is_exact_temp:
+                        temp_exact = True
+            continue
+
+        is_exact_hum = code in ("humidity_value", "va_humidity", "humidity")
+        if is_exact_hum or (("humidity" in code or "hum" in code) and hum_val is None):
             scaled = num / 10.0 if num > 100.0 else num
             if math.isfinite(scaled) and 0.0 <= scaled <= 100.0:
-                hum_val = round(scaled, 2)
+                if is_exact_hum or not hum_exact:
+                    hum_val = round(scaled, 2)
+                    if is_exact_hum:
+                        hum_exact = True
 
     ok = bool(isinstance(resp, dict) and resp.get("success"))
     return {
@@ -391,4 +405,4 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
         )
 
     return hubs
-# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/tuya_client.py | add Tuya v2.0 shadow/properties climate polling for wnykq hubs
+# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/tuya_client.py | ignore calibration properties and prefer exact temp_current and humidity_value

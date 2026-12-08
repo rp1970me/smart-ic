@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/storage.py
+# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/storage.py
 import hashlib
 import json
 import math
 import threading
 import time
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,7 @@ from config import (
     OAUTH_LOGIN,
     OAUTH_PASSWORD,
     SECRET_KEY,
+    TELEMETRY_TTL_DAYS,
     TUYA_API_BASE,
     TUYA_CLIENT_ID,
     TUYA_SECRET,
@@ -32,6 +33,9 @@ _SECRETS_CACHE: dict[tuple[str, str], str] = {}
 _SECRETS_CACHE_TS = 0.0
 _SECRETS_INIT_DONE = False
 _SECRETS_TTL_SEC = 300.0
+
+_TELEMETRY_LAST_LOCK = threading.Lock()
+_TELEMETRY_LAST_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 
 _SENSITIVE_KEYS = {
     "authorization",
@@ -76,6 +80,15 @@ def _to_utc_iso(val: Any = None) -> str:
     if isinstance(val, datetime):
         dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        num = float(val)
+        if math.isfinite(num):
+            if abs(num) > 1e14:
+                num /= 1_000_000.0
+            elif abs(num) > 1e11:
+                num /= 1_000.0
+            dt = datetime.fromtimestamp(num, tz=timezone.utc)
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(val, str) and val.strip():
         s = val.strip()
         try:
@@ -85,7 +98,10 @@ def _to_utc_iso(val: Any = None) -> str:
             dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:
-            pass
+            try:
+                return _to_utc_iso(float(s))
+            except Exception:
+                pass
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -430,6 +446,99 @@ def update_ic_device_telemetry(
         return False
 
 
+def load_last_ic_telemetry_point(
+    user_id: str,
+    device_id: str,
+    wait_timeout: float = 1.5,
+) -> dict[str, Any] | None:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return None
+    key = (uid, dev_id)
+    with _TELEMETRY_LAST_LOCK:
+        cached = _TELEMETRY_LAST_CACHE.get(key)
+    if cached is not None:
+        return dict(cached) if cached else None
+    try:
+        q = f"""
+        SELECT ts, raw_temp_c, temperature_c, humidity_pct, assumed_is_on, season_mode
+        FROM ic_telemetry_points
+        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)}
+        ORDER BY ts DESC
+        LIMIT 1;
+        """
+        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        if res and res[0].rows:
+            r = res[0].rows[0]
+            point = {
+                "ts": _to_utc_iso(r.get("ts")),
+                "raw_temp_c": r.get("raw_temp_c"),
+                "temperature_c": r.get("temperature_c"),
+                "humidity_pct": r.get("humidity_pct"),
+                "assumed_is_on": bool(r.get("assumed_is_on", False)),
+                "season_mode": str(r.get("season_mode") or "winter"),
+            }
+            with _TELEMETRY_LAST_LOCK:
+                _TELEMETRY_LAST_CACHE[key] = dict(point)
+            return point
+        with _TELEMETRY_LAST_LOCK:
+            _TELEMETRY_LAST_CACHE[key] = {}
+        return None
+    except Exception as exc:
+        append_log(uid, "ydb_load_last_ic_telemetry_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return None
+
+
+def append_ic_telemetry_point(
+    user_id: str,
+    row: dict[str, Any],
+    wait_timeout: float = 1.5,
+) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(row.get("device_id") or "").strip()
+    if not uid or not dev_id:
+        return False
+    ts_utc = _to_utc_iso(row.get("ts"))
+    dt_utc = datetime.fromisoformat(ts_utc.replace("Z", "+00:00"))
+    exp_utc = (dt_utc + timedelta(days=max(1, TELEMETRY_TTL_DAYS))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        q = f"""
+        UPSERT INTO ic_telemetry_points (
+            user_id, device_id, ts, device_name, raw_temp_c, temperature_c,
+            humidity_pct, assumed_is_on, fsm_state, season_mode, slope_c_h, status, expires_at
+        ) VALUES (
+            {_yql_str(uid)},
+            {_yql_str(dev_id)},
+            Timestamp("{ts_utc}"),
+            {_yql_str(row.get("device_name") or dev_id)},
+            {_yql_double(row.get("raw_temp_c"))},
+            {_yql_double(row.get("temperature_c"))},
+            {_yql_double(row.get("humidity_pct"))},
+            {_yql_bool(row.get("assumed_is_on", False))},
+            {_yql_str(row.get("fsm_state") or "POLL")},
+            {_yql_str(row.get("season_mode") or "winter")},
+            {_yql_double(row.get("slope_c_h"))},
+            {_yql_str(row.get("status") or "ok")},
+            Timestamp("{exp_utc}")
+        );
+        """
+        _ydb_exec(q, wait_timeout=wait_timeout)
+        with _TELEMETRY_LAST_LOCK:
+            _TELEMETRY_LAST_CACHE[(uid, dev_id)] = {
+                "ts": ts_utc,
+                "raw_temp_c": row.get("raw_temp_c"),
+                "temperature_c": row.get("temperature_c"),
+                "humidity_pct": row.get("humidity_pct"),
+                "assumed_is_on": bool(row.get("assumed_is_on", False)),
+                "season_mode": str(row.get("season_mode") or "winter"),
+            }
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_append_ic_telemetry_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
 def upsert_ic_device(user_id: str, dev: dict[str, Any], wait_timeout: float = 1.5) -> bool:
     uid = str(user_id or "").strip()
     dev_id = str(dev.get("device_id") or dev.get("id") or "").strip()
@@ -525,4 +634,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/storage.py | add load_all_ic_devices and update_ic_device_telemetry for cron polling
+# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/storage.py | add ic_telemetry_points read/write helpers with in-memory last point cache
