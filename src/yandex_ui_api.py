@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1819Z-9f2c4e18 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261208T0843Z-3d8a1c72 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -41,14 +41,14 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     {
                         "type": "devices.capabilities.on_off",
                         "retrievable": True,
-                        "reportable": False,
+                        "reportable": True,
                     },
                 ],
                 "properties": [
                     {
                         "type": "devices.properties.float",
                         "retrievable": True,
-                        "reportable": False,
+                        "reportable": True,
                         "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"},
                     },
                 ],
@@ -208,4 +208,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261207T1819Z-9f2c4e18 | src/yandex_ui_api.py | switch device type to devices.types.fan for discovery test
+# BUILD_END: bld-20261208T0843Z-3d8a1c72 | src/yandex_ui_api.py | set reportable=True in discovery capabilities and properties
