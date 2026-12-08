@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T0752Z-6c4e8a15 | src/index.py
+# FILE_BUILD: bld-20261208T0813Z-4a9c2e18 | src/index.py
 import json
 from typing import Any
 
@@ -203,9 +203,22 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         if path.endswith("/user/unlink") and method == "POST":
             return _dispatch_smart_home_request("unlink", event, parsed_body, context, raw_mode=False)
 
+    append_log(
+        "system",
+        "uya_route_not_found",
+        {
+            "method": method,
+            "resolved_path": path,
+            "event_path": event.get("path"),
+            "event_url": event.get("url"),
+            "event_params": event.get("params"),
+            "event_keys": sorted(str(k) for k in event.keys()),
+        },
+        level="debug",
+    )
     return {
         "statusCode": 404,
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T0752Z-6c4e8a15 | src/index.py | support HEAD /v1.0 availability check for API Gateway
+# BUILD_END: bld-20261208T0813Z-4a9c2e18 | src/index.py | add debug logging on 404 route mismatch
