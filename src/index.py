@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/index.py
+# FILE_BUILD: bld-20261208T1000Z-3f7a1c92 | src/index.py
 import json
 import math
+import re
 from typing import Any
 
 from storage import append_log, ensure_base_secrets, load_all_ic_devices, update_ic_device_telemetry
@@ -26,6 +27,48 @@ def _extract_dict(value: Any) -> dict[str, Any]:
         except Exception:
             return {}
     return {}
+
+
+def _clean_path(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return "/"
+    s = s.split("?", 1)[0].split("#", 1)[0].strip()
+    if not s:
+        return "/"
+    s = re.sub(r"/+", "/", s)
+    if not s.startswith("/"):
+        s = "/" + s
+    if len(s) > 1 and s.endswith("/"):
+        s = s.rstrip("/")
+    return s or "/"
+
+
+def _resolve_request_path(event: dict[str, Any]) -> str:
+    raw_path = str(event.get("path") or "").strip()
+    if raw_path and "{" not in raw_path and "}" not in raw_path:
+        return _clean_path(raw_path)
+
+    raw_url = str(event.get("url") or "").strip()
+    if raw_url and "{" not in raw_url and "}" not in raw_url:
+        return _clean_path(raw_url)
+
+    for container_key in ("pathParams", "params"):
+        container = event.get(container_key)
+        if isinstance(container, dict):
+            proxy_val = str(container.get("proxy") or "").strip().lstrip("/")
+            if proxy_val:
+                return _clean_path(f"/v1.0/{proxy_val}")
+
+    req_ctx = event.get("requestContext")
+    if isinstance(req_ctx, dict):
+        http_ctx = req_ctx.get("http")
+        if isinstance(http_ctx, dict):
+            ctx_path = str(http_ctx.get("path") or "").strip()
+            if ctx_path and "{" not in ctx_path and "}" not in ctx_path:
+                return _clean_path(ctx_path)
+
+    return "/"
 
 
 def _resolve_trigger(event: dict[str, Any], body_data: dict[str, Any]) -> str:
@@ -195,7 +238,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
 
     ensure_base_secrets()
 
-    path = str(event.get("path") or event.get("url") or "/")
+    path = _resolve_request_path(event)
     method = str(event.get("httpMethod") or "GET").upper()
 
     if path.startswith("/settings"):
@@ -248,9 +291,21 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         if path.endswith("/user/unlink") and method == "POST":
             return _dispatch_smart_home_request("unlink", event, parsed_body, context, raw_mode=False)
 
+    append_log(
+        "system",
+        "http_not_found",
+        {
+            "method": method,
+            "resolved_path": path,
+            "raw_path": event.get("path"),
+            "raw_url": event.get("url"),
+            "path_params": event.get("pathParams"),
+        },
+        level="debug",
+    )
     return {
         "statusCode": 404,
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/index.py | replace cron stub with wnykq hub climate telemetry polling
+# BUILD_END: bld-20261208T1000Z-3f7a1c92 | src/index.py | normalize API Gateway {proxy+} path and add debug http_not_found log
