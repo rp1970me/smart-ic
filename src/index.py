@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T0813Z-4a9c2e18 | src/index.py
+# FILE_BUILD: bld-20261208T0820Z-7f3b9d04 | src/index.py
 import json
 from typing import Any
 
@@ -24,6 +24,23 @@ def _extract_dict(value: Any) -> dict[str, Any]:
         except Exception:
             return {}
     return {}
+
+
+def _resolve_path(event: dict[str, Any]) -> str:
+    raw_path = str(event.get("path") or "").strip()
+    if raw_path and "{" not in raw_path:
+        path = raw_path
+    else:
+        raw_url = str(event.get("url") or "").strip()
+        if raw_url:
+            path = raw_url.split("?", 1)[0].strip()
+        else:
+            params = event.get("params") or event.get("pathParams") or {}
+            proxy = str(params.get("proxy") or "").strip().lstrip("/") if isinstance(params, dict) else ""
+            path = f"/v1.0/{proxy}" if proxy else (raw_path or "/")
+    if len(path) > 1:
+        path = path.rstrip("/")
+    return path or "/"
 
 
 def _resolve_trigger(event: dict[str, Any], body_data: dict[str, Any]) -> str:
@@ -150,7 +167,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
 
     ensure_base_secrets()
 
-    path = str(event.get("path") or event.get("url") or "/")
+    path = _resolve_path(event)
     method = str(event.get("httpMethod") or "GET").upper()
 
     if path.startswith("/settings"):
@@ -221,4 +238,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T0813Z-4a9c2e18 | src/index.py | add debug logging on 404 route mismatch
+# BUILD_END: bld-20261208T0820Z-7f3b9d04 | src/index.py | resolve real path from url/params when API Gateway passes {proxy+} template
