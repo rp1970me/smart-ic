@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1148Z-5e2b9d41 | src/storage.py
+# FILE_BUILD: bld-20261208T1305Z-8b4d2e19 | src/storage.py
 import hashlib
 import json
 import math
@@ -189,14 +189,23 @@ def _get_ydb_pool(wait_timeout: float = 1.5):
             return None
 
 
-def _ydb_exec(query: str, params: dict[str, Any] | None = None, wait_timeout: float = 1.5):
+def _ydb_exec(
+    query: str,
+    params: dict[str, Any] | None = None,
+    wait_timeout: float = 1.5,
+    read_only: bool = False,
+):
     pool = _get_ydb_pool(wait_timeout=wait_timeout)
     if pool is None:
         return None
 
     def _op(session):
-        tx = session.transaction(ydb.SerializableReadWrite())
-        return tx.execute(query, params or {}, commit_tx=True)
+        tx_mode = ydb.OnlineReadOnly() if read_only else ydb.SerializableReadWrite()
+        tx = session.transaction(tx_mode)
+        if params:
+            prepared = session.prepare(query)
+            return tx.execute(prepared, params, commit_tx=True)
+        return tx.execute(query, {}, commit_tx=True)
 
     return pool.retry_operation_sync(_op)
 
@@ -208,33 +217,31 @@ def _yql_str(val: Any) -> str:
     return f'"{s}"'
 
 
-def _yql_bool(val: Any) -> str:
-    if val is None:
-        return "NULL"
-    if isinstance(val, str):
-        return "true" if val.strip().lower() in ("true", "1", "yes", "on") else "false"
-    return "true" if bool(val) else "false"
-
-
-def _yql_double(val: Any) -> str:
+def _opt_double(val: Any) -> float | None:
     if val is None or isinstance(val, bool):
-        return "NULL"
+        return None
     try:
         num = float(val)
     except (TypeError, ValueError):
-        return "NULL"
-    if not math.isfinite(num):
-        return "NULL"
-    return repr(num)
+        return None
+    return num if math.isfinite(num) else None
 
 
-def _yql_int(val: Any) -> str:
+def _param_bool(val: Any, default: bool = False) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, str):
+        return val.strip().lower() in ("true", "1", "yes", "on")
+    return bool(val)
+
+
+def _param_int(val: Any, default: int = 0) -> int:
     if val is None or isinstance(val, bool):
-        return "NULL"
+        return default
     try:
-        return str(int(val))
+        return int(val)
     except (TypeError, ValueError):
-        return "NULL"
+        return default
 
 
 def normalize_hhmm(raw: Any) -> str:
@@ -303,6 +310,7 @@ def ensure_base_secrets(force_refresh: bool = False, wait_timeout: float = 1.5) 
             res = _ydb_exec(
                 "SELECT scope, secret_key, secret_value FROM base_secrets;",
                 wait_timeout=wait_timeout,
+                read_only=True,
             )
             if res and res[0].rows:
                 for r in res[0].rows:
@@ -359,11 +367,15 @@ def set_secret(scope: str, key: str, value: str, wait_timeout: float = 1.5) -> b
         return False
     now_utc = _to_utc_iso()
     try:
-        q = f"""
+        q = """
+        DECLARE $sc AS Utf8;
+        DECLARE $sk AS Utf8;
+        DECLARE $sv AS Utf8;
+        DECLARE $now_ts AS Utf8;
         UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
-        VALUES ({_yql_str(sc)}, {_yql_str(sk)}, {_yql_str(sv)}, Timestamp("{now_utc}"));
+        VALUES ($sc, $sk, $sv, CAST($now_ts AS Timestamp));
         """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        _ydb_exec(q, params={"$sc": sc, "$sk": sk, "$sv": sv, "$now_ts": now_utc}, wait_timeout=wait_timeout)
         with _SECRETS_LOCK:
             _SECRETS_CACHE[(sc, sk)] = sv
             _SECRETS_CACHE_TS = time.monotonic()
@@ -420,14 +432,15 @@ def load_ic_devices(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, A
     if not uid:
         return []
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
         SELECT user_id, device_id, device_name, ir_hub_id, sensor_id,
                assumed_is_on, season_mode, target_temp_c, vacation_mode,
                temperature_c, humidity_pct, last_command_at, updated_at
         FROM ic_devices
-        WHERE user_id = {_yql_str(uid)};
+        WHERE user_id = $uid;
         """
-        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        res = _ydb_exec(q, params={"$uid": uid}, wait_timeout=wait_timeout, read_only=True)
         if not res or not res[0].rows:
             return []
         return [_row_to_ic_device(r, default_uid=uid) for r in res[0].rows]
@@ -444,7 +457,7 @@ def load_all_ic_devices(wait_timeout: float = 1.5) -> list[dict[str, Any]]:
                temperature_c, humidity_pct, last_command_at, updated_at
         FROM ic_devices;
         """
-        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        res = _ydb_exec(q, wait_timeout=wait_timeout, read_only=True)
         if not res or not res[0].rows:
             return []
         return [_row_to_ic_device(r) for r in res[0].rows]
@@ -458,16 +471,17 @@ def load_ic_regulation_rules(user_id: str, wait_timeout: float = 1.5) -> dict[st
     if not uid:
         return {}
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
         SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
                window_start, window_end, min_hold_minutes, ols_window_minutes,
                look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
                gradient_check_min_delta_c, max_retry_count
         FROM ic_regulation_rules
-        WHERE user_id = {_yql_str(uid)};
+        WHERE user_id = $uid;
         """
-        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        res = _ydb_exec(q, params={"$uid": uid}, wait_timeout=wait_timeout, read_only=True)
         if not res or not res[0].rows:
             return {}
         out: dict[str, dict[str, Any]] = {}
@@ -491,7 +505,7 @@ def load_all_ic_regulation_rules(wait_timeout: float = 1.5) -> dict[tuple[str, s
                gradient_check_min_delta_c, max_retry_count
         FROM ic_regulation_rules;
         """
-        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        res = _ydb_exec(q, wait_timeout=wait_timeout, read_only=True)
         if not res or not res[0].rows:
             return {}
         out: dict[tuple[str, str], dict[str, Any]] = {}
@@ -519,7 +533,27 @@ def upsert_ic_regulation_rule(
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $dev_name AS Utf8;
+        DECLARE $auto_enabled AS Bool;
+        DECLARE $predictive_enabled AS Bool;
+        DECLARE $hysteresis_c AS Double?;
+        DECLARE $overshoot_margin_c AS Double?;
+        DECLARE $temp_offset_c AS Double?;
+        DECLARE $window_start AS Utf8;
+        DECLARE $window_end AS Utf8;
+        DECLARE $min_hold_minutes AS Int32;
+        DECLARE $ols_window_minutes AS Int32;
+        DECLARE $look_ahead_minutes AS Int32;
+        DECLARE $min_r2 AS Double?;
+        DECLARE $min_slope_c_h AS Double?;
+        DECLARE $min_points AS Int32;
+        DECLARE $smooth_points AS Int32;
+        DECLARE $gradient_check_min_delta_c AS Double?;
+        DECLARE $max_retry_count AS Int32;
+        DECLARE $now_ts AS Utf8;
         UPSERT INTO ic_regulation_rules (
             user_id, device_id, device_name, auto_enabled, predictive_enabled,
             hysteresis_c, overshoot_margin_c, temp_offset_c,
@@ -527,29 +561,36 @@ def upsert_ic_regulation_rule(
             look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
             gradient_check_min_delta_c, max_retry_count, updated_at
         ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(dev_id)},
-            {_yql_str(rule.get("device_name") or dev_id)},
-            {_yql_bool(rule.get("auto_enabled", True))},
-            {_yql_bool(rule.get("predictive_enabled", True))},
-            {_yql_double(rule.get("hysteresis_c", 0.5))},
-            {_yql_double(rule.get("overshoot_margin_c", 0.5))},
-            {_yql_double(rule.get("temp_offset_c", 0.0))},
-            {_yql_str(win_start)},
-            {_yql_str(win_end)},
-            {_yql_int(rule.get("min_hold_minutes", 15))},
-            {_yql_int(rule.get("ols_window_minutes", 30))},
-            {_yql_int(rule.get("look_ahead_minutes", 15))},
-            {_yql_double(rule.get("min_r2", 0.6))},
-            {_yql_double(rule.get("min_slope_c_h", 0.2))},
-            {_yql_int(rule.get("min_points", 5))},
-            {_yql_int(rule.get("smooth_points", 3))},
-            {_yql_double(rule.get("gradient_check_min_delta_c", 0.1))},
-            {_yql_int(rule.get("max_retry_count", 3))},
-            Timestamp("{now_utc}")
+            $uid, $dev_id, $dev_name, $auto_enabled, $predictive_enabled,
+            $hysteresis_c, $overshoot_margin_c, $temp_offset_c,
+            $window_start, $window_end, $min_hold_minutes, $ols_window_minutes,
+            $look_ahead_minutes, $min_r2, $min_slope_c_h, $min_points, $smooth_points,
+            $gradient_check_min_delta_c, $max_retry_count, CAST($now_ts AS Timestamp)
         );
         """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$dev_name": str(rule.get("device_name") or dev_id),
+            "$auto_enabled": _param_bool(rule.get("auto_enabled"), True),
+            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
+            "$hysteresis_c": _opt_double(rule.get("hysteresis_c", 0.5)),
+            "$overshoot_margin_c": _opt_double(rule.get("overshoot_margin_c", 0.5)),
+            "$temp_offset_c": _opt_double(rule.get("temp_offset_c", 0.0)),
+            "$window_start": win_start,
+            "$window_end": win_end,
+            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), 15),
+            "$ols_window_minutes": _param_int(rule.get("ols_window_minutes"), 30),
+            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), 15),
+            "$min_r2": _opt_double(rule.get("min_r2", 0.6)),
+            "$min_slope_c_h": _opt_double(rule.get("min_slope_c_h", 0.2)),
+            "$min_points": _param_int(rule.get("min_points"), 5),
+            "$smooth_points": _param_int(rule.get("smooth_points"), 3),
+            "$gradient_check_min_delta_c": _opt_double(rule.get("gradient_check_min_delta_c", 0.1)),
+            "$max_retry_count": _param_int(rule.get("max_retry_count"), 3),
+            "$now_ts": now_utc,
+        }
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_upsert_ic_rule_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -562,11 +603,13 @@ def delete_ic_regulation_rule(user_id: str, device_id: str, wait_timeout: float 
     if not uid or not dev_id:
         return False
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
         DELETE FROM ic_regulation_rules
-        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        WHERE user_id = $uid AND device_id = $dev_id;
         """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        _ydb_exec(q, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_delete_ic_rule_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -611,22 +654,53 @@ def update_ic_device_telemetry(
     dev_id = str(device_id or "").strip()
     if not uid or not dev_id:
         return False
-    assignments: list[str] = []
-    if temperature_c is not None and math.isfinite(float(temperature_c)):
-        assignments.append(f"temperature_c = {_yql_double(temperature_c)}")
-    if humidity_pct is not None and math.isfinite(float(humidity_pct)):
-        assignments.append(f"humidity_pct = {_yql_double(humidity_pct)}")
-    if not assignments:
+    t_val = _opt_double(temperature_c)
+    h_val = _opt_double(humidity_pct)
+    if t_val is None and h_val is None:
         return False
     now_utc = _to_utc_iso()
-    assignments.append(f'updated_at = Timestamp("{now_utc}")')
     try:
-        q = f"""
-        UPDATE ic_devices
-        SET {", ".join(assignments)}
-        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
-        """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        if t_val is not None and h_val is not None:
+            q = """
+            DECLARE $uid AS Utf8;
+            DECLARE $dev_id AS Utf8;
+            DECLARE $temp_c AS Double;
+            DECLARE $hum_pct AS Double;
+            DECLARE $now_ts AS Utf8;
+            UPDATE ic_devices
+            SET temperature_c = $temp_c, humidity_pct = $hum_pct, updated_at = CAST($now_ts AS Timestamp)
+            WHERE user_id = $uid AND device_id = $dev_id;
+            """
+            params: dict[str, Any] = {
+                "$uid": uid,
+                "$dev_id": dev_id,
+                "$temp_c": t_val,
+                "$hum_pct": h_val,
+                "$now_ts": now_utc,
+            }
+        elif t_val is not None:
+            q = """
+            DECLARE $uid AS Utf8;
+            DECLARE $dev_id AS Utf8;
+            DECLARE $temp_c AS Double;
+            DECLARE $now_ts AS Utf8;
+            UPDATE ic_devices
+            SET temperature_c = $temp_c, updated_at = CAST($now_ts AS Timestamp)
+            WHERE user_id = $uid AND device_id = $dev_id;
+            """
+            params = {"$uid": uid, "$dev_id": dev_id, "$temp_c": t_val, "$now_ts": now_utc}
+        else:
+            q = """
+            DECLARE $uid AS Utf8;
+            DECLARE $dev_id AS Utf8;
+            DECLARE $hum_pct AS Double;
+            DECLARE $now_ts AS Utf8;
+            UPDATE ic_devices
+            SET humidity_pct = $hum_pct, updated_at = CAST($now_ts AS Timestamp)
+            WHERE user_id = $uid AND device_id = $dev_id;
+            """
+            params = {"$uid": uid, "$dev_id": dev_id, "$hum_pct": h_val, "$now_ts": now_utc}
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_update_telemetry_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -648,14 +722,16 @@ def load_last_ic_telemetry_point(
     if cached is not None:
         return dict(cached) if cached else None
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
         SELECT ts, raw_temp_c, temperature_c, humidity_pct, assumed_is_on, season_mode
         FROM ic_telemetry_points
-        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)}
+        WHERE user_id = $uid AND device_id = $dev_id
         ORDER BY ts DESC
         LIMIT 1;
         """
-        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        res = _ydb_exec(q, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout, read_only=True)
         if res and res[0].rows:
             r = res[0].rows[0]
             point = {
@@ -690,27 +766,44 @@ def append_ic_telemetry_point(
     dt_utc = datetime.fromisoformat(ts_utc.replace("Z", "+00:00"))
     exp_utc = (dt_utc + timedelta(days=max(1, TELEMETRY_TTL_DAYS))).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $ts_str AS Utf8;
+        DECLARE $dev_name AS Utf8;
+        DECLARE $raw_temp_c AS Double?;
+        DECLARE $temp_c AS Double?;
+        DECLARE $hum_pct AS Double?;
+        DECLARE $assumed_is_on AS Bool;
+        DECLARE $fsm_state AS Utf8;
+        DECLARE $season_mode AS Utf8;
+        DECLARE $slope_c_h AS Double?;
+        DECLARE $status AS Utf8;
+        DECLARE $exp_str AS Utf8;
         UPSERT INTO ic_telemetry_points (
             user_id, device_id, ts, device_name, raw_temp_c, temperature_c,
             humidity_pct, assumed_is_on, fsm_state, season_mode, slope_c_h, status, expires_at
         ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(dev_id)},
-            Timestamp("{ts_utc}"),
-            {_yql_str(row.get("device_name") or dev_id)},
-            {_yql_double(row.get("raw_temp_c"))},
-            {_yql_double(row.get("temperature_c"))},
-            {_yql_double(row.get("humidity_pct"))},
-            {_yql_bool(row.get("assumed_is_on", False))},
-            {_yql_str(row.get("fsm_state") or "POLL")},
-            {_yql_str(row.get("season_mode") or "winter")},
-            {_yql_double(row.get("slope_c_h"))},
-            {_yql_str(row.get("status") or "ok")},
-            Timestamp("{exp_utc}")
+            $uid, $dev_id, CAST($ts_str AS Timestamp), $dev_name, $raw_temp_c, $temp_c,
+            $hum_pct, $assumed_is_on, $fsm_state, $season_mode, $slope_c_h, $status, CAST($exp_str AS Timestamp)
         );
         """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$ts_str": ts_utc,
+            "$dev_name": str(row.get("device_name") or dev_id),
+            "$raw_temp_c": _opt_double(row.get("raw_temp_c")),
+            "$temp_c": _opt_double(row.get("temperature_c")),
+            "$hum_pct": _opt_double(row.get("humidity_pct")),
+            "$assumed_is_on": _param_bool(row.get("assumed_is_on"), False),
+            "$fsm_state": str(row.get("fsm_state") or "POLL"),
+            "$season_mode": str(row.get("season_mode") or "winter"),
+            "$slope_c_h": _opt_double(row.get("slope_c_h")),
+            "$status": str(row.get("status") or "ok"),
+            "$exp_str": exp_utc,
+        }
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
         with _TELEMETRY_LAST_LOCK:
             _TELEMETRY_LAST_CACHE[(uid, dev_id)] = {
                 "ts": ts_utc,
@@ -733,28 +826,44 @@ def upsert_ic_device(user_id: str, dev: dict[str, Any], wait_timeout: float = 1.
         return False
     now_utc = _to_utc_iso()
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $dev_name AS Utf8;
+        DECLARE $ir_hub_id AS Utf8;
+        DECLARE $sensor_id AS Utf8;
+        DECLARE $assumed_is_on AS Bool;
+        DECLARE $season_mode AS Utf8;
+        DECLARE $target_temp_c AS Double?;
+        DECLARE $vacation_mode AS Bool;
+        DECLARE $temp_c AS Double?;
+        DECLARE $hum_pct AS Double?;
+        DECLARE $now_ts AS Utf8;
         UPSERT INTO ic_devices (
             user_id, device_id, device_name, ir_hub_id, sensor_id,
             assumed_is_on, season_mode, target_temp_c, vacation_mode,
             temperature_c, humidity_pct, last_command_at, updated_at
         ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(dev_id)},
-            {_yql_str(dev.get("device_name") or dev_id)},
-            {_yql_str(dev.get("ir_hub_id") or "")},
-            {_yql_str(dev.get("sensor_id") or "")},
-            {_yql_bool(dev.get("assumed_is_on", False))},
-            {_yql_str(dev.get("season_mode") or "winter")},
-            {_yql_double(dev.get("target_temp_c"))},
-            {_yql_bool(dev.get("vacation_mode", False))},
-            {_yql_double(dev.get("temperature_c"))},
-            {_yql_double(dev.get("humidity_pct"))},
-            Timestamp("{now_utc}"),
-            Timestamp("{now_utc}")
+            $uid, $dev_id, $dev_name, $ir_hub_id, $sensor_id,
+            $assumed_is_on, $season_mode, $target_temp_c, $vacation_mode,
+            $temp_c, $hum_pct, CAST($now_ts AS Timestamp), CAST($now_ts AS Timestamp)
         );
         """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$dev_name": str(dev.get("device_name") or dev_id),
+            "$ir_hub_id": str(dev.get("ir_hub_id") or ""),
+            "$sensor_id": str(dev.get("sensor_id") or ""),
+            "$assumed_is_on": _param_bool(dev.get("assumed_is_on"), False),
+            "$season_mode": str(dev.get("season_mode") or "winter"),
+            "$target_temp_c": _opt_double(dev.get("target_temp_c")),
+            "$vacation_mode": _param_bool(dev.get("vacation_mode"), False),
+            "$temp_c": _opt_double(dev.get("temperature_c")),
+            "$hum_pct": _opt_double(dev.get("humidity_pct")),
+            "$now_ts": now_utc,
+        }
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_upsert_ic_device_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -767,11 +876,13 @@ def delete_ic_device(user_id: str, device_id: str, wait_timeout: float = 1.5) ->
     if not uid or not dev_id:
         return False
     try:
-        q = f"""
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
         DELETE FROM ic_devices
-        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        WHERE user_id = $uid AND device_id = $dev_id;
         """
-        _ydb_exec(q, wait_timeout=wait_timeout)
+        _ydb_exec(q, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_delete_ic_device_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -822,4 +933,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261208T1148Z-5e2b9d41 | src/storage.py | add ic_regulation_rules CRUD and window sync helpers
+# BUILD_END: bld-20261208T1305Z-8b4d2e19 | src/storage.py | use OnlineReadOnly for SELECT and parameterized YQL queries

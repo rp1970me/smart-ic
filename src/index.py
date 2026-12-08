@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1148Z-5e2b9d41 | src/index.py
+# FILE_BUILD: bld-20261208T1305Z-8b4d2e19 | src/index.py
 import json
 import math
 import re
@@ -263,6 +263,8 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
     points_skipped = 0
     points_skipped_window = 0
     points_skipped_vacation = 0
+    points_skipped_off = 0
+    points_skipped_auto = 0
     now_utc = datetime.now(timezone.utc)
     now_local = now_utc.astimezone(get_active_tz())
 
@@ -315,7 +317,17 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             points_skipped_window += 1
             continue
 
+        if not bool(rule.get("auto_enabled", True)):
+            points_skipped += 1
+            points_skipped_auto += 1
+            continue
+
         assumed_is_on = bool(dev.get("assumed_is_on", False))
+        if not assumed_is_on:
+            points_skipped += 1
+            points_skipped_off += 1
+            continue
+
         season_mode = str(dev.get("season_mode") or "winter")
         last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
         should_write, write_reason = _should_write_telemetry_point(
@@ -359,6 +371,8 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         "points_skipped": points_skipped,
         "points_skipped_window": points_skipped_window,
         "points_skipped_vacation": points_skipped_vacation,
+        "points_skipped_off": points_skipped_off,
+        "points_skipped_auto": points_skipped_auto,
     }
     append_log("system", "cron_telemetry_poll", summary, level="debug")
     return summary
@@ -511,4 +525,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T1148Z-5e2b9d41 | src/index.py | skip ic_telemetry_points outside regulation window or vacation_mode
+# BUILD_END: bld-20261208T1305Z-8b4d2e19 | src/index.py | skip ic_telemetry_points when device is OFF or auto_enabled is false
