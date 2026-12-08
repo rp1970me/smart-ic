@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/storage.py
+# FILE_BUILD: bld-20261208T1148Z-5e2b9d41 | src/storage.py
 import hashlib
 import json
 import math
@@ -80,15 +80,6 @@ def _to_utc_iso(val: Any = None) -> str:
     if isinstance(val, datetime):
         dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    if isinstance(val, (int, float)) and not isinstance(val, bool):
-        num = float(val)
-        if math.isfinite(num):
-            if abs(num) > 1e14:
-                num /= 1_000_000.0
-            elif abs(num) > 1e11:
-                num /= 1_000.0
-            dt = datetime.fromtimestamp(num, tz=timezone.utc)
-            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(val, str) and val.strip():
         s = val.strip()
         try:
@@ -98,10 +89,7 @@ def _to_utc_iso(val: Any = None) -> str:
             dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:
-            try:
-                return _to_utc_iso(float(s))
-            except Exception:
-                pass
+            pass
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -240,6 +228,32 @@ def _yql_double(val: Any) -> str:
     return repr(num)
 
 
+def _yql_int(val: Any) -> str:
+    if val is None or isinstance(val, bool):
+        return "NULL"
+    try:
+        return str(int(val))
+    except (TypeError, ValueError):
+        return "NULL"
+
+
+def normalize_hhmm(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if not s or ":" not in s:
+        return ""
+    parts = s.split(":")
+    if len(parts) < 2:
+        return ""
+    try:
+        hh = int(parts[0])
+        mm = int(parts[1])
+    except (TypeError, ValueError):
+        return ""
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return f"{hh:02d}:{mm:02d}"
+    return ""
+
+
 def hash_password(password: str) -> str:
     return hashlib.sha256(str(password or "").encode("utf-8")).hexdigest()
 
@@ -375,6 +389,32 @@ def _row_to_ic_device(r: dict[str, Any], default_uid: str = "") -> dict[str, Any
     }
 
 
+def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
+    return {
+        "user_id": str(r.get("user_id") or default_uid),
+        "device_id": str(r.get("device_id") or ""),
+        "device_name": str(r.get("device_name") or ""),
+        "auto_enabled": bool(r.get("auto_enabled", True)),
+        "predictive_enabled": bool(r.get("predictive_enabled", True)),
+        "hysteresis_c": r.get("hysteresis_c") if r.get("hysteresis_c") is not None else 0.5,
+        "overshoot_margin_c": r.get("overshoot_margin_c") if r.get("overshoot_margin_c") is not None else 0.5,
+        "temp_offset_c": r.get("temp_offset_c") if r.get("temp_offset_c") is not None else 0.0,
+        "window_start": normalize_hhmm(r.get("window_start")),
+        "window_end": normalize_hhmm(r.get("window_end")),
+        "min_hold_minutes": r.get("min_hold_minutes") if r.get("min_hold_minutes") is not None else 15,
+        "ols_window_minutes": r.get("ols_window_minutes") if r.get("ols_window_minutes") is not None else 30,
+        "look_ahead_minutes": r.get("look_ahead_minutes") if r.get("look_ahead_minutes") is not None else 15,
+        "min_r2": r.get("min_r2") if r.get("min_r2") is not None else 0.6,
+        "min_slope_c_h": r.get("min_slope_c_h") if r.get("min_slope_c_h") is not None else 0.2,
+        "min_points": r.get("min_points") if r.get("min_points") is not None else 5,
+        "smooth_points": r.get("smooth_points") if r.get("smooth_points") is not None else 3,
+        "gradient_check_min_delta_c": (
+            r.get("gradient_check_min_delta_c") if r.get("gradient_check_min_delta_c") is not None else 0.1
+        ),
+        "max_retry_count": r.get("max_retry_count") if r.get("max_retry_count") is not None else 3,
+    }
+
+
 def load_ic_devices(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, Any]]:
     uid = str(user_id or "").strip()
     if not uid:
@@ -411,6 +451,153 @@ def load_all_ic_devices(wait_timeout: float = 1.5) -> list[dict[str, Any]]:
     except Exception as exc:
         append_log("system", "ydb_load_all_ic_devices_error", {"error": str(exc)}, level="warn")
         return []
+
+
+def load_ic_regulation_rules(user_id: str, wait_timeout: float = 1.5) -> dict[str, dict[str, Any]]:
+    uid = str(user_id or "").strip()
+    if not uid:
+        return {}
+    try:
+        q = f"""
+        SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
+               hysteresis_c, overshoot_margin_c, temp_offset_c,
+               window_start, window_end, min_hold_minutes, ols_window_minutes,
+               look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
+               gradient_check_min_delta_c, max_retry_count
+        FROM ic_regulation_rules
+        WHERE user_id = {_yql_str(uid)};
+        """
+        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        if not res or not res[0].rows:
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for r in res[0].rows:
+            rule = _row_to_ic_regulation_rule(r, default_uid=uid)
+            if rule["device_id"]:
+                out[rule["device_id"]] = rule
+        return out
+    except Exception as exc:
+        append_log(uid, "ydb_load_ic_rules_error", {"error": str(exc)}, level="warn")
+        return {}
+
+
+def load_all_ic_regulation_rules(wait_timeout: float = 1.5) -> dict[tuple[str, str], dict[str, Any]]:
+    try:
+        q = """
+        SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
+               hysteresis_c, overshoot_margin_c, temp_offset_c,
+               window_start, window_end, min_hold_minutes, ols_window_minutes,
+               look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
+               gradient_check_min_delta_c, max_retry_count
+        FROM ic_regulation_rules;
+        """
+        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        if not res or not res[0].rows:
+            return {}
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in res[0].rows:
+            rule = _row_to_ic_regulation_rule(r)
+            if rule["user_id"] and rule["device_id"]:
+                out[(rule["user_id"], rule["device_id"])] = rule
+        return out
+    except Exception as exc:
+        append_log("system", "ydb_load_all_ic_rules_error", {"error": str(exc)}, level="warn")
+        return {}
+
+
+def upsert_ic_regulation_rule(
+    user_id: str,
+    device_id: str,
+    rule: dict[str, Any],
+    wait_timeout: float = 1.5,
+) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    now_utc = _to_utc_iso()
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    try:
+        q = f"""
+        UPSERT INTO ic_regulation_rules (
+            user_id, device_id, device_name, auto_enabled, predictive_enabled,
+            hysteresis_c, overshoot_margin_c, temp_offset_c,
+            window_start, window_end, min_hold_minutes, ols_window_minutes,
+            look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
+            gradient_check_min_delta_c, max_retry_count, updated_at
+        ) VALUES (
+            {_yql_str(uid)},
+            {_yql_str(dev_id)},
+            {_yql_str(rule.get("device_name") or dev_id)},
+            {_yql_bool(rule.get("auto_enabled", True))},
+            {_yql_bool(rule.get("predictive_enabled", True))},
+            {_yql_double(rule.get("hysteresis_c", 0.5))},
+            {_yql_double(rule.get("overshoot_margin_c", 0.5))},
+            {_yql_double(rule.get("temp_offset_c", 0.0))},
+            {_yql_str(win_start)},
+            {_yql_str(win_end)},
+            {_yql_int(rule.get("min_hold_minutes", 15))},
+            {_yql_int(rule.get("ols_window_minutes", 30))},
+            {_yql_int(rule.get("look_ahead_minutes", 15))},
+            {_yql_double(rule.get("min_r2", 0.6))},
+            {_yql_double(rule.get("min_slope_c_h", 0.2))},
+            {_yql_int(rule.get("min_points", 5))},
+            {_yql_int(rule.get("smooth_points", 3))},
+            {_yql_double(rule.get("gradient_check_min_delta_c", 0.1))},
+            {_yql_int(rule.get("max_retry_count", 3))},
+            Timestamp("{now_utc}")
+        );
+        """
+        _ydb_exec(q, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_upsert_ic_rule_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
+def delete_ic_regulation_rule(user_id: str, device_id: str, wait_timeout: float = 1.5) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    try:
+        q = f"""
+        DELETE FROM ic_regulation_rules
+        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        """
+        _ydb_exec(q, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_delete_ic_rule_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
+def sync_ic_regulation_windows(
+    user_id: str,
+    selected_devices: list[dict[str, Any]],
+    wait_timeout: float = 2.0,
+) -> int:
+    uid = str(user_id or "").strip()
+    if not uid:
+        return 0
+    existing_rules = load_ic_regulation_rules(uid, wait_timeout=wait_timeout)
+    saved = 0
+    for item in selected_devices:
+        if not isinstance(item, dict):
+            continue
+        dev_id = str(item.get("device_id") or item.get("id") or "").strip()
+        if not dev_id:
+            continue
+        if "window_start" not in item and "window_end" not in item:
+            continue
+        prev = dict(existing_rules.get(dev_id) or {})
+        prev["device_name"] = str(item.get("device_name") or prev.get("device_name") or dev_id).strip()
+        prev["window_start"] = normalize_hhmm(item.get("window_start"))
+        prev["window_end"] = normalize_hhmm(item.get("window_end"))
+        if upsert_ic_regulation_rule(uid, dev_id, prev, wait_timeout=wait_timeout):
+            saved += 1
+    return saved
 
 
 def update_ic_device_telemetry(
@@ -631,7 +818,8 @@ def sync_ic_devices(
     for old_id in existing_by_id:
         if old_id not in selected_ids:
             if delete_ic_device(uid, old_id, wait_timeout=wait_timeout):
+                delete_ic_regulation_rule(uid, old_id, wait_timeout=wait_timeout)
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/storage.py | add ic_telemetry_points read/write helpers with in-memory last point cache
+# BUILD_END: bld-20261208T1148Z-5e2b9d41 | src/storage.py | add ic_regulation_rules CRUD and window sync helpers

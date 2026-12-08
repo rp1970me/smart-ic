@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1410Z-6c3f8a21 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261208T1148Z-5e2b9d41 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -20,8 +20,11 @@ from storage import (
     get_secret,
     hash_password,
     load_ic_devices,
+    load_ic_regulation_rules,
+    normalize_hhmm,
     set_secret,
     sync_ic_devices,
+    sync_ic_regulation_windows,
 )
 from tuya_client import list_tuya_ir_hubs_with_acs
 
@@ -164,7 +167,7 @@ body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;ma
 h1{{font-size:20px;margin:0 0 14px}}
 h2{{font-size:15px;margin:16px 0 8px;color:#0969da}}
 label{{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}}
-input[type=text],input[type=password],input[type=number],select{{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
+input[type=text],input[type=password],input[type=number],input[type=time],select{{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
 .hub{{border:1px solid #d0d7de;border-radius:10px;padding:12px;margin:12px 0;background:#f6f8fa}}
 .dev{{border:1px solid #e5e8ec;border-radius:8px;padding:10px;margin:8px 0;background:#fff}}
 .meta{{font-size:12px;color:#57606a;margin-bottom:6px}}
@@ -191,11 +194,30 @@ def _parse_target_temp(raw: Any, fallback: float = 24.0) -> float:
     return fallback
 
 
+def _render_window_fields_html(idx: int, rule: dict[str, Any] | None) -> str:
+    win_start = normalize_hhmm((rule or {}).get("window_start"))
+    win_end = normalize_hhmm((rule or {}).get("window_end"))
+    return f"""<div class="row">
+  <div>
+    <label>Начало окна регулирования</label>
+    <input type="time" name="win_start_{idx}" value="{html.escape(win_start)}">
+  </div>
+  <div>
+    <label>Конец окна регулирования</label>
+    <input type="time" name="win_end_{idx}" value="{html.escape(win_end)}">
+  </div>
+</div>
+<div class="meta">Период регулирования (пустые поля = круглосуточно 24/7; поддерживается ночное окно, например 22:00 – 08:00).</div>"""
+
+
 def _render_device_selection_blocks(
     hubs: list[dict[str, Any]],
     existing_devices: list[dict[str, Any]],
+    rules_by_id: dict[str, dict[str, Any]] | None = None,
+    show_window_fields: bool = False,
 ) -> tuple[str, int]:
     existing_by_id = {str(d.get("device_id") or ""): d for d in existing_devices if d.get("device_id")}
+    rules_map = rules_by_id or {}
     seen_ids: set[str] = set()
     idx = 0
     parts: list[str] = []
@@ -219,6 +241,7 @@ def _render_device_selection_blocks(
             sensor_id = str((prev or {}).get("sensor_id") or hub_id)
             brand = str(ac.get("brand_name") or "").strip()
             brand_txt = f" | Бренд: {html.escape(brand)}" if brand else ""
+            window_html = _render_window_fields_html(idx, rules_map.get(dev_id)) if show_window_fields else ""
 
             ac_blocks.append(f"""<div class="dev">
 <label><input type="checkbox" name="use_{idx}" value="1" {checked}> Добавить в Яндекс Дом</label>
@@ -241,6 +264,7 @@ def _render_device_selection_blocks(
     <input type="number" name="target_{idx}" min="16" max="30" step="0.5" value="{target_t}">
   </div>
 </div>
+{window_html}
 </div>""")
             idx += 1
 
@@ -260,6 +284,7 @@ def _render_device_selection_blocks(
         sensor_id = str(prev.get("sensor_id") or hub_id)
         season = str(prev.get("season_mode") or "winter").lower()
         target_t = _parse_target_temp(prev.get("target_temp_c"), 24.0)
+        window_html = _render_window_fields_html(idx, rules_map.get(dev_id)) if show_window_fields else ""
         orphan_blocks.append(f"""<div class="dev">
 <label><input type="checkbox" name="use_{idx}" value="1" checked> Сохранить в Яндекс Доме</label>
 <input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
@@ -281,6 +306,7 @@ def _render_device_selection_blocks(
     <input type="number" name="target_{idx}" min="16" max="30" step="0.5" value="{target_t}">
   </div>
 </div>
+{window_html}
 </div>""")
         idx += 1
 
@@ -315,16 +341,23 @@ def _collect_selected_devices(form: dict[str, Any]) -> list[dict[str, Any]]:
         if season not in ("winter", "summer"):
             season = "winter"
         target_t = _parse_target_temp(form.get(f"target_{idx}"), 24.0)
-        selected.append(
-            {
-                "device_id": dev_id,
-                "device_name": dev_name,
-                "ir_hub_id": hub_id,
-                "sensor_id": sensor_id,
-                "season_mode": season,
-                "target_temp_c": target_t,
-            }
-        )
+        entry: dict[str, Any] = {
+            "device_id": dev_id,
+            "device_name": dev_name,
+            "ir_hub_id": hub_id,
+            "sensor_id": sensor_id,
+            "season_mode": season,
+            "target_temp_c": target_t,
+        }
+        if f"win_start_{idx}" in form or f"win_end_{idx}" in form:
+            win_start = normalize_hhmm(form.get(f"win_start_{idx}"))
+            win_end = normalize_hhmm(form.get(f"win_end_{idx}"))
+            if not win_start or not win_end:
+                win_start = ""
+                win_end = ""
+            entry["window_start"] = win_start
+            entry["window_end"] = win_end
+        selected.append(entry)
     return selected
 
 
@@ -511,10 +544,11 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                 pass
         selected = _collect_selected_devices(form)
         saved_count, deleted_count = sync_ic_devices(user_id, selected, wait_timeout=2.0)
+        windows_saved = sync_ic_regulation_windows(user_id, selected, wait_timeout=2.0)
         append_log(
             user_id,
             "settings_devices_saved",
-            {"saved": saved_count, "deleted": deleted_count},
+            {"saved": saved_count, "deleted": deleted_count, "windows_saved": windows_saved},
             level="info",
         )
         notice = f'<div class="ok">Сохранено устройств: {saved_count}, удалено: {deleted_count}.{tz_msg}</div>'
@@ -526,7 +560,13 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 
     hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
     existing = load_ic_devices(user_id, wait_timeout=1.5)
-    blocks_html, total_count = _render_device_selection_blocks(hubs, existing)
+    rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+    blocks_html, total_count = _render_device_selection_blocks(
+        hubs,
+        existing,
+        rules_by_id=rules_by_id,
+        show_window_fields=True,
+    )
 
     body = f"""<h1>Настройки smart-ic</h1>
 <p class="meta">Пользователь: <code>{html.escape(user_id)}</code></p>
@@ -547,4 +587,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261207T1410Z-6c3f8a21 | src/yandex_oauth.py | display and configure Podgorica timezone in /settings
+# BUILD_END: bld-20261208T1148Z-5e2b9d41 | src/yandex_oauth.py | add regulation window_start and window_end fields to /settings

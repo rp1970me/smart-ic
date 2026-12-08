@@ -1,8 +1,8 @@
-# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/index.py
+# FILE_BUILD: bld-20261208T1148Z-5e2b9d41 | src/index.py
 import json
 import math
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import (
@@ -15,8 +15,11 @@ from storage import (
     append_ic_telemetry_point,
     append_log,
     ensure_base_secrets,
+    get_active_tz,
     load_all_ic_devices,
+    load_all_ic_regulation_rules,
     load_last_ic_telemetry_point,
+    normalize_hhmm,
     update_ic_device_telemetry,
 )
 from tuya_client import fetch_tuya_hub_climate
@@ -160,6 +163,50 @@ def _parse_utc_iso(raw: Any) -> datetime | None:
         return None
 
 
+def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
+    norm = normalize_hhmm(hhmm)
+    if not norm:
+        return None
+    hh, mm = norm.split(":", 1)
+    return int(hh), int(mm)
+
+
+def _evaluate_regulation_window(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+) -> tuple[bool, datetime | None]:
+    start_hm = _parse_hhmm_minutes(window_start)
+    end_hm = _parse_hhmm_minutes(window_end)
+    if start_hm is None or end_hm is None:
+        return True, None
+
+    start_min = start_hm[0] * 60 + start_hm[1]
+    end_min = end_hm[0] * 60 + end_hm[1]
+    if start_min == end_min:
+        return True, None
+
+    now_min = now_local.hour * 60 + now_local.minute
+    if start_min < end_min:
+        if not (start_min <= now_min < end_min):
+            return False, None
+        start_local = now_local.replace(hour=start_hm[0], minute=start_hm[1], second=0, microsecond=0)
+        return True, start_local.astimezone(timezone.utc)
+
+    if now_min >= start_min:
+        start_local = now_local.replace(hour=start_hm[0], minute=start_hm[1], second=0, microsecond=0)
+        return True, start_local.astimezone(timezone.utc)
+    if now_min < end_min:
+        start_local = (now_local - timedelta(days=1)).replace(
+            hour=start_hm[0],
+            minute=start_hm[1],
+            second=0,
+            microsecond=0,
+        )
+        return True, start_local.astimezone(timezone.utc)
+    return False, None
+
+
 def _should_write_telemetry_point(
     last_pt: dict[str, Any] | None,
     temp_c: float | None,
@@ -167,18 +214,22 @@ def _should_write_telemetry_point(
     assumed_is_on: bool,
     season_mode: str,
     now_utc: datetime,
+    window_start_utc: datetime | None = None,
 ) -> tuple[bool, str]:
     if not last_pt:
         return True, "initial"
+
+    last_dt = _parse_utc_iso(last_pt.get("ts"))
+    if last_dt is None:
+        return True, "ts_invalid"
+
+    if window_start_utc is not None and last_dt < window_start_utc:
+        return True, "window_entry"
 
     if bool(last_pt.get("assumed_is_on", False)) != bool(assumed_is_on):
         return True, "state_change"
     if str(last_pt.get("season_mode") or "winter") != str(season_mode or "winter"):
         return True, "season_change"
-
-    last_dt = _parse_utc_iso(last_pt.get("ts"))
-    if last_dt is None:
-        return True, "ts_invalid"
 
     elapsed_sec = (now_utc - last_dt).total_seconds()
     if elapsed_sec >= max(60, int(TELEMETRY_HEARTBEAT_SEC)):
@@ -205,11 +256,15 @@ def _should_write_telemetry_point(
 
 def _run_cron_telemetry_poll() -> dict[str, Any]:
     devices = load_all_ic_devices(wait_timeout=1.5)
+    rules = load_all_ic_regulation_rules(wait_timeout=1.5)
     hub_cache: dict[str, dict[str, Any]] = {}
     updated = 0
     points_written = 0
     points_skipped = 0
+    points_skipped_window = 0
+    points_skipped_vacation = 0
     now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(get_active_tz())
 
     for dev in devices:
         uid = str(dev.get("user_id") or "").strip()
@@ -244,6 +299,22 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             ):
                 updated += 1
 
+        if bool(dev.get("vacation_mode", False)):
+            points_skipped += 1
+            points_skipped_vacation += 1
+            continue
+
+        rule = rules.get((uid, dev_id)) or {}
+        in_window, window_start_utc = _evaluate_regulation_window(
+            now_local,
+            str(rule.get("window_start") or ""),
+            str(rule.get("window_end") or ""),
+        )
+        if not in_window:
+            points_skipped += 1
+            points_skipped_window += 1
+            continue
+
         assumed_is_on = bool(dev.get("assumed_is_on", False))
         season_mode = str(dev.get("season_mode") or "winter")
         last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
@@ -254,6 +325,7 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             assumed_is_on,
             season_mode,
             now_utc,
+            window_start_utc=window_start_utc,
         )
         if should_write:
             ok_pt = append_ic_telemetry_point(
@@ -285,6 +357,8 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         "updated": updated,
         "points_written": points_written,
         "points_skipped": points_skipped,
+        "points_skipped_window": points_skipped_window,
+        "points_skipped_vacation": points_skipped_vacation,
     }
     append_log("system", "cron_telemetry_poll", summary, level="debug")
     return summary
@@ -437,4 +511,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/index.py | write ic_telemetry_points with deadband, min/max intervals and skip idle ic_devices updates
+# BUILD_END: bld-20261208T1148Z-5e2b9d41 | src/index.py | skip ic_telemetry_points outside regulation window or vacation_mode
