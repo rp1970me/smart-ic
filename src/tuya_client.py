@@ -1,7 +1,8 @@
-# FILE_BUILD: bld-20261207T1449Z-4a8d2c19 | src/tuya_client.py
+# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/tuya_client.py
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 import urllib.error
@@ -146,6 +147,18 @@ def _extract_devices_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def _extract_properties_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
+    res = resp.get("result")
+    if isinstance(res, list):
+        return [p for p in res if isinstance(p, dict)]
+    if isinstance(res, dict):
+        for key in ("properties", "list", "items", "status"):
+            arr = res.get(key)
+            if isinstance(arr, list):
+                return [p for p in arr if isinstance(p, dict)]
+    return []
+
+
 def _fetch_all_tuya_devices(page_size: int = 10, max_pages: int = 20) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     all_devices: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -233,6 +246,60 @@ def _is_ac_remote(item: dict[str, Any]) -> bool:
     if "air" in cat_name or "ac" in cat_name or "кондиц" in cat_name:
         return True
     return False
+
+
+def fetch_tuya_hub_climate(hub_id: str, user_id: str = "system") -> dict[str, Any]:
+    clean_id = str(hub_id or "").strip()
+    if not clean_id:
+        return {"temperature_c": None, "humidity_pct": None, "ok": False}
+
+    resp = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(clean_id)}/shadow/properties", method="GET")
+    props = _extract_properties_list(resp)
+
+    append_log(
+        user_id,
+        "tuya_v2_hub_properties_raw",
+        {
+            "hub_id": clean_id,
+            "success": resp.get("success") if isinstance(resp, dict) else False,
+            "code": resp.get("code") if isinstance(resp, dict) else None,
+            "msg": resp.get("msg") if isinstance(resp, dict) else None,
+            "count": len(props),
+            "properties": props,
+        },
+        level="debug",
+    )
+
+    temp_val: float | None = None
+    hum_val: float | None = None
+
+    for item in props:
+        code = str(item.get("code") or item.get("dp_code") or "").strip().lower()
+        raw_val = item.get("value")
+        if raw_val is None or isinstance(raw_val, bool):
+            continue
+        try:
+            num = float(raw_val)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(num):
+            continue
+
+        if "temp" in code and temp_val is None:
+            scaled = num / 10.0 if abs(num) > 80.0 else num
+            if math.isfinite(scaled) and -50.0 <= scaled <= 80.0:
+                temp_val = round(scaled, 2)
+        elif ("humidity" in code or "hum" in code) and hum_val is None:
+            scaled = num / 10.0 if num > 100.0 else num
+            if math.isfinite(scaled) and 0.0 <= scaled <= 100.0:
+                hum_val = round(scaled, 2)
+
+    ok = bool(isinstance(resp, dict) and resp.get("success"))
+    return {
+        "temperature_c": temp_val,
+        "humidity_pct": hum_val,
+        "ok": ok,
+    }
 
 
 def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
@@ -324,4 +391,4 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
         )
 
     return hubs
-# BUILD_END: bld-20261207T1449Z-4a8d2c19 | src/tuya_client.py | fetch hub detail for custom_name and prioritize custom_name for IR hubs
+# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/tuya_client.py | add Tuya v2.0 shadow/properties climate polling for wnykq hubs

@@ -1,8 +1,10 @@
-# FILE_BUILD: bld-20261208T0820Z-7f3b9d04 | src/index.py
+# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/index.py
 import json
+import math
 from typing import Any
 
-from storage import append_log, ensure_base_secrets
+from storage import append_log, ensure_base_secrets, load_all_ic_devices, update_ic_device_telemetry
+from tuya_client import fetch_tuya_hub_climate
 from yandex_oauth import (
     handle_oauth_authorize,
     handle_oauth_authorize_post,
@@ -24,23 +26,6 @@ def _extract_dict(value: Any) -> dict[str, Any]:
         except Exception:
             return {}
     return {}
-
-
-def _resolve_path(event: dict[str, Any]) -> str:
-    raw_path = str(event.get("path") or "").strip()
-    if raw_path and "{" not in raw_path:
-        path = raw_path
-    else:
-        raw_url = str(event.get("url") or "").strip()
-        if raw_url:
-            path = raw_url.split("?", 1)[0].strip()
-        else:
-            params = event.get("params") or event.get("pathParams") or {}
-            proxy = str(params.get("proxy") or "").strip().lstrip("/") if isinstance(params, dict) else ""
-            path = f"/v1.0/{proxy}" if proxy else (raw_path or "/")
-    if len(path) > 1:
-        path = path.rstrip("/")
-    return path or "/"
 
 
 def _resolve_trigger(event: dict[str, Any], body_data: dict[str, Any]) -> str:
@@ -88,6 +73,49 @@ def _format_response(data: dict[str, Any], raw_mode: bool, status_code: int = 20
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps(data, ensure_ascii=False),
     }
+
+
+def _run_cron_telemetry_poll() -> dict[str, Any]:
+    devices = load_all_ic_devices(wait_timeout=1.5)
+    hub_cache: dict[str, dict[str, Any]] = {}
+    updated = 0
+
+    for dev in devices:
+        uid = str(dev.get("user_id") or "").strip()
+        dev_id = str(dev.get("device_id") or "").strip()
+        sensor_id = str(dev.get("sensor_id") or dev.get("ir_hub_id") or "").strip()
+        if not uid or not dev_id or not sensor_id:
+            continue
+
+        if sensor_id not in hub_cache:
+            hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid)
+
+        reading = hub_cache[sensor_id]
+        temp_c = reading.get("temperature_c")
+        hum_pct = reading.get("humidity_pct")
+        has_temp = temp_c is not None and math.isfinite(float(temp_c))
+        has_hum = hum_pct is not None and math.isfinite(float(hum_pct))
+        if not has_temp and not has_hum:
+            continue
+
+        if update_ic_device_telemetry(
+            uid,
+            dev_id,
+            float(temp_c) if has_temp else None,
+            float(hum_pct) if has_hum else None,
+            wait_timeout=1.5,
+        ):
+            updated += 1
+
+    summary = {
+        "ok": True,
+        "mode": "telemetry_poll",
+        "devices_total": len(devices),
+        "hubs_polled": len(hub_cache),
+        "updated": updated,
+    }
+    append_log("system", "cron_telemetry_poll", summary, level="debug")
+    return summary
 
 
 def _dispatch_smart_home_request(
@@ -167,7 +195,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
 
     ensure_base_secrets()
 
-    path = _resolve_path(event)
+    path = str(event.get("path") or event.get("url") or "/")
     method = str(event.get("httpMethod") or "GET").upper()
 
     if path.startswith("/settings"):
@@ -191,11 +219,11 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
 
     trig = _resolve_trigger(event, parsed_body)
     if trig == "cron":
-        append_log("system", "cron_stub_triggered", {}, level="debug")
+        res = _run_cron_telemetry_poll()
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "application/json"},
-            "body": json.dumps({"ok": True, "mode": "stub_cron"}, ensure_ascii=False),
+            "body": json.dumps(res, ensure_ascii=False),
         }
 
     if path == "/v1.0" and method in ("GET", "HEAD"):
@@ -220,22 +248,9 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         if path.endswith("/user/unlink") and method == "POST":
             return _dispatch_smart_home_request("unlink", event, parsed_body, context, raw_mode=False)
 
-    append_log(
-        "system",
-        "uya_route_not_found",
-        {
-            "method": method,
-            "resolved_path": path,
-            "event_path": event.get("path"),
-            "event_url": event.get("url"),
-            "event_params": event.get("params"),
-            "event_keys": sorted(str(k) for k in event.keys()),
-        },
-        level="debug",
-    )
     return {
         "statusCode": 404,
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T0820Z-7f3b9d04 | src/index.py | resolve real path from url/params when API Gateway passes {proxy+} template
+# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/index.py | replace cron stub with wnykq hub climate telemetry polling

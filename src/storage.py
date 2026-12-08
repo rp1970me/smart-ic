@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1410Z-6c3f8a21 | src/storage.py
+# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/storage.py
 import hashlib
 import json
 import math
@@ -343,6 +343,22 @@ def set_secret(scope: str, key: str, value: str, wait_timeout: float = 1.5) -> b
         return False
 
 
+def _row_to_ic_device(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
+    return {
+        "user_id": str(r.get("user_id") or default_uid),
+        "device_id": str(r.get("device_id") or ""),
+        "device_name": str(r.get("device_name") or ""),
+        "ir_hub_id": str(r.get("ir_hub_id") or ""),
+        "sensor_id": str(r.get("sensor_id") or ""),
+        "assumed_is_on": bool(r.get("assumed_is_on", False)),
+        "season_mode": str(r.get("season_mode") or "winter"),
+        "target_temp_c": r.get("target_temp_c"),
+        "vacation_mode": bool(r.get("vacation_mode", False)),
+        "temperature_c": r.get("temperature_c"),
+        "humidity_pct": r.get("humidity_pct"),
+    }
+
+
 def load_ic_devices(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, Any]]:
     uid = str(user_id or "").strip()
     if not uid:
@@ -358,27 +374,60 @@ def load_ic_devices(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, A
         res = _ydb_exec(q, wait_timeout=wait_timeout)
         if not res or not res[0].rows:
             return []
-        out: list[dict[str, Any]] = []
-        for r in res[0].rows:
-            out.append(
-                {
-                    "user_id": str(r.get("user_id") or uid),
-                    "device_id": str(r.get("device_id") or ""),
-                    "device_name": str(r.get("device_name") or ""),
-                    "ir_hub_id": str(r.get("ir_hub_id") or ""),
-                    "sensor_id": str(r.get("sensor_id") or ""),
-                    "assumed_is_on": bool(r.get("assumed_is_on", False)),
-                    "season_mode": str(r.get("season_mode") or "winter"),
-                    "target_temp_c": r.get("target_temp_c"),
-                    "vacation_mode": bool(r.get("vacation_mode", False)),
-                    "temperature_c": r.get("temperature_c"),
-                    "humidity_pct": r.get("humidity_pct"),
-                }
-            )
-        return out
+        return [_row_to_ic_device(r, default_uid=uid) for r in res[0].rows]
     except Exception as exc:
         append_log(uid, "ydb_load_ic_devices_error", {"error": str(exc)}, level="warn")
         return []
+
+
+def load_all_ic_devices(wait_timeout: float = 1.5) -> list[dict[str, Any]]:
+    try:
+        q = """
+        SELECT user_id, device_id, device_name, ir_hub_id, sensor_id,
+               assumed_is_on, season_mode, target_temp_c, vacation_mode,
+               temperature_c, humidity_pct, last_command_at, updated_at
+        FROM ic_devices;
+        """
+        res = _ydb_exec(q, wait_timeout=wait_timeout)
+        if not res or not res[0].rows:
+            return []
+        return [_row_to_ic_device(r) for r in res[0].rows]
+    except Exception as exc:
+        append_log("system", "ydb_load_all_ic_devices_error", {"error": str(exc)}, level="warn")
+        return []
+
+
+def update_ic_device_telemetry(
+    user_id: str,
+    device_id: str,
+    temperature_c: float | None,
+    humidity_pct: float | None,
+    wait_timeout: float = 1.5,
+) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    assignments: list[str] = []
+    if temperature_c is not None and math.isfinite(float(temperature_c)):
+        assignments.append(f"temperature_c = {_yql_double(temperature_c)}")
+    if humidity_pct is not None and math.isfinite(float(humidity_pct)):
+        assignments.append(f"humidity_pct = {_yql_double(humidity_pct)}")
+    if not assignments:
+        return False
+    now_utc = _to_utc_iso()
+    assignments.append(f'updated_at = Timestamp("{now_utc}")')
+    try:
+        q = f"""
+        UPDATE ic_devices
+        SET {", ".join(assignments)}
+        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        """
+        _ydb_exec(q, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_update_telemetry_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
 
 
 def upsert_ic_device(user_id: str, dev: dict[str, Any], wait_timeout: float = 1.5) -> bool:
@@ -476,4 +525,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261207T1410Z-6c3f8a21 | src/storage.py | support dynamic tz_name in base_secrets with active tz helpers
+# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/storage.py | add load_all_ic_devices and update_ic_device_telemetry for cron polling

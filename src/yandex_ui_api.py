@@ -1,10 +1,14 @@
-# FILE_BUILD: bld-20261208T0926Z-8e4b2c19 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/yandex_ui_api.py
 import math
 from typing import Any
 
 from storage import append_log, load_ic_devices, upsert_ic_device
 
 _UYA_ID_PREFIX = "ic:"
+_TEMP_MIN_C = 16.0
+_TEMP_MAX_C = 30.0
+_TEMP_STEP_C = 0.5
+_DEFAULT_TARGET_TEMP_C = 24.0
 
 
 def _is_valid_number(val: Any, positive_only: bool = False) -> bool:
@@ -37,6 +41,19 @@ def _from_uya_id(external_id: str) -> str:
     return clean
 
 
+def _normalize_target_temp(val: Any) -> float:
+    if not _is_valid_number(val, positive_only=False):
+        return _DEFAULT_TARGET_TEMP_C
+    num = float(val)
+    clamped = max(_TEMP_MIN_C, min(_TEMP_MAX_C, num))
+    return round(round(clamped / _TEMP_STEP_C) * _TEMP_STEP_C, 1)
+
+
+def _season_to_uya_mode(season_mode: Any) -> str:
+    raw = str(season_mode or "winter").strip().lower()
+    return "cool" if raw in ("summer", "cool") else "heat"
+
+
 def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for dev in devices:
@@ -62,6 +79,41 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "retrievable": True,
                         "reportable": True,
                     },
+                    {
+                        "type": "devices.capabilities.range",
+                        "retrievable": True,
+                        "reportable": True,
+                        "parameters": {
+                            "instance": "temperature",
+                            "unit": "unit.temperature.celsius",
+                            "random_access": True,
+                            "range": {
+                                "min": _TEMP_MIN_C,
+                                "max": _TEMP_MAX_C,
+                                "precision": _TEMP_STEP_C,
+                            },
+                        },
+                    },
+                    {
+                        "type": "devices.capabilities.mode",
+                        "retrievable": True,
+                        "reportable": True,
+                        "parameters": {
+                            "instance": "thermostat",
+                            "modes": [
+                                {"value": "heat"},
+                                {"value": "cool"},
+                            ],
+                        },
+                    },
+                    {
+                        "type": "devices.capabilities.toggle",
+                        "retrievable": True,
+                        "reportable": True,
+                        "parameters": {
+                            "instance": "pause",
+                        },
+                    },
                 ],
                 "properties": [
                     {
@@ -69,6 +121,12 @@ def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "retrievable": True,
                         "reportable": True,
                         "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"},
+                    },
+                    {
+                        "type": "devices.properties.float",
+                        "retrievable": True,
+                        "reportable": True,
+                        "parameters": {"instance": "humidity", "unit": "unit.percent"},
                     },
                 ],
             }
@@ -122,9 +180,15 @@ def handle_query(
             continue
 
         is_on = bool(dev.get("assumed_is_on", False))
+        target_temp = _normalize_target_temp(dev.get("target_temp_c"))
+        thermostat_mode = _season_to_uya_mode(dev.get("season_mode"))
+        vacation_on = bool(dev.get("vacation_mode", False))
 
         caps: list[dict[str, Any]] = [
             {"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": is_on}},
+            {"type": "devices.capabilities.range", "state": {"instance": "temperature", "value": target_temp}},
+            {"type": "devices.capabilities.mode", "state": {"instance": "thermostat", "value": thermostat_mode}},
+            {"type": "devices.capabilities.toggle", "state": {"instance": "pause", "value": vacation_on}},
         ]
 
         props: list[dict[str, Any]] = []
@@ -133,6 +197,13 @@ def handle_query(
                 {
                     "type": "devices.properties.float",
                     "state": {"instance": "temperature", "value": float(dev["temperature_c"])},
+                }
+            )
+        if _is_valid_number(dev.get("humidity_pct"), positive_only=False):
+            props.append(
+                {
+                    "type": "devices.properties.float",
+                    "state": {"instance": "humidity", "value": float(dev["humidity_pct"])},
                 }
             )
 
@@ -181,7 +252,8 @@ def handle_action(
             continue
 
         caps_in = item.get("capabilities") if isinstance(item.get("capabilities"), list) else []
-        cap_meta: list[tuple[str, str, Any]] = []
+        cap_meta: list[tuple[str, str, Any, str | None]] = []
+        has_valid_change = False
 
         for cap in caps_in:
             if not isinstance(cap, dict):
@@ -190,26 +262,65 @@ def handle_action(
             st = cap.get("state") if isinstance(cap.get("state"), dict) else {}
             instance = str(st.get("instance") or "")
             val = st.get("value")
-            cap_meta.append((cap_type, instance, val))
+            err: str | None = None
 
             if cap_type == "devices.capabilities.on_off" and instance == "on":
-                dev["assumed_is_on"] = bool(val)
+                if isinstance(val, bool):
+                    dev["assumed_is_on"] = val
+                    has_valid_change = True
+                else:
+                    err = "INVALID_VALUE"
+            elif cap_type == "devices.capabilities.range" and instance == "temperature":
+                if _is_valid_number(val, positive_only=False):
+                    dev["target_temp_c"] = _normalize_target_temp(val)
+                    has_valid_change = True
+                else:
+                    err = "INVALID_VALUE"
+            elif cap_type == "devices.capabilities.mode" and instance == "thermostat":
+                mode_val = str(val or "").strip().lower()
+                if mode_val == "heat":
+                    dev["season_mode"] = "winter"
+                    has_valid_change = True
+                elif mode_val == "cool":
+                    dev["season_mode"] = "summer"
+                    has_valid_change = True
+                else:
+                    err = "INVALID_VALUE"
+            elif cap_type == "devices.capabilities.toggle" and instance == "pause":
+                if isinstance(val, bool):
+                    dev["vacation_mode"] = val
+                    if val:
+                        dev["assumed_is_on"] = False
+                    has_valid_change = True
+                else:
+                    err = "INVALID_VALUE"
+            else:
+                err = "INVALID_ACTION"
 
-        saved = upsert_ic_device(user_id, dev, wait_timeout=1.5)
-        action_res = {"status": "DONE"} if saved else {"status": "ERROR", "error_code": "INTERNAL_ERROR"}
-        caps_out = [
-            {
-                "type": c_type,
-                "state": {"instance": inst, "action_result": action_res},
-            }
-            for c_type, inst, _ in cap_meta
-        ]
+            cap_meta.append((cap_type, instance, val, err))
+
+        saved = upsert_ic_device(user_id, dev, wait_timeout=1.5) if has_valid_change else True
+        caps_out: list[dict[str, Any]] = []
+        for c_type, inst, _, err in cap_meta:
+            if err:
+                action_res = {"status": "ERROR", "error_code": err}
+            elif not saved:
+                action_res = {"status": "ERROR", "error_code": "INTERNAL_ERROR"}
+            else:
+                action_res = {"status": "DONE"}
+            caps_out.append(
+                {
+                    "type": c_type,
+                    "state": {"instance": inst, "action_result": action_res},
+                }
+            )
+
         out_devices.append({"id": ext_id, "capabilities": caps_out})
         recorded_cmds.append(
             {
                 "device_id": internal_id,
                 "external_id": ext_id,
-                "capabilities": [{"type": t, "instance": i, "value": v} for t, i, v in cap_meta],
+                "capabilities": [{"type": t, "instance": i, "value": v, "error": e} for t, i, v, e in cap_meta],
                 "saved_to_ydb": saved,
                 "mode": "stub_no_ir",
             }
@@ -230,4 +341,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261208T0926Z-8e4b2c19 | src/yandex_ui_api.py | isolate external UYA device IDs with ic: prefix
+# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/yandex_ui_api.py | expand AC card capabilities and properties per spec
