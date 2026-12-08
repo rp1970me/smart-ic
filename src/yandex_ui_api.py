@@ -1,8 +1,10 @@
-# FILE_BUILD: bld-20261208T0858Z-5c1e9a40 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261208T0926Z-8e4b2c19 | src/yandex_ui_api.py
 import math
 from typing import Any
 
 from storage import append_log, load_ic_devices, upsert_ic_device
+
+_UYA_ID_PREFIX = "ic:"
 
 
 def _is_valid_number(val: Any, positive_only: bool = False) -> bool:
@@ -19,22 +21,39 @@ def _is_valid_number(val: Any, positive_only: bool = False) -> bool:
         return False
 
 
+def _to_uya_id(device_id: str) -> str:
+    clean = str(device_id or "").strip()
+    if not clean:
+        return ""
+    if clean.startswith(_UYA_ID_PREFIX):
+        return clean
+    return f"{_UYA_ID_PREFIX}{clean}"
+
+
+def _from_uya_id(external_id: str) -> str:
+    clean = str(external_id or "").strip()
+    if clean.startswith(_UYA_ID_PREFIX):
+        return clean[len(_UYA_ID_PREFIX) :]
+    return clean
+
+
 def build_yandex_devices(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for dev in devices:
         if not isinstance(dev, dict):
             continue
-        dev_id = str(dev.get("device_id") or dev.get("id") or "").strip()
-        if not dev_id:
+        raw_id = str(dev.get("device_id") or dev.get("id") or "").strip()
+        internal_id = _from_uya_id(raw_id)
+        if not internal_id:
             continue
-        raw_name = str(dev.get("device_name") or f"AC {dev_id[:6]}").strip()
+        raw_name = str(dev.get("device_name") or f"AC {internal_id[:6]}").strip()
         if raw_name.lower().startswith(("умный ", "smart ")):
             display_name = raw_name
         else:
             display_name = f"Умный {raw_name}"
         out.append(
             {
-                "id": dev_id,
+                "id": _to_uya_id(internal_id),
                 "name": display_name,
                 "type": "devices.types.thermostat.ac",
                 "capabilities": [
@@ -90,15 +109,16 @@ def handle_query(
 
     req_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
     req_devices = req_payload.get("devices") if isinstance(req_payload.get("devices"), list) else []
-    target_ids = [str(d.get("id")) for d in req_devices if isinstance(d, dict) and d.get("id")]
-    if not target_ids:
-        target_ids = list(by_id.keys())
+    target_ext_ids = [str(d.get("id")).strip() for d in req_devices if isinstance(d, dict) and d.get("id")]
+    if not target_ext_ids:
+        target_ext_ids = [_to_uya_id(k) for k in by_id.keys()]
 
     out_devices: list[dict[str, Any]] = []
-    for dev_id in target_ids:
-        dev = by_id.get(dev_id)
+    for ext_id in target_ext_ids:
+        internal_id = _from_uya_id(ext_id)
+        dev = by_id.get(internal_id)
         if not dev:
-            out_devices.append({"id": dev_id, "error_code": "DEVICE_NOT_FOUND"})
+            out_devices.append({"id": ext_id, "error_code": "DEVICE_NOT_FOUND"})
             continue
 
         is_on = bool(dev.get("assumed_is_on", False))
@@ -116,7 +136,7 @@ def handle_query(
                 }
             )
 
-        item: dict[str, Any] = {"id": dev_id, "capabilities": caps}
+        item: dict[str, Any] = {"id": ext_id, "capabilities": caps}
         if props:
             item["properties"] = props
         out_devices.append(item)
@@ -124,7 +144,7 @@ def handle_query(
     append_log(
         user_id,
         "uya_query",
-        {"request_id": request_id, "requested_ids": target_ids, "found": len(out_devices)},
+        {"request_id": request_id, "requested_ids": target_ext_ids, "found": len(out_devices)},
         level="debug",
     )
     return {
@@ -151,12 +171,13 @@ def handle_action(
     for item in req_devices:
         if not isinstance(item, dict):
             continue
-        dev_id = str(item.get("id") or "").strip()
-        if not dev_id:
+        ext_id = str(item.get("id") or "").strip()
+        if not ext_id:
             continue
-        dev = by_id.get(dev_id)
+        internal_id = _from_uya_id(ext_id)
+        dev = by_id.get(internal_id)
         if not dev:
-            out_devices.append({"id": dev_id, "error_code": "DEVICE_NOT_FOUND"})
+            out_devices.append({"id": ext_id, "error_code": "DEVICE_NOT_FOUND"})
             continue
 
         caps_in = item.get("capabilities") if isinstance(item.get("capabilities"), list) else []
@@ -183,10 +204,11 @@ def handle_action(
             }
             for c_type, inst, _ in cap_meta
         ]
-        out_devices.append({"id": dev_id, "capabilities": caps_out})
+        out_devices.append({"id": ext_id, "capabilities": caps_out})
         recorded_cmds.append(
             {
-                "device_id": dev_id,
+                "device_id": internal_id,
+                "external_id": ext_id,
                 "capabilities": [{"type": t, "instance": i, "value": v} for t, i, v in cap_meta],
                 "saved_to_ydb": saved,
                 "mode": "stub_no_ir",
@@ -208,4 +230,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261208T0858Z-5c1e9a40 | src/yandex_ui_api.py | switch device type to devices.types.thermostat.ac
+# BUILD_END: bld-20261208T0926Z-8e4b2c19 | src/yandex_ui_api.py | isolate external UYA device IDs with ic: prefix
