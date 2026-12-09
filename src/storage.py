@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1305Z-8b4d2e19 | src/storage.py
+# FILE_BUILD: bld-20261209T1045Z-6b09e4a0 | src/storage.py
 import hashlib
 import json
 import math
@@ -784,7 +784,7 @@ def append_ic_telemetry_point(
             user_id, device_id, ts, device_name, raw_temp_c, temperature_c,
             humidity_pct, assumed_is_on, fsm_state, season_mode, slope_c_h, status, expires_at
         ) VALUES (
-            $uid, $dev_id, CAST($ts_str AS Timestamp), $dev_name, $raw_temp_c, $temp_c,
+            $uid, $dev_id, COALESCE(CAST($ts_str AS Timestamp), CurrentUtcTimestamp()), $dev_name, $raw_temp_c, $temp_c,
             $hum_pct, $assumed_is_on, $fsm_state, $season_mode, $slope_c_h, $status, CAST($exp_str AS Timestamp)
         );
         """
@@ -933,4 +933,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261208T1305Z-8b4d2e19 | src/storage.py | use OnlineReadOnly for SELECT and parameterized YQL queries
+# BUILD_END: bld-20261209T1045Z-6b09e4a0 | src/storage.py | fix ic_telemetry_points ts Optional<Timestamp> cast via COALESCE
