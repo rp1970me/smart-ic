@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/tuya_client.py
+# FILE_BUILD: bld-20261209T1252Z-9a4e1c07 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -428,16 +428,15 @@ def send_ir_ac_power(
 
     mode_norm = str(season_mode or "winter").strip().lower()
     if turn_on:
-        if mode_norm == "summer":
-            body: dict[str, Any] = {"power": 1, "mode": 1, "temp": 18, "wind": 2}
-        else:
-            body = {"power": 1, "mode": 3, "temp": 30, "wind": 2}
+        body: dict[str, Any] = {"code": "power", "value": 1}
+        endpoint = "command"
     else:
         body = {"power": 0}
+        endpoint = "scenes/command"
 
     path = (
         f"/v2.0/infrareds/{urllib.parse.quote(clean_hub)}"
-        f"/air-conditioners/{urllib.parse.quote(clean_remote)}/scenes/command"
+        f"/air-conditioners/{urllib.parse.quote(clean_remote)}/{endpoint}"
     )
     resp = tuya_request(path, method="POST", body=body, timeout=timeout)
     ok = bool(isinstance(resp, dict) and resp.get("success"))
@@ -452,6 +451,7 @@ def send_ir_ac_power(
             "remote_id": clean_remote,
             "turn_on": bool(turn_on),
             "season_mode": mode_norm,
+            "endpoint": endpoint,
             "payload": body,
             "ok": ok,
             "code": code,
@@ -460,4 +460,4 @@ def send_ir_ac_power(
         level="info" if ok else "warn",
     )
     return {"ok": ok, "code": code, "msg": msg, "payload": body}
-# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/tuya_client.py | add send_ir_ac_power and timeout support for Tuya v2.0 requests
+# BUILD_END: bld-20261209T1252Z-9a4e1c07 | src/tuya_client.py | use single /command power=1 for IR AC turn on and keep scenes/command power=0 for turn off
