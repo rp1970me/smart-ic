@@ -1,5 +1,5 @@
-# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/yandex_ui_api.py
-from datetime import datetime
+# FILE_BUILD: bld-20261209T1335Z-4f8a2b1c | src/yandex_ui_api.py
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
@@ -9,6 +9,7 @@ from storage import (
     get_active_tz,
     load_ic_devices,
     load_ic_regulation_rules,
+    upsert_ic_control_state,
     upsert_ic_device,
 )
 from tuya_client import fetch_tuya_hub_climate, send_ir_ac_power
@@ -239,6 +240,15 @@ def _safe_float(val: Any, fallback: float) -> float:
     return fallback
 
 
+def _safe_int(val: Any, fallback: int) -> int:
+    if val is None or isinstance(val, bool):
+        return fallback
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return fallback
+
+
 def handle_action(
     user_id: str,
     request_id: str,
@@ -254,6 +264,7 @@ def handle_action(
     rules_cache: dict[str, dict[str, Any]] | None = None
     out_devices: list[dict[str, Any]] = []
     recorded_cmds: list[dict[str, Any]] = []
+    now_utc = datetime.now(timezone.utc)
 
     for item in req_devices:
         if not isinstance(item, dict):
@@ -319,6 +330,7 @@ def handle_action(
 
         ir_sent_info: dict[str, Any] | None = None
         pause_resume_info: dict[str, Any] | None = None
+        ctrl_patch: dict[str, Any] | None = None
         season_mode = str(dev.get("season_mode") or "winter").strip().lower()
         hub_id = str(dev.get("ir_hub_id") or "").strip()
 
@@ -340,6 +352,28 @@ def handle_action(
             if ir_res.get("ok"):
                 dev["assumed_is_on"] = desired_power
                 has_valid_change = True
+                if rules_cache is None:
+                    rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+                rule = rules_cache.get(internal_id) or {}
+                min_hold_min = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
+                temp_offset = _safe_float(rule.get("temp_offset_c"), 0.0)
+                cur_temp_raw = dev.get("temperature_c")
+                start_temp_c = (
+                    round(float(cur_temp_raw) + temp_offset, 2)
+                    if _is_valid_number(cur_temp_raw, positive_only=False)
+                    else None
+                )
+                now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                hold_until_iso = (now_utc + timedelta(minutes=min_hold_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                ctrl_patch = {
+                    "fsm_state": "ACTIVE_HOLD_ON" if desired_power else "HOLD_OFF",
+                    "hold_until": hold_until_iso,
+                    "hold_started_at": now_iso,
+                    "hold_start_temp_c": start_temp_c,
+                    "retry_count": 0,
+                    "command_mismatch": False,
+                    "last_reason": "manual_on" if desired_power else "manual_off",
+                }
             elif power_cap_idx is not None:
                 cap_meta[power_cap_idx][3] = "DEVICE_UNREACHABLE"
         elif vacation_action == "enter":
@@ -362,6 +396,15 @@ def handle_action(
                     dev["assumed_is_on"] = False
             else:
                 ir_sent_info = {"ok": True, "turn_on": False, "skipped": "already_off", "reason": "vacation_enter_off"}
+            ctrl_patch = {
+                "fsm_state": "VACATION",
+                "hold_until": None,
+                "hold_started_at": None,
+                "hold_start_temp_c": None,
+                "retry_count": 0,
+                "command_mismatch": False,
+                "last_reason": "vacation_enter",
+            }
         elif vacation_action == "exit":
             if rules_cache is None:
                 rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
@@ -378,6 +421,15 @@ def handle_action(
                     "in_window": in_window,
                     "auto_enabled": auto_enabled,
                     "action": "skipped_outside_window_or_auto_disabled",
+                }
+                ctrl_patch = {
+                    "fsm_state": "OUT_OF_WINDOW" if not in_window else "IDLE_OFF",
+                    "hold_until": None,
+                    "hold_started_at": None,
+                    "hold_start_temp_c": None,
+                    "retry_count": 0,
+                    "command_mismatch": False,
+                    "last_reason": "vacation_exit_skipped",
                 }
             else:
                 sensor_id = str(dev.get("sensor_id") or hub_id).strip()
@@ -411,9 +463,10 @@ def handle_action(
                 else:
                     temp_c = float(temp_raw)
                     temp_offset = _safe_float(rule.get("temp_offset_c"), 0.0)
-                    hysteresis = max(0.0, _safe_float(rule.get("hysteresis_c"), 0.5))
+                    hysteresis = max(0.0, _safe_float(rule.get("hysteresis_c"), 1.0))
                     target_temp = _safe_float(dev.get("target_temp_c"), _DEFAULT_TARGET_TEMP_C)
-                    t_eff = temp_c + temp_offset
+                    min_hold_min = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
+                    t_eff = round(temp_c + temp_offset, 2)
                     if season_mode == "summer":
                         need_on = t_eff >= (target_temp + hysteresis)
                     else:
@@ -424,7 +477,7 @@ def handle_action(
                         "auto_enabled": True,
                         "sensor_ok": True,
                         "temp_c": temp_c,
-                        "t_eff": round(t_eff, 2),
+                        "t_eff": t_eff,
                         "target_temp_c": target_temp,
                         "hysteresis_c": hysteresis,
                         "season_mode": season_mode,
@@ -447,8 +500,32 @@ def handle_action(
                         }
                         if ir_res.get("ok"):
                             dev["assumed_is_on"] = True
+                            now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                            hold_until_iso = (now_utc + timedelta(minutes=min_hold_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            ctrl_patch = {
+                                "fsm_state": "ACTIVE_HOLD_ON",
+                                "hold_until": hold_until_iso,
+                                "hold_started_at": now_iso,
+                                "hold_start_temp_c": t_eff,
+                                "retry_count": 0,
+                                "command_mismatch": False,
+                                "last_reason": "vacation_exit_auto_on",
+                            }
+                    else:
+                        ctrl_patch = {
+                            "fsm_state": "ACTIVE_ON" if bool(dev.get("assumed_is_on", False)) else "IDLE_OFF",
+                            "hold_until": None,
+                            "hold_started_at": None,
+                            "hold_start_temp_c": None,
+                            "retry_count": 0,
+                            "command_mismatch": False,
+                            "last_reason": "vacation_exit",
+                        }
 
         saved = upsert_ic_device(user_id, dev, wait_timeout=1.5) if has_valid_change else True
+        if ctrl_patch is not None:
+            upsert_ic_control_state(user_id, internal_id, ctrl_patch, wait_timeout=1.5)
+
         caps_out: list[dict[str, Any]] = []
         for c_type, inst, _, err in cap_meta:
             if err:
@@ -492,4 +569,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/yandex_ui_api.py | send real IR ON/OFF on action and handle pause enter/exit climate check
+# BUILD_END: bld-20261209T1335Z-4f8a2b1c | src/yandex_ui_api.py | sync ic_control_state hold on manual/vacation actions and update hysteresis_c fallback to 1.0

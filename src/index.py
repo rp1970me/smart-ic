@@ -1,10 +1,11 @@
-# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/index.py
+# FILE_BUILD: bld-20261209T1335Z-4f8a2b1c | src/index.py
 import json
 import math
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from automation import evaluate_and_apply_ic_control
 from config import (
     TELEMETRY_HEARTBEAT_SEC,
     TELEMETRY_HUM_DEADBAND_PCT,
@@ -17,6 +18,7 @@ from storage import (
     ensure_base_secrets,
     evaluate_regulation_window,
     get_active_tz,
+    load_all_ic_control_states,
     load_all_ic_devices,
     load_all_ic_regulation_rules,
     load_last_ic_telemetry_point,
@@ -213,13 +215,15 @@ def _should_write_telemetry_point(
 def _run_cron_telemetry_poll() -> dict[str, Any]:
     devices = load_all_ic_devices(wait_timeout=1.5)
     rules = load_all_ic_regulation_rules(wait_timeout=1.5)
+    control_states = load_all_ic_control_states(wait_timeout=1.5)
     hub_cache: dict[str, dict[str, Any]] = {}
     updated = 0
+    control_actions = 0
+    cutoffs = 0
     points_written = 0
     points_skipped = 0
     points_skipped_window = 0
     points_skipped_vacation = 0
-    points_skipped_off = 0
     points_skipped_auto = 0
     now_utc = datetime.now(timezone.utc)
     now_local = now_utc.astimezone(get_active_tz())
@@ -239,28 +243,22 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         hum_pct = reading.get("humidity_pct")
         has_temp = temp_c is not None and math.isfinite(float(temp_c))
         has_hum = hum_pct is not None and math.isfinite(float(hum_pct))
-        if not has_temp and not has_hum:
-            continue
 
         new_temp = float(temp_c) if has_temp else None
         new_hum = float(hum_pct) if has_hum else None
 
-        temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
-        hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
-        if temp_changed or hum_changed:
-            if update_ic_device_telemetry(
-                uid,
-                dev_id,
-                new_temp if temp_changed else None,
-                new_hum if hum_changed else None,
-                wait_timeout=1.5,
-            ):
-                updated += 1
-
-        if bool(dev.get("vacation_mode", False)):
-            points_skipped += 1
-            points_skipped_vacation += 1
-            continue
+        if has_temp or has_hum:
+            temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
+            hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
+            if temp_changed or hum_changed:
+                if update_ic_device_telemetry(
+                    uid,
+                    dev_id,
+                    new_temp if temp_changed else None,
+                    new_hum if hum_changed else None,
+                    wait_timeout=1.5,
+                ):
+                    updated += 1
 
         rule = rules.get((uid, dev_id)) or {}
         in_window, window_start_utc = evaluate_regulation_window(
@@ -268,6 +266,25 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             str(rule.get("window_start") or ""),
             str(rule.get("window_end") or ""),
         )
+
+        ctrl_res = evaluate_and_apply_ic_control(
+            dev=dev,
+            rule=rule,
+            ctrl=control_states.get((uid, dev_id)),
+            raw_temp_c=new_temp,
+            now_utc=now_utc,
+            in_window=in_window,
+        )
+        if ctrl_res.get("action") in ("on", "off") and ctrl_res.get("ok"):
+            control_actions += 1
+        if ctrl_res.get("cutoff"):
+            cutoffs += 1
+
+        if bool(dev.get("vacation_mode", False)):
+            points_skipped += 1
+            points_skipped_vacation += 1
+            continue
+
         if not in_window:
             points_skipped += 1
             points_skipped_window += 1
@@ -278,17 +295,19 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             points_skipped_auto += 1
             continue
 
-        assumed_is_on = bool(dev.get("assumed_is_on", False))
-        if not assumed_is_on:
+        if not has_temp and not has_hum:
             points_skipped += 1
-            points_skipped_off += 1
             continue
 
+        assumed_is_on = bool(ctrl_res.get("assumed_is_on", dev.get("assumed_is_on", False)))
+        fsm_state = str(ctrl_res.get("fsm_state") or "POLL")
+        t_eff = ctrl_res.get("t_eff") if ctrl_res.get("t_eff") is not None else new_temp
         season_mode = str(dev.get("season_mode") or "winter")
+
         last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
         should_write, write_reason = _should_write_telemetry_point(
             last_pt,
-            new_temp,
+            t_eff,
             new_hum,
             assumed_is_on,
             season_mode,
@@ -303,10 +322,10 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
                     "device_name": str(dev.get("device_name") or dev_id),
                     "ts": now_utc,
                     "raw_temp_c": new_temp,
-                    "temperature_c": new_temp,
+                    "temperature_c": t_eff,
                     "humidity_pct": new_hum,
                     "assumed_is_on": assumed_is_on,
-                    "fsm_state": "POLL",
+                    "fsm_state": fsm_state,
                     "season_mode": season_mode,
                     "status": write_reason,
                 },
@@ -323,11 +342,12 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         "devices_total": len(devices),
         "hubs_polled": len(hub_cache),
         "updated": updated,
+        "control_actions": control_actions,
+        "cutoffs": cutoffs,
         "points_written": points_written,
         "points_skipped": points_skipped,
         "points_skipped_window": points_skipped_window,
         "points_skipped_vacation": points_skipped_vacation,
-        "points_skipped_off": points_skipped_off,
         "points_skipped_auto": points_skipped_auto,
     }
     append_log("system", "cron_telemetry_poll", summary, level="debug")
@@ -481,4 +501,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/index.py | reuse evaluate_regulation_window from storage
+# BUILD_END: bld-20261209T1335Z-4f8a2b1c | src/index.py | wire relay control loop into cron and allow OFF telemetry points inside window

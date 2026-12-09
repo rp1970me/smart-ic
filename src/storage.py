@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/storage.py
+# FILE_BUILD: bld-20261209T1335Z-4f8a2b1c | src/storage.py
 import hashlib
 import json
 import math
@@ -261,7 +261,6 @@ def normalize_hhmm(raw: Any) -> str:
     return ""
 
 
-
 def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
     norm = normalize_hhmm(hhmm)
     if not norm:
@@ -304,6 +303,7 @@ def evaluate_regulation_window(
         )
         return True, start_local.astimezone(timezone.utc)
     return False, None
+
 
 def hash_password(password: str) -> str:
     return hashlib.sha256(str(password or "").encode("utf-8")).hexdigest()
@@ -445,6 +445,30 @@ def _row_to_ic_device(r: dict[str, Any], default_uid: str = "") -> dict[str, Any
     }
 
 
+def default_ic_regulation_rule(user_id: str, device_id: str, device_name: str = "") -> dict[str, Any]:
+    return {
+        "user_id": str(user_id or "").strip(),
+        "device_id": str(device_id or "").strip(),
+        "device_name": str(device_name or device_id or "").strip(),
+        "auto_enabled": True,
+        "predictive_enabled": True,
+        "hysteresis_c": 1.0,
+        "overshoot_margin_c": 2.0,
+        "temp_offset_c": 0.0,
+        "window_start": "",
+        "window_end": "",
+        "min_hold_minutes": 15,
+        "ols_window_minutes": 30,
+        "look_ahead_minutes": 15,
+        "min_r2": 0.6,
+        "min_slope_c_h": 0.2,
+        "min_points": 5,
+        "smooth_points": 3,
+        "gradient_check_min_delta_c": 0.1,
+        "max_retry_count": 3,
+    }
+
+
 def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
     return {
         "user_id": str(r.get("user_id") or default_uid),
@@ -452,8 +476,8 @@ def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict
         "device_name": str(r.get("device_name") or ""),
         "auto_enabled": bool(r.get("auto_enabled", True)),
         "predictive_enabled": bool(r.get("predictive_enabled", True)),
-        "hysteresis_c": r.get("hysteresis_c") if r.get("hysteresis_c") is not None else 0.5,
-        "overshoot_margin_c": r.get("overshoot_margin_c") if r.get("overshoot_margin_c") is not None else 0.5,
+        "hysteresis_c": r.get("hysteresis_c") if r.get("hysteresis_c") is not None else 1.0,
+        "overshoot_margin_c": r.get("overshoot_margin_c") if r.get("overshoot_margin_c") is not None else 2.0,
         "temp_offset_c": r.get("temp_offset_c") if r.get("temp_offset_c") is not None else 0.0,
         "window_start": normalize_hhmm(r.get("window_start")),
         "window_end": normalize_hhmm(r.get("window_end")),
@@ -618,8 +642,8 @@ def upsert_ic_regulation_rule(
             "$dev_name": str(rule.get("device_name") or dev_id),
             "$auto_enabled": _param_bool(rule.get("auto_enabled"), True),
             "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
-            "$hysteresis_c": _opt_double(rule.get("hysteresis_c", 0.5)),
-            "$overshoot_margin_c": _opt_double(rule.get("overshoot_margin_c", 0.5)),
+            "$hysteresis_c": _opt_double(rule.get("hysteresis_c", 1.0)),
+            "$overshoot_margin_c": _opt_double(rule.get("overshoot_margin_c", 2.0)),
             "$temp_offset_c": _opt_double(rule.get("temp_offset_c", 0.0)),
             "$window_start": win_start,
             "$window_end": win_end,
@@ -685,6 +709,201 @@ def sync_ic_regulation_windows(
         if upsert_ic_regulation_rule(uid, dev_id, prev, wait_timeout=wait_timeout):
             saved += 1
     return saved
+
+
+def _row_to_ic_control_state(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
+    hold_until_raw = r.get("hold_until")
+    hold_started_raw = r.get("hold_started_at")
+    window_reset_raw = r.get("window_reset_at")
+    updated_raw = r.get("updated_at")
+    return {
+        "user_id": str(r.get("user_id") or default_uid),
+        "device_id": str(r.get("device_id") or ""),
+        "fsm_state": str(r.get("fsm_state") or "IDLE_OFF"),
+        "hold_until": _to_utc_iso(hold_until_raw) if hold_until_raw is not None else None,
+        "hold_started_at": _to_utc_iso(hold_started_raw) if hold_started_raw is not None else None,
+        "hold_start_temp_c": r.get("hold_start_temp_c"),
+        "retry_count": _param_int(r.get("retry_count"), 0),
+        "command_mismatch": bool(r.get("command_mismatch", False)),
+        "window_reset_at": _to_utc_iso(window_reset_raw) if window_reset_raw is not None else None,
+        "last_slope_c_h": r.get("last_slope_c_h"),
+        "last_r2": r.get("last_r2"),
+        "last_predicted_temp_c": r.get("last_predicted_temp_c"),
+        "last_reason": str(r.get("last_reason") or ""),
+        "updated_at": _to_utc_iso(updated_raw) if updated_raw is not None else None,
+    }
+
+
+def load_ic_control_state(
+    user_id: str,
+    device_id: str,
+    wait_timeout: float = 1.5,
+) -> dict[str, Any]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return {}
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        SELECT user_id, device_id, fsm_state, hold_until, hold_started_at,
+               hold_start_temp_c, retry_count, command_mismatch, window_reset_at,
+               last_slope_c_h, last_r2, last_predicted_temp_c, last_reason, updated_at
+        FROM ic_control_state
+        WHERE user_id = $uid AND device_id = $dev_id;
+        """
+        res = _ydb_exec(q, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout, read_only=True)
+        if res and res[0].rows:
+            return _row_to_ic_control_state(res[0].rows[0], default_uid=uid)
+    except Exception as exc:
+        append_log(uid, "ydb_load_ic_control_state_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return {}
+
+
+def load_all_ic_control_states(wait_timeout: float = 1.5) -> dict[tuple[str, str], dict[str, Any]]:
+    try:
+        q = """
+        SELECT user_id, device_id, fsm_state, hold_until, hold_started_at,
+               hold_start_temp_c, retry_count, command_mismatch, window_reset_at,
+               last_slope_c_h, last_r2, last_predicted_temp_c, last_reason, updated_at
+        FROM ic_control_state;
+        """
+        res = _ydb_exec(q, wait_timeout=wait_timeout, read_only=True)
+        if not res or not res[0].rows:
+            return {}
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in res[0].rows:
+            st = _row_to_ic_control_state(r)
+            if st["user_id"] and st["device_id"]:
+                out[(st["user_id"], st["device_id"])] = st
+        return out
+    except Exception as exc:
+        append_log("system", "ydb_load_all_ic_control_states_error", {"error": str(exc)}, level="warn")
+        return {}
+
+
+def upsert_ic_control_state(
+    user_id: str,
+    device_id: str,
+    state: dict[str, Any],
+    wait_timeout: float = 1.5,
+) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    now_utc = _to_utc_iso()
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $fsm_state AS Utf8;
+        DECLARE $hold_until AS Utf8?;
+        DECLARE $hold_started_at AS Utf8?;
+        DECLARE $hold_start_temp_c AS Double?;
+        DECLARE $retry_count AS Int32;
+        DECLARE $command_mismatch AS Bool;
+        DECLARE $window_reset_at AS Utf8?;
+        DECLARE $last_slope_c_h AS Double?;
+        DECLARE $last_r2 AS Double?;
+        DECLARE $last_predicted_temp_c AS Double?;
+        DECLARE $last_reason AS Utf8;
+        DECLARE $now_ts AS Utf8;
+        UPSERT INTO ic_control_state (
+            user_id, device_id, fsm_state, hold_until, hold_started_at,
+            hold_start_temp_c, retry_count, command_mismatch, window_reset_at,
+            last_slope_c_h, last_r2, last_predicted_temp_c, last_reason, updated_at
+        ) VALUES (
+            $uid,
+            $dev_id,
+            $fsm_state,
+            CAST($hold_until AS Timestamp),
+            CAST($hold_started_at AS Timestamp),
+            $hold_start_temp_c,
+            $retry_count,
+            $command_mismatch,
+            CAST($window_reset_at AS Timestamp),
+            $last_slope_c_h,
+            $last_r2,
+            $last_predicted_temp_c,
+            $last_reason,
+            CAST($now_ts AS Timestamp)
+        );
+        """
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$fsm_state": str(state.get("fsm_state") or "IDLE_OFF"),
+            "$hold_until": _to_utc_iso(state.get("hold_until")) if state.get("hold_until") else None,
+            "$hold_started_at": _to_utc_iso(state.get("hold_started_at")) if state.get("hold_started_at") else None,
+            "$hold_start_temp_c": _opt_double(state.get("hold_start_temp_c")),
+            "$retry_count": _param_int(state.get("retry_count"), 0),
+            "$command_mismatch": _param_bool(state.get("command_mismatch"), False),
+            "$window_reset_at": _to_utc_iso(state.get("window_reset_at")) if state.get("window_reset_at") else None,
+            "$last_slope_c_h": _opt_double(state.get("last_slope_c_h")),
+            "$last_r2": _opt_double(state.get("last_r2")),
+            "$last_predicted_temp_c": _opt_double(state.get("last_predicted_temp_c")),
+            "$last_reason": str(state.get("last_reason") or ""),
+            "$now_ts": now_utc,
+        }
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_upsert_ic_control_state_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
+def update_ic_device_power(
+    user_id: str,
+    device_id: str,
+    assumed_is_on: bool,
+    mark_command: bool = True,
+    wait_timeout: float = 1.5,
+) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    now_utc = _to_utc_iso()
+    try:
+        if mark_command:
+            q = """
+            DECLARE $uid AS Utf8;
+            DECLARE $dev_id AS Utf8;
+            DECLARE $is_on AS Bool;
+            DECLARE $now_ts AS Utf8;
+            UPDATE ic_devices
+            SET assumed_is_on = $is_on,
+                last_command_at = CAST($now_ts AS Timestamp),
+                updated_at = CAST($now_ts AS Timestamp)
+            WHERE user_id = $uid AND device_id = $dev_id;
+            """
+        else:
+            q = """
+            DECLARE $uid AS Utf8;
+            DECLARE $dev_id AS Utf8;
+            DECLARE $is_on AS Bool;
+            DECLARE $now_ts AS Utf8;
+            UPDATE ic_devices
+            SET assumed_is_on = $is_on,
+                updated_at = CAST($now_ts AS Timestamp)
+            WHERE user_id = $uid AND device_id = $dev_id;
+            """
+        _ydb_exec(
+            q,
+            params={
+                "$uid": uid,
+                "$dev_id": dev_id,
+                "$is_on": bool(assumed_is_on),
+                "$now_ts": now_utc,
+            },
+            wait_timeout=wait_timeout,
+        )
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_update_power_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
 
 
 def update_ic_device_telemetry(
@@ -977,4 +1196,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/storage.py | export shared evaluate_regulation_window helper
+# BUILD_END: bld-20261209T1335Z-4f8a2b1c | src/storage.py | add ic_control_state CRUD, update_ic_device_power, and set hysteresis_c=1.0, overshoot_margin_c=2.0 defaults
