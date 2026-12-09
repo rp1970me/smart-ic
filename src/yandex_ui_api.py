@@ -1,8 +1,17 @@
-# FILE_BUILD: bld-20261208T0945Z-a7d3e19b | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/yandex_ui_api.py
+from datetime import datetime
 import math
 from typing import Any
 
-from storage import append_log, load_ic_devices, upsert_ic_device
+from storage import (
+    append_log,
+    evaluate_regulation_window,
+    get_active_tz,
+    load_ic_devices,
+    load_ic_regulation_rules,
+    upsert_ic_device,
+)
+from tuya_client import fetch_tuya_hub_climate, send_ir_ac_power
 
 _UYA_ID_PREFIX = "ic:"
 _TEMP_MIN_C = 16.0
@@ -224,6 +233,12 @@ def handle_query(
     }
 
 
+def _safe_float(val: Any, fallback: float) -> float:
+    if _is_valid_number(val, positive_only=False):
+        return float(val)
+    return fallback
+
+
 def handle_action(
     user_id: str,
     request_id: str,
@@ -236,6 +251,7 @@ def handle_action(
     req_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
     req_devices = req_payload.get("devices") if isinstance(req_payload.get("devices"), list) else []
 
+    rules_cache: dict[str, dict[str, Any]] | None = None
     out_devices: list[dict[str, Any]] = []
     recorded_cmds: list[dict[str, Any]] = []
 
@@ -252,8 +268,11 @@ def handle_action(
             continue
 
         caps_in = item.get("capabilities") if isinstance(item.get("capabilities"), list) else []
-        cap_meta: list[tuple[str, str, Any, str | None]] = []
+        cap_meta: list[list[Any]] = []
         has_valid_change = False
+        desired_power: bool | None = None
+        power_cap_idx: int | None = None
+        vacation_action: str | None = None
 
         for cap in caps_in:
             if not isinstance(cap, dict):
@@ -266,8 +285,8 @@ def handle_action(
 
             if cap_type == "devices.capabilities.on_off" and instance == "on":
                 if isinstance(val, bool):
-                    dev["assumed_is_on"] = val
-                    has_valid_change = True
+                    desired_power = val
+                    power_cap_idx = len(cap_meta)
                 else:
                     err = "INVALID_VALUE"
             elif cap_type == "devices.capabilities.range" and instance == "temperature":
@@ -289,15 +308,145 @@ def handle_action(
             elif cap_type == "devices.capabilities.toggle" and instance == "pause":
                 if isinstance(val, bool):
                     dev["vacation_mode"] = val
-                    if val:
-                        dev["assumed_is_on"] = False
                     has_valid_change = True
+                    vacation_action = "enter" if val else "exit"
                 else:
                     err = "INVALID_VALUE"
             else:
                 err = "INVALID_ACTION"
 
-            cap_meta.append((cap_type, instance, val, err))
+            cap_meta.append([cap_type, instance, val, err])
+
+        ir_sent_info: dict[str, Any] | None = None
+        pause_resume_info: dict[str, Any] | None = None
+        season_mode = str(dev.get("season_mode") or "winter").strip().lower()
+        hub_id = str(dev.get("ir_hub_id") or "").strip()
+
+        if desired_power is not None:
+            ir_res = send_ir_ac_power(
+                hub_id,
+                internal_id,
+                turn_on=desired_power,
+                season_mode=season_mode,
+                user_id=user_id,
+                timeout=2.0,
+            )
+            ir_sent_info = {
+                "ok": bool(ir_res.get("ok")),
+                "turn_on": desired_power,
+                "code": ir_res.get("code"),
+                "reason": "manual_on_off",
+            }
+            if ir_res.get("ok"):
+                dev["assumed_is_on"] = desired_power
+                has_valid_change = True
+            elif power_cap_idx is not None:
+                cap_meta[power_cap_idx][3] = "DEVICE_UNREACHABLE"
+        elif vacation_action == "enter":
+            if bool(dev.get("assumed_is_on", False)):
+                ir_res = send_ir_ac_power(
+                    hub_id,
+                    internal_id,
+                    turn_on=False,
+                    season_mode=season_mode,
+                    user_id=user_id,
+                    timeout=2.0,
+                )
+                ir_sent_info = {
+                    "ok": bool(ir_res.get("ok")),
+                    "turn_on": False,
+                    "code": ir_res.get("code"),
+                    "reason": "vacation_enter_off",
+                }
+                if ir_res.get("ok"):
+                    dev["assumed_is_on"] = False
+            else:
+                ir_sent_info = {"ok": True, "turn_on": False, "skipped": "already_off", "reason": "vacation_enter_off"}
+        elif vacation_action == "exit":
+            if rules_cache is None:
+                rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+            rule = rules_cache.get(internal_id) or {}
+            now_local = datetime.now(get_active_tz())
+            in_window, _ = evaluate_regulation_window(
+                now_local,
+                str(rule.get("window_start") or ""),
+                str(rule.get("window_end") or ""),
+            )
+            auto_enabled = bool(rule.get("auto_enabled", True))
+            if not in_window or not auto_enabled:
+                pause_resume_info = {
+                    "in_window": in_window,
+                    "auto_enabled": auto_enabled,
+                    "action": "skipped_outside_window_or_auto_disabled",
+                }
+            else:
+                sensor_id = str(dev.get("sensor_id") or hub_id).strip()
+                reading = (
+                    fetch_tuya_hub_climate(sensor_id, user_id=user_id, timeout=1.5)
+                    if sensor_id
+                    else {"temperature_c": None, "humidity_pct": None, "ok": False}
+                )
+                temp_raw = reading.get("temperature_c")
+                hum_raw = reading.get("humidity_pct")
+                has_temp = _is_valid_number(temp_raw, positive_only=False)
+                has_hum = _is_valid_number(hum_raw, positive_only=False)
+                if has_temp:
+                    dev["temperature_c"] = float(temp_raw)
+                if has_hum:
+                    dev["humidity_pct"] = float(hum_raw)
+
+                if not has_temp:
+                    pause_resume_info = {
+                        "in_window": True,
+                        "auto_enabled": True,
+                        "sensor_ok": False,
+                        "action": "sensor_unavailable",
+                    }
+                    append_log(
+                        user_id,
+                        "vacation_exit_sensor_unavailable",
+                        {"device_id": internal_id, "sensor_id": sensor_id},
+                        level="warn",
+                    )
+                else:
+                    temp_c = float(temp_raw)
+                    temp_offset = _safe_float(rule.get("temp_offset_c"), 0.0)
+                    hysteresis = max(0.0, _safe_float(rule.get("hysteresis_c"), 0.5))
+                    target_temp = _safe_float(dev.get("target_temp_c"), _DEFAULT_TARGET_TEMP_C)
+                    t_eff = temp_c + temp_offset
+                    if season_mode == "summer":
+                        need_on = t_eff >= (target_temp + hysteresis)
+                    else:
+                        need_on = t_eff <= (target_temp - hysteresis)
+
+                    pause_resume_info = {
+                        "in_window": True,
+                        "auto_enabled": True,
+                        "sensor_ok": True,
+                        "temp_c": temp_c,
+                        "t_eff": round(t_eff, 2),
+                        "target_temp_c": target_temp,
+                        "hysteresis_c": hysteresis,
+                        "season_mode": season_mode,
+                        "need_on": need_on,
+                    }
+                    if need_on and not bool(dev.get("assumed_is_on", False)):
+                        ir_res = send_ir_ac_power(
+                            hub_id,
+                            internal_id,
+                            turn_on=True,
+                            season_mode=season_mode,
+                            user_id=user_id,
+                            timeout=1.5,
+                        )
+                        ir_sent_info = {
+                            "ok": bool(ir_res.get("ok")),
+                            "turn_on": True,
+                            "code": ir_res.get("code"),
+                            "reason": "vacation_exit_auto_on",
+                        }
+                        if ir_res.get("ok"):
+                            dev["assumed_is_on"] = True
 
         saved = upsert_ic_device(user_id, dev, wait_timeout=1.5) if has_valid_change else True
         caps_out: list[dict[str, Any]] = []
@@ -322,7 +471,9 @@ def handle_action(
                 "external_id": ext_id,
                 "capabilities": [{"type": t, "instance": i, "value": v, "error": e} for t, i, v, e in cap_meta],
                 "saved_to_ydb": saved,
-                "mode": "stub_no_ir",
+                "mode": "tuya_ir_v2" if ir_sent_info is not None else "ydb_only",
+                **({"ir": ir_sent_info} if ir_sent_info is not None else {}),
+                **({"pause_resume": pause_resume_info} if pause_resume_info is not None else {}),
             }
         )
 
@@ -341,4 +492,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261208T0945Z-a7d3e19b | src/yandex_ui_api.py | expand AC card capabilities and properties per spec
+# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/yandex_ui_api.py | send real IR ON/OFF on action and handle pause enter/exit climate check

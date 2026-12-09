@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/tuya_client.py
+# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -80,7 +80,7 @@ def _tuya_sign(
     return headers
 
 
-def get_tuya_token(force_refresh: bool = False) -> str:
+def get_tuya_token(force_refresh: bool = False, timeout: float = 4.0) -> str:
     api_base, client_id, client_secret = _tuya_creds()
     if not client_id or not client_secret:
         return ""
@@ -91,7 +91,7 @@ def get_tuya_token(force_refresh: bool = False) -> str:
 
         path = "/v1.0/token?grant_type=1"
         headers = _tuya_sign(client_id, client_secret, "GET", path, "", access_token="")
-        status, data = _http_json(f"{api_base}{path}", method="GET", headers=headers)
+        status, data = _http_json(f"{api_base}{path}", method="GET", headers=headers, timeout=timeout)
         if status == 200 and isinstance(data, dict) and data.get("success") and isinstance(data.get("result"), dict):
             res = data["result"]
             token = str(res.get("access_token") or "")
@@ -109,21 +109,21 @@ def get_tuya_token(force_refresh: bool = False) -> str:
         return ""
 
 
-def tuya_request(path_with_query: str, method: str = "GET", body: dict[str, Any] | None = None) -> dict[str, Any]:
+def tuya_request(path_with_query: str, method: str = "GET", body: dict[str, Any] | None = None, timeout: float = 4.0) -> dict[str, Any]:
     api_base, client_id, client_secret = _tuya_creds()
-    token = get_tuya_token(force_refresh=False)
+    token = get_tuya_token(force_refresh=False, timeout=timeout)
     if not token or not client_id or not client_secret:
         return {}
     body_str = json.dumps(body, ensure_ascii=False) if body is not None else ""
     headers = _tuya_sign(client_id, client_secret, method, path_with_query, body_str, access_token=token)
-    status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body)
+    status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body, timeout=timeout)
     code = data.get("code") if isinstance(data, dict) else None
     if status == 401 or code in (1010, "1010"):
-        token = get_tuya_token(force_refresh=True)
+        token = get_tuya_token(force_refresh=True, timeout=timeout)
         if not token:
             return {}
         headers = _tuya_sign(client_id, client_secret, method, path_with_query, body_str, access_token=token)
-        status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body)
+        status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body, timeout=timeout)
     if status != 200 or not isinstance(data, dict):
         append_log(
             "system",
@@ -248,12 +248,12 @@ def _is_ac_remote(item: dict[str, Any]) -> bool:
     return False
 
 
-def fetch_tuya_hub_climate(hub_id: str, user_id: str = "system") -> dict[str, Any]:
+def fetch_tuya_hub_climate(hub_id: str, user_id: str = "system", timeout: float = 4.0) -> dict[str, Any]:
     clean_id = str(hub_id or "").strip()
     if not clean_id:
         return {"temperature_c": None, "humidity_pct": None, "ok": False}
 
-    resp = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(clean_id)}/shadow/properties", method="GET")
+    resp = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(clean_id)}/shadow/properties", method="GET", timeout=timeout)
     props = _extract_properties_list(resp)
 
     append_log(
@@ -405,4 +405,59 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
         )
 
     return hubs
-# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/tuya_client.py | ignore calibration properties and prefer exact temp_current and humidity_value
+
+
+def send_ir_ac_power(
+    hub_id: str,
+    remote_id: str,
+    turn_on: bool,
+    season_mode: str = "winter",
+    user_id: str = "system",
+    timeout: float = 2.0,
+) -> dict[str, Any]:
+    clean_hub = str(hub_id or "").strip()
+    clean_remote = str(remote_id or "").strip()
+    if not clean_hub or not clean_remote:
+        append_log(
+            user_id,
+            "tuya_v2_ir_ac_command_error",
+            {"hub_id": clean_hub, "remote_id": clean_remote, "error": "missing_ir_ids"},
+            level="warn",
+        )
+        return {"ok": False, "error": "missing_ir_ids"}
+
+    mode_norm = str(season_mode or "winter").strip().lower()
+    if turn_on:
+        if mode_norm == "summer":
+            body: dict[str, Any] = {"power": 1, "mode": 1, "temp": 18, "wind": 2}
+        else:
+            body = {"power": 1, "mode": 3, "temp": 30, "wind": 2}
+    else:
+        body = {"power": 0}
+
+    path = (
+        f"/v2.0/infrareds/{urllib.parse.quote(clean_hub)}"
+        f"/air-conditioners/{urllib.parse.quote(clean_remote)}/scenes/command"
+    )
+    resp = tuya_request(path, method="POST", body=body, timeout=timeout)
+    ok = bool(isinstance(resp, dict) and resp.get("success"))
+    code = resp.get("code") if isinstance(resp, dict) else None
+    msg = resp.get("msg") if isinstance(resp, dict) else None
+
+    append_log(
+        user_id,
+        "tuya_v2_ir_ac_command",
+        {
+            "hub_id": clean_hub,
+            "remote_id": clean_remote,
+            "turn_on": bool(turn_on),
+            "season_mode": mode_norm,
+            "payload": body,
+            "ok": ok,
+            "code": code,
+            "msg": msg,
+        },
+        level="info" if ok else "warn",
+    )
+    return {"ok": ok, "code": code, "msg": msg, "payload": body}
+# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/tuya_client.py | add send_ir_ac_power and timeout support for Tuya v2.0 requests
