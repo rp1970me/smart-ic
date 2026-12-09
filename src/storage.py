@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1045Z-6b09e4a0 | src/storage.py
+# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/storage.py
 import hashlib
 import json
 import math
@@ -260,6 +260,50 @@ def normalize_hhmm(raw: Any) -> str:
         return f"{hh:02d}:{mm:02d}"
     return ""
 
+
+
+def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
+    norm = normalize_hhmm(hhmm)
+    if not norm:
+        return None
+    hh, mm = norm.split(":", 1)
+    return int(hh), int(mm)
+
+
+def evaluate_regulation_window(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+) -> tuple[bool, datetime | None]:
+    start_hm = _parse_hhmm_minutes(window_start)
+    end_hm = _parse_hhmm_minutes(window_end)
+    if start_hm is None or end_hm is None:
+        return True, None
+
+    start_min = start_hm[0] * 60 + start_hm[1]
+    end_min = end_hm[0] * 60 + end_hm[1]
+    if start_min == end_min:
+        return True, None
+
+    now_min = now_local.hour * 60 + now_local.minute
+    if start_min < end_min:
+        if not (start_min <= now_min < end_min):
+            return False, None
+        start_local = now_local.replace(hour=start_hm[0], minute=start_hm[1], second=0, microsecond=0)
+        return True, start_local.astimezone(timezone.utc)
+
+    if now_min >= start_min:
+        start_local = now_local.replace(hour=start_hm[0], minute=start_hm[1], second=0, microsecond=0)
+        return True, start_local.astimezone(timezone.utc)
+    if now_min < end_min:
+        start_local = (now_local - timedelta(days=1)).replace(
+            hour=start_hm[0],
+            minute=start_hm[1],
+            second=0,
+            microsecond=0,
+        )
+        return True, start_local.astimezone(timezone.utc)
+    return False, None
 
 def hash_password(password: str) -> str:
     return hashlib.sha256(str(password or "").encode("utf-8")).hexdigest()
@@ -933,4 +977,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261209T1045Z-6b09e4a0 | src/storage.py | fix ic_telemetry_points ts Optional<Timestamp> cast via COALESCE
+# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/storage.py | export shared evaluate_regulation_window helper

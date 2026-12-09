@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1305Z-8b4d2e19 | src/index.py
+# FILE_BUILD: bld-20261209T1132Z-7d4a2e1f | src/index.py
 import json
 import math
 import re
@@ -15,11 +15,11 @@ from storage import (
     append_ic_telemetry_point,
     append_log,
     ensure_base_secrets,
+    evaluate_regulation_window,
     get_active_tz,
     load_all_ic_devices,
     load_all_ic_regulation_rules,
     load_last_ic_telemetry_point,
-    normalize_hhmm,
     update_ic_device_telemetry,
 )
 from tuya_client import fetch_tuya_hub_climate
@@ -163,50 +163,6 @@ def _parse_utc_iso(raw: Any) -> datetime | None:
         return None
 
 
-def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
-    norm = normalize_hhmm(hhmm)
-    if not norm:
-        return None
-    hh, mm = norm.split(":", 1)
-    return int(hh), int(mm)
-
-
-def _evaluate_regulation_window(
-    now_local: datetime,
-    window_start: str,
-    window_end: str,
-) -> tuple[bool, datetime | None]:
-    start_hm = _parse_hhmm_minutes(window_start)
-    end_hm = _parse_hhmm_minutes(window_end)
-    if start_hm is None or end_hm is None:
-        return True, None
-
-    start_min = start_hm[0] * 60 + start_hm[1]
-    end_min = end_hm[0] * 60 + end_hm[1]
-    if start_min == end_min:
-        return True, None
-
-    now_min = now_local.hour * 60 + now_local.minute
-    if start_min < end_min:
-        if not (start_min <= now_min < end_min):
-            return False, None
-        start_local = now_local.replace(hour=start_hm[0], minute=start_hm[1], second=0, microsecond=0)
-        return True, start_local.astimezone(timezone.utc)
-
-    if now_min >= start_min:
-        start_local = now_local.replace(hour=start_hm[0], minute=start_hm[1], second=0, microsecond=0)
-        return True, start_local.astimezone(timezone.utc)
-    if now_min < end_min:
-        start_local = (now_local - timedelta(days=1)).replace(
-            hour=start_hm[0],
-            minute=start_hm[1],
-            second=0,
-            microsecond=0,
-        )
-        return True, start_local.astimezone(timezone.utc)
-    return False, None
-
-
 def _should_write_telemetry_point(
     last_pt: dict[str, Any] | None,
     temp_c: float | None,
@@ -307,7 +263,7 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             continue
 
         rule = rules.get((uid, dev_id)) or {}
-        in_window, window_start_utc = _evaluate_regulation_window(
+        in_window, window_start_utc = evaluate_regulation_window(
             now_local,
             str(rule.get("window_start") or ""),
             str(rule.get("window_end") or ""),
@@ -525,4 +481,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261208T1305Z-8b4d2e19 | src/index.py | skip ic_telemetry_points when device is OFF or auto_enabled is false
+# BUILD_END: bld-20261209T1132Z-7d4a2e1f | src/index.py | reuse evaluate_regulation_window from storage
