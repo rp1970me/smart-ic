@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1148Z-5e2b9d41 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -184,6 +184,16 @@ button.sec{{background:#6e7781}}
     return {"statusCode": 200, "headers": headers, "body": page}
 
 
+def _parse_temp_offset(raw: Any, fallback: float = 0.0) -> float:
+    try:
+        num = float(raw)
+        if math.isfinite(num):
+            return min(10.0, max(-10.0, round(num * 2.0) / 2.0))
+    except (TypeError, ValueError):
+        pass
+    return fallback
+
+
 def _parse_target_temp(raw: Any, fallback: float = 24.0) -> float:
     try:
         num = float(raw)
@@ -197,6 +207,8 @@ def _parse_target_temp(raw: Any, fallback: float = 24.0) -> float:
 def _render_window_fields_html(idx: int, rule: dict[str, Any] | None) -> str:
     win_start = normalize_hhmm((rule or {}).get("window_start"))
     win_end = normalize_hhmm((rule or {}).get("window_end"))
+    off_winter = _parse_temp_offset((rule or {}).get("temp_offset_winter_c"), 0.0)
+    off_summer = _parse_temp_offset((rule or {}).get("temp_offset_summer_c"), 0.0)
     return f"""<div class="row">
   <div>
     <label>Начало окна регулирования</label>
@@ -207,7 +219,18 @@ def _render_window_fields_html(idx: int, rule: dict[str, Any] | None) -> str:
     <input type="time" name="win_end_{idx}" value="{html.escape(win_end)}">
   </div>
 </div>
-<div class="meta">Период регулирования (пустые поля = круглосуточно 24/7; поддерживается ночное окно, например 22:00 – 08:00).</div>"""
+<div class="meta">Период регулирования (пустые поля = круглосуточно 24/7; поддерживается ночное окно, например 22:00 – 08:00).</div>
+<div class="row">
+  <div>
+    <label>Калибровка Зима (°C)</label>
+    <input type="number" name="offset_winter_{idx}" min="-10" max="10" step="0.5" value="{off_winter}">
+  </div>
+  <div>
+    <label>Калибровка Лето (°C)</label>
+    <input type="number" name="offset_summer_{idx}" min="-10" max="10" step="0.5" value="{off_summer}">
+  </div>
+</div>
+<div class="meta">Поправка к датчику для расчёта регулирования (T_контура = T_датчика + поправка; на карточке Алисы остаётся реальное значение датчика).</div>"""
 
 
 def _render_device_selection_blocks(
@@ -357,6 +380,10 @@ def _collect_selected_devices(form: dict[str, Any]) -> list[dict[str, Any]]:
                 win_end = ""
             entry["window_start"] = win_start
             entry["window_end"] = win_end
+        if f"offset_winter_{idx}" in form:
+            entry["temp_offset_winter_c"] = _parse_temp_offset(form.get(f"offset_winter_{idx}"), 0.0)
+        if f"offset_summer_{idx}" in form:
+            entry["temp_offset_summer_c"] = _parse_temp_offset(form.get(f"offset_summer_{idx}"), 0.0)
         selected.append(entry)
     return selected
 
@@ -587,4 +614,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261208T1148Z-5e2b9d41 | src/yandex_oauth.py | add regulation window_start and window_end fields to /settings
+# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/yandex_oauth.py | add seasonal temp_offset_winter_c and temp_offset_summer_c fields to /settings

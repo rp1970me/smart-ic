@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1335Z-4f8a2b1c | src/storage.py
+# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/storage.py
 import hashlib
 import json
 import math
@@ -36,6 +36,9 @@ _SECRETS_TTL_SEC = 300.0
 
 _TELEMETRY_LAST_LOCK = threading.Lock()
 _TELEMETRY_LAST_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+
+_REGULATION_COLUMNS_LOCK = threading.Lock()
+_REGULATION_COLUMNS_READY = False
 
 _SENSITIVE_KEYS = {
     "authorization",
@@ -80,6 +83,18 @@ def _to_utc_iso(val: Any = None) -> str:
     if isinstance(val, datetime):
         dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        num = float(val)
+        if math.isfinite(num):
+            if abs(num) > 1e14:
+                num /= 1_000_000.0
+            elif abs(num) > 1e11:
+                num /= 1_000.0
+            try:
+                dt = datetime.fromtimestamp(num, tz=timezone.utc)
+                return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                pass
     if isinstance(val, str) and val.strip():
         s = val.strip()
         try:
@@ -89,7 +104,10 @@ def _to_utc_iso(val: Any = None) -> str:
             dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:
-            pass
+            try:
+                return _to_utc_iso(float(s))
+            except Exception:
+                pass
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -208,6 +226,46 @@ def _ydb_exec(
         return tx.execute(query, {}, commit_tx=True)
 
     return pool.retry_operation_sync(_op)
+
+
+def _ydb_scheme_exec(ddl: str, wait_timeout: float = 2.0) -> bool:
+    pool = _get_ydb_pool(wait_timeout=wait_timeout)
+    if pool is None:
+        return False
+
+    def _op(session):
+        return session.execute_scheme(ddl)
+
+    pool.retry_operation_sync(_op)
+    return True
+
+
+def ensure_ic_regulation_columns(wait_timeout: float = 2.0) -> bool:
+    global _REGULATION_COLUMNS_READY
+    if _REGULATION_COLUMNS_READY:
+        return True
+    with _REGULATION_COLUMNS_LOCK:
+        if _REGULATION_COLUMNS_READY:
+            return True
+        if _get_ydb_pool(wait_timeout=wait_timeout) is None:
+            return False
+        for col in ("temp_offset_winter_c", "temp_offset_summer_c"):
+            try:
+                _ydb_scheme_exec(
+                    f"ALTER TABLE ic_regulation_rules ADD COLUMN {col} Double;",
+                    wait_timeout=wait_timeout,
+                )
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "already exists" not in msg and "duplicate" not in msg:
+                    append_log(
+                        "system",
+                        "ydb_alter_ic_rules_warn",
+                        {"column": col, "error": str(exc)},
+                        level="warn",
+                    )
+        _REGULATION_COLUMNS_READY = True
+        return True
 
 
 def _yql_str(val: Any) -> str:
@@ -445,6 +503,17 @@ def _row_to_ic_device(r: dict[str, Any], default_uid: str = "") -> dict[str, Any
     }
 
 
+def resolve_seasonal_temp_offset(rule: dict[str, Any] | None, season_mode: str) -> float:
+    src = rule if isinstance(rule, dict) else {}
+    season = str(season_mode or "winter").strip().lower()
+    key = "temp_offset_summer_c" if season in ("summer", "cool") else "temp_offset_winter_c"
+    for candidate in (src.get(key), src.get("temp_offset_c")):
+        val = _opt_double(candidate)
+        if val is not None:
+            return val
+    return 0.0
+
+
 def default_ic_regulation_rule(user_id: str, device_id: str, device_name: str = "") -> dict[str, Any]:
     return {
         "user_id": str(user_id or "").strip(),
@@ -455,6 +524,8 @@ def default_ic_regulation_rule(user_id: str, device_id: str, device_name: str = 
         "hysteresis_c": 1.0,
         "overshoot_margin_c": 2.0,
         "temp_offset_c": 0.0,
+        "temp_offset_winter_c": 0.0,
+        "temp_offset_summer_c": 0.0,
         "window_start": "",
         "window_end": "",
         "min_hold_minutes": 15,
@@ -470,6 +541,11 @@ def default_ic_regulation_rule(user_id: str, device_id: str, device_name: str = 
 
 
 def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
+    base_offset = _opt_double(r.get("temp_offset_c"))
+    if base_offset is None:
+        base_offset = 0.0
+    winter_offset = _opt_double(r.get("temp_offset_winter_c"))
+    summer_offset = _opt_double(r.get("temp_offset_summer_c"))
     return {
         "user_id": str(r.get("user_id") or default_uid),
         "device_id": str(r.get("device_id") or ""),
@@ -478,7 +554,9 @@ def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict
         "predictive_enabled": bool(r.get("predictive_enabled", True)),
         "hysteresis_c": r.get("hysteresis_c") if r.get("hysteresis_c") is not None else 1.0,
         "overshoot_margin_c": r.get("overshoot_margin_c") if r.get("overshoot_margin_c") is not None else 2.0,
-        "temp_offset_c": r.get("temp_offset_c") if r.get("temp_offset_c") is not None else 0.0,
+        "temp_offset_c": base_offset,
+        "temp_offset_winter_c": winter_offset if winter_offset is not None else base_offset,
+        "temp_offset_summer_c": summer_offset if summer_offset is not None else base_offset,
         "window_start": normalize_hhmm(r.get("window_start")),
         "window_end": normalize_hhmm(r.get("window_end")),
         "min_hold_minutes": r.get("min_hold_minutes") if r.get("min_hold_minutes") is not None else 15,
@@ -538,11 +616,13 @@ def load_ic_regulation_rules(user_id: str, wait_timeout: float = 1.5) -> dict[st
     uid = str(user_id or "").strip()
     if not uid:
         return {}
+    ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     try:
         q = """
         DECLARE $uid AS Utf8;
         SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
+               temp_offset_winter_c, temp_offset_summer_c,
                window_start, window_end, min_hold_minutes, ols_window_minutes,
                look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
                gradient_check_min_delta_c, max_retry_count
@@ -564,10 +644,12 @@ def load_ic_regulation_rules(user_id: str, wait_timeout: float = 1.5) -> dict[st
 
 
 def load_all_ic_regulation_rules(wait_timeout: float = 1.5) -> dict[tuple[str, str], dict[str, Any]]:
+    ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     try:
         q = """
         SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
+               temp_offset_winter_c, temp_offset_summer_c,
                window_start, window_end, min_hold_minutes, ols_window_minutes,
                look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
                gradient_check_min_delta_c, max_retry_count
@@ -597,6 +679,7 @@ def upsert_ic_regulation_rule(
     dev_id = str(device_id or "").strip()
     if not uid or not dev_id:
         return False
+    ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     now_utc = _to_utc_iso()
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
@@ -610,6 +693,8 @@ def upsert_ic_regulation_rule(
         DECLARE $hysteresis_c AS Double?;
         DECLARE $overshoot_margin_c AS Double?;
         DECLARE $temp_offset_c AS Double?;
+        DECLARE $temp_offset_winter_c AS Double?;
+        DECLARE $temp_offset_summer_c AS Double?;
         DECLARE $window_start AS Utf8;
         DECLARE $window_end AS Utf8;
         DECLARE $min_hold_minutes AS Int32;
@@ -625,12 +710,14 @@ def upsert_ic_regulation_rule(
         UPSERT INTO ic_regulation_rules (
             user_id, device_id, device_name, auto_enabled, predictive_enabled,
             hysteresis_c, overshoot_margin_c, temp_offset_c,
+            temp_offset_winter_c, temp_offset_summer_c,
             window_start, window_end, min_hold_minutes, ols_window_minutes,
             look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
             gradient_check_min_delta_c, max_retry_count, updated_at
         ) VALUES (
             $uid, $dev_id, $dev_name, $auto_enabled, $predictive_enabled,
             $hysteresis_c, $overshoot_margin_c, $temp_offset_c,
+            $temp_offset_winter_c, $temp_offset_summer_c,
             $window_start, $window_end, $min_hold_minutes, $ols_window_minutes,
             $look_ahead_minutes, $min_r2, $min_slope_c_h, $min_points, $smooth_points,
             $gradient_check_min_delta_c, $max_retry_count, CAST($now_ts AS Timestamp)
@@ -645,6 +732,8 @@ def upsert_ic_regulation_rule(
             "$hysteresis_c": _opt_double(rule.get("hysteresis_c", 1.0)),
             "$overshoot_margin_c": _opt_double(rule.get("overshoot_margin_c", 2.0)),
             "$temp_offset_c": _opt_double(rule.get("temp_offset_c", 0.0)),
+            "$temp_offset_winter_c": _opt_double(rule.get("temp_offset_winter_c", rule.get("temp_offset_c", 0.0))),
+            "$temp_offset_summer_c": _opt_double(rule.get("temp_offset_summer_c", rule.get("temp_offset_c", 0.0))),
             "$window_start": win_start,
             "$window_end": win_end,
             "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), 15),
@@ -700,12 +789,24 @@ def sync_ic_regulation_windows(
         dev_id = str(item.get("device_id") or item.get("id") or "").strip()
         if not dev_id:
             continue
-        if "window_start" not in item and "window_end" not in item:
+        has_win = "window_start" in item or "window_end" in item
+        has_off_w = "temp_offset_winter_c" in item
+        has_off_s = "temp_offset_summer_c" in item
+        if not (has_win or has_off_w or has_off_s):
             continue
         prev = dict(existing_rules.get(dev_id) or {})
         prev["device_name"] = str(item.get("device_name") or prev.get("device_name") or dev_id).strip()
-        prev["window_start"] = normalize_hhmm(item.get("window_start"))
-        prev["window_end"] = normalize_hhmm(item.get("window_end"))
+        if has_win:
+            prev["window_start"] = normalize_hhmm(item.get("window_start"))
+            prev["window_end"] = normalize_hhmm(item.get("window_end"))
+        if has_off_w:
+            off_w = _opt_double(item.get("temp_offset_winter_c"))
+            if off_w is not None:
+                prev["temp_offset_winter_c"] = off_w
+        if has_off_s:
+            off_s = _opt_double(item.get("temp_offset_summer_c"))
+            if off_s is not None:
+                prev["temp_offset_summer_c"] = off_s
         if upsert_ic_regulation_rule(uid, dev_id, prev, wait_timeout=wait_timeout):
             saved += 1
     return saved
@@ -1196,4 +1297,4 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261209T1335Z-4f8a2b1c | src/storage.py | add ic_control_state CRUD, update_ic_device_power, and set hysteresis_c=1.0, overshoot_margin_c=2.0 defaults
+# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/storage.py | fix _to_utc_iso numeric YDB timestamps and add seasonal temp offsets

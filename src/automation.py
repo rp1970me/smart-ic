@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1335Z-4f8a2b1c | src/automation.py
+# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -6,6 +6,7 @@ from typing import Any
 from storage import (
     append_log,
     default_ic_regulation_rule,
+    resolve_seasonal_temp_offset,
     update_ic_device_power,
     upsert_ic_control_state,
 )
@@ -165,7 +166,7 @@ def evaluate_and_apply_ic_control(
     auto_enabled = bool(eff_rule.get("auto_enabled", True))
     hyst = max(0.0, _safe_float(eff_rule.get("hysteresis_c"), 1.0))
     margin = max(0.0, _safe_float(eff_rule.get("overshoot_margin_c"), 2.0))
-    temp_offset = _safe_float(eff_rule.get("temp_offset_c"), 0.0)
+    temp_offset = resolve_seasonal_temp_offset(eff_rule, season_mode)
     min_hold_min = max(1, _safe_int(eff_rule.get("min_hold_minutes"), 15))
     min_delta = max(0.0, _safe_float(eff_rule.get("gradient_check_min_delta_c"), 0.1))
 
@@ -479,4 +480,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261209T1335Z-4f8a2b1c | src/automation.py | implement relay hysteresis loop, one-sided cut-off, 15m hold, and no-reaction logging
+# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/automation.py | use seasonal temperature offset in relay control loop
