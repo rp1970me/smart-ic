@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261210T1150Z-7a2c4f18 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1204Z-8d3f1a62 | tests/test_smoke.py
 import json
 import os
+import re
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -586,12 +587,60 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertIn("Работа ON", body)
             self.assertIn("В коридоре", body)
 
+            # Verify temperature_c (17.6..18.2) is NOT double-shifted by temp_offset (+0.4 -> 18.0..18.6)
+            self.assertIn("17.6 / 18.2 °C", body)
+
             res_params = yandex_oauth.handle_settings(
                 {"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "params"}}
             )
             self.assertIn("Целевая температура из Алисы", res_params["body"])
             self.assertNotIn("уставка", res_params["body"].lower())
 
+    def test_load_ic_telemetry_range_matches_schema(self) -> None:
+        schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
+        m_tbl = re.search(r"CREATE TABLE ic_telemetry_points \((.*?)\)\s*WITH", schema_txt, re.S)
+        self.assertIsNotNone(m_tbl)
+        schema_cols = {
+            line.strip().split()[0]
+            for line in m_tbl.group(1).splitlines()
+            if line.strip() and not line.strip().startswith("PRIMARY KEY")
+        }
+
+        captured_queries: list[str] = []
+
+        class _FakeResult:
+            rows = [
+                {
+                    "ts": "2026-12-10T07:00:47Z",
+                    "raw_temp_c": 19.4,
+                    "temperature_c": 18.4,
+                    "humidity_pct": 47.0,
+                    "assumed_is_on": True,
+                    "fsm_state": "ACTIVE_HOLD_ON",
+                    "season_mode": "winter",
+                    "status": "window_entry",
+                }
+            ]
+
+        def _fake_ydb_exec(q, params=None, wait_timeout=1.5, read_only=False):
+            captured_queries.append(q)
+            return [_FakeResult()]
+
+        with patch.object(storage, "_ydb_exec", side_effect=_fake_ydb_exec):
+            pts = storage.load_ic_telemetry_range(
+                "ic-test",
+                "dev-1",
+                datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc),
+                datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc),
+            )
+        self.assertEqual(len(pts), 1)
+        self.assertEqual(pts[0]["temperature_c"], 18.4)
+        self.assertEqual(pts[0]["raw_temp_c"], 19.4)
+        m_sel = re.search(r"SELECT\s+(.*?)\s+FROM\s+ic_telemetry_points", captured_queries[0], re.S)
+        self.assertIsNotNone(m_sel)
+        selected_cols = {c.strip() for c in m_sel.group(1).split(",")}
+        self.assertTrue(selected_cols.issubset(schema_cols), f"Unknown cols: {selected_cols - schema_cols}")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1150Z-7a2c4f18 | tests/test_smoke.py | add smoke test for /settings?tab=history and target_temp_c wording
+# BUILD_END: bld-20261210T1204Z-8d3f1a62 | tests/test_smoke.py | verify load_ic_telemetry_range schema columns and no double temp_offset in history chart

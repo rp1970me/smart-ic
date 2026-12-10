@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1150Z-7a2c4f18 | src/storage.py
+# FILE_BUILD: bld-20261210T1204Z-8d3f1a62 | src/storage.py
 import hashlib
 import json
 import math
@@ -1471,7 +1471,7 @@ def load_ic_telemetry_range(
         DECLARE $dev_id AS Utf8;
         DECLARE $start_ts AS Utf8;
         DECLARE $end_ts AS Utf8;
-        SELECT ts, temperature_c, humidity_pct, assumed_is_on, season_mode, target_temp_c, reason
+        SELECT ts, raw_temp_c, temperature_c, humidity_pct, assumed_is_on, fsm_state, season_mode, status
         FROM ic_telemetry_points
         WHERE user_id = $uid
           AND device_id = $dev_id
@@ -1488,14 +1488,27 @@ def load_ic_telemetry_range(
         if res and res[0].rows:
             for r in res[0].rows:
                 raw_ts = r.get("ts")
-                raw_temp = r.get("temperature_c")
-                if raw_ts is None or raw_temp is None or isinstance(raw_temp, bool):
+                if raw_ts is None:
                     continue
-                try:
-                    t_val = float(raw_temp)
-                except (TypeError, ValueError):
-                    continue
-                if not math.isfinite(t_val):
+                t_val: float | None = None
+                cand_t = r.get("temperature_c")
+                if cand_t is not None and not isinstance(cand_t, bool):
+                    try:
+                        tf = float(cand_t)
+                        if math.isfinite(tf):
+                            t_val = tf
+                    except (TypeError, ValueError):
+                        pass
+                raw_t_val: float | None = None
+                cand_raw = r.get("raw_temp_c")
+                if cand_raw is not None and not isinstance(cand_raw, bool):
+                    try:
+                        rf = float(cand_raw)
+                        if math.isfinite(rf):
+                            raw_t_val = rf
+                    except (TypeError, ValueError):
+                        pass
+                if t_val is None and raw_t_val is None:
                     continue
                 dt = datetime.fromisoformat(_to_utc_iso(raw_ts).replace("Z", "+00:00"))
                 hum_val: float | None = None
@@ -1507,27 +1520,19 @@ def load_ic_telemetry_range(
                             hum_val = h_f
                     except (TypeError, ValueError):
                         pass
-                tgt_val: float | None = None
-                raw_tgt = r.get("target_temp_c")
-                if raw_tgt is not None and not isinstance(raw_tgt, bool):
-                    try:
-                        tg_f = float(raw_tgt)
-                        if math.isfinite(tg_f):
-                            tgt_val = tg_f
-                    except (TypeError, ValueError):
-                        pass
                 out.append(
                     {
                         "ts": dt,
+                        "raw_temp_c": raw_t_val,
                         "temperature_c": t_val,
                         "humidity_pct": hum_val,
                         "assumed_is_on": bool(r.get("assumed_is_on", False)),
+                        "fsm_state": str(r.get("fsm_state") or ""),
                         "season_mode": str(r.get("season_mode") or "winter"),
-                        "target_temp_c": tgt_val,
-                        "reason": str(r.get("reason") or ""),
+                        "status": str(r.get("status") or ""),
                     }
                 )
     except Exception as exc:
         append_log(uid, "ydb_ic_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return out
-# BUILD_END: bld-20261210T1150Z-7a2c4f18 | src/storage.py | add load_ic_telemetry_bounds and load_ic_telemetry_range for history tab
+# BUILD_END: bld-20261210T1204Z-8d3f1a62 | src/storage.py | fix load_ic_telemetry_range columns to match ic_telemetry_points schema

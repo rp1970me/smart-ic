@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1150Z-7a2c4f18 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261210T1204Z-8d3f1a62 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -733,10 +733,14 @@ def _render_history_svg(
     t_effs: list[float] = []
     local_pts: list[tuple[datetime, float, bool]] = []
     for pt in points:
-        raw_t = pt.get("temperature_c")
-        if raw_t is None:
-            continue
-        t_eff = round(float(raw_t) + temp_offset, 2)
+        eff_t = pt.get("temperature_c")
+        if eff_t is not None and not isinstance(eff_t, bool) and math.isfinite(float(eff_t)):
+            t_eff = round(float(eff_t), 2)
+        else:
+            raw_t = pt.get("raw_temp_c")
+            if raw_t is None or isinstance(raw_t, bool) or not math.isfinite(float(raw_t)):
+                continue
+            t_eff = round(float(raw_t) + temp_offset, 2)
         dt_loc = pt["ts"].astimezone(active_tz)
         is_on = bool(pt.get("assumed_is_on", False))
         t_effs.append(t_eff)
@@ -1100,4 +1104,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261210T1150Z-7a2c4f18 | src/yandex_oauth.py | add /settings?tab=history tab with device selector, date picker and SVG chart
+# BUILD_END: bld-20261210T1204Z-8d3f1a62 | src/yandex_oauth.py | avoid double temp_offset on temperature_c in /settings?tab=history chart
