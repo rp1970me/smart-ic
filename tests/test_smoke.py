@@ -1,4 +1,5 @@
-# FILE_BUILD: bld-20261210T1204Z-8d3f1a62 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1208Z-4c7e9a15 | tests/test_smoke.py
+import ast
 import json
 import os
 import re
@@ -135,6 +136,108 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
             self.assertEqual(storage.load_all_ic_devices(), [])
             self.assertEqual(storage.load_all_ic_regulation_rules(), {})
             self.assertEqual(storage.load_all_ic_control_states(), {})
+
+    def test_all_storage_yql_queries_match_schema(self) -> None:
+        schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
+        schema_cols: dict[str, set[str]] = {}
+        for m in re.finditer(
+            r"CREATE\s+TABLE\s+([a-zA-Z0-9_]+)\s*\\((.*?)\\)\s*(?:WITH\s*\\(.*?\\))?\s*;",
+            schema_txt,
+            re.DOTALL | re.IGNORECASE,
+        ):
+            tname = m.group(1)
+            cols = {
+                ln.strip().split()[0].strip(",")
+                for ln in m.group(2).splitlines()
+                if ln.strip() and not ln.strip().startswith("--") and not ln.strip().upper().startswith("PRIMARY KEY")
+            }
+            schema_cols[tname] = cols
+
+        self.assertGreaterEqual(len(schema_cols), 5)
+
+        storage_txt = (SRC_DIR / "storage.py").read_text(encoding="utf-8")
+        tree = ast.parse(storage_txt)
+
+        # 1. Check all SELECT / UPSERT / INSERT / UPDATE queries in src/storage.py
+        checked_queries = 0
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+                continue
+            q = node.value
+            q_upper = q.upper()
+
+            for m in re.finditer(r"\bSELECT\s+(.*?)\s+FROM\s+([a-zA-Z0-9_]+)\b", q, re.DOTALL | re.IGNORECASE):
+                select_part, tname = m.group(1), m.group(2)
+                self.assertIn(tname, schema_cols, f"Unknown table in SELECT (line {node.lineno}): {tname}")
+                checked_queries += 1
+                if select_part.strip() == "*":
+                    continue
+                for item in select_part.split(","):
+                    expr = re.sub(r"\s+AS\s+[a-zA-Z0-9_]+\s*$", "", item.strip(), flags=re.IGNORECASE).strip()
+                    agg = re.match(r"^(?:MIN|MAX|COUNT|SUM|AVG)\s*\\(\s*([a-zA-Z0-9_*]+)\s*\\)$", expr, re.IGNORECASE)
+                    col = agg.group(1) if agg else expr
+                    if col == "*":
+                        continue
+                    self.assertIn(col, schema_cols[tname], f"SELECT column '{col}' missing in {tname} (line {node.lineno})")
+
+            for m in re.finditer(r"\b(?:UPSERT|INSERT)\s+INTO\s+([a-zA-Z0-9_]+)\s*\\((.*?)\\)", q, re.DOTALL | re.IGNORECASE):
+                tname, cols_part = m.group(1), m.group(2)
+                self.assertIn(tname, schema_cols, f"Unknown table in UPSERT/INSERT (line {node.lineno}): {tname}")
+                checked_queries += 1
+                for item in cols_part.split(","):
+                    col = item.strip()
+                    if col:
+                        self.assertIn(col, schema_cols[tname], f"UPSERT column '{col}' missing in {tname} (line {node.lineno})")
+
+            for m in re.finditer(
+                r"\bUPDATE\s+([a-zA-Z0-9_]+)\s+SET\s+(.*?)(?:\bWHERE\b|;|$)",
+                q,
+                re.DOTALL | re.IGNORECASE,
+            ):
+                tname, set_part = m.group(1), m.group(2)
+                self.assertIn(tname, schema_cols, f"Unknown table in UPDATE (line {node.lineno}): {tname}")
+                checked_queries += 1
+                for assign in set_part.split(","):
+                    if "=" not in assign:
+                        continue
+                    col = assign.split("=", 1)[0].strip()
+                    if col:
+                        self.assertIn(col, schema_cols[tname], f"UPDATE column '{col}' missing in {tname} (line {node.lineno})")
+
+            if "ALTER TABLE" in q_upper:
+                m_alt = re.search(r"ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+COLUMN", q, re.IGNORECASE)
+                if m_alt:
+                    self.assertIn(m_alt.group(1), schema_cols, f"Unknown table in ALTER TABLE (line {node.lineno})")
+
+        self.assertGreaterEqual(checked_queries, 18)
+
+        # 2. Check ensure_ic_regulation_columns() auto-migration list against db/schema.yql
+        for col, _ in (
+            ("temp_offset_winter_c", "Double"),
+            ("temp_offset_summer_c", "Double"),
+            ("startup_delay_minutes", "Int32"),
+            ("max_on_minutes", "Int32"),
+            ("max_off_minutes", "Int32"),
+            ("plateau_check_minutes", "Int32"),
+            ("plateau_slope_c_h", "Double"),
+            ("plateau_rest_minutes", "Int32"),
+        ):
+            self.assertIn(col, schema_cols["ic_regulation_rules"])
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "ensure_ic_regulation_columns":
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Assign):
+                        for tgt in sub.targets:
+                            if isinstance(tgt, ast.Name) and tgt.id == "rule_cols" and isinstance(sub.value, ast.Tuple):
+                                for elt in sub.value.elts:
+                                    if isinstance(elt, ast.Tuple) and elt.elts and isinstance(elt.elts[0], ast.Constant):
+                                        col_name = str(elt.elts[0].value)
+                                        self.assertIn(
+                                            col_name,
+                                            schema_cols["ic_regulation_rules"],
+                                            f"Auto-migration column '{col_name}' missing in db/schema.yql",
+                                        )
 
 
 class SmokeAutomationAndTimezoneTest(unittest.TestCase):
@@ -598,7 +701,7 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
 
     def test_load_ic_telemetry_range_matches_schema(self) -> None:
         schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
-        m_tbl = re.search(r"CREATE TABLE ic_telemetry_points \((.*?)\)\s*WITH", schema_txt, re.S)
+        m_tbl = re.search(r"CREATE TABLE ic_telemetry_points \\((.*?)\\)\s*WITH", schema_txt, re.S)
         self.assertIsNotNone(m_tbl)
         schema_cols = {
             line.strip().split()[0]
@@ -643,4 +746,4 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1204Z-8d3f1a62 | tests/test_smoke.py | verify load_ic_telemetry_range schema columns and no double temp_offset in history chart
+# BUILD_END: bld-20261210T1208Z-4c7e9a15 | tests/test_smoke.py | add full YQL-to-schema.yql validation in offline smoke tests
