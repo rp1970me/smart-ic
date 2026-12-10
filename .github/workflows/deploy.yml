@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T0752Z-6c4e8a15 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261210T1120Z-5e8a3d14 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
@@ -39,10 +39,22 @@ jobs:
             echo "ready=true" >> $GITHUB_OUTPUT
           fi
 
-      - name: Install Yandex Cloud CLI
+      - name: Cache Yandex Cloud CLI
+        id: cache-yc
         if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/yandex-cloud
+          key: yc-cli-${{ runner.os }}-v1
+
+      - name: Install Yandex Cloud CLI
+        if: steps.check_secrets.outputs.ready == 'true' && steps.cache-yc.outputs.cache-hit != 'true'
         run: |
           curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -a
+
+      - name: Add Yandex Cloud CLI to PATH
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
           echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
 
       - name: Configure yc CLI credentials
@@ -125,4 +137,4 @@ jobs:
           subprocess.run(cmd, check=True)
           EOF
           rm -f versions.json
-# BUILD_END: bld-20261208T0752Z-6c4e8a15 | .github/workflows/deploy.yml | preserve S3 mounts and limit version list to 10
+# BUILD_END: bld-20261210T1120Z-5e8a3d14 | .github/workflows/deploy.yml | cache Yandex Cloud CLI via actions/cache@v4
