@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1335Z-4f8a2b1c | src/index.py
+# FILE_BUILD: bld-20261210T0945Z-8d3e1a42 | src/index.py
 import json
 import math
 import re
@@ -213,6 +213,7 @@ def _should_write_telemetry_point(
 
 
 def _run_cron_telemetry_poll() -> dict[str, Any]:
+    ensure_base_secrets()
     devices = load_all_ic_devices(wait_timeout=1.5)
     rules = load_all_ic_regulation_rules(wait_timeout=1.5)
     control_states = load_all_ic_control_states(wait_timeout=1.5)
@@ -501,4 +502,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261209T1335Z-4f8a2b1c | src/index.py | wire relay control loop into cron and allow OFF telemetry points inside window
+# BUILD_END: bld-20261210T0945Z-8d3e1a42 | src/index.py | call ensure_base_secrets() at start of _run_cron_telemetry_poll()

@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261209T1031Z-7a4c9e12 | dump-state.ps1
+# FILE_BUILD: bld-20261210T0945Z-8d3e1a42 | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
     [string]$DeviceName = "",
     [string]$UserId = "",
-    [int]$TzOffsetHours = 3,
+    [int]$TzOffsetHours = 1,
     [string]$OutDir = "",
     [string]$Bucket = "prana-co2-config-logs",
     [string]$Endpoint = "grpcs://ydb.serverless.yandexcloud.net:2135",
@@ -207,4 +207,4 @@ else {
 }
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261209T1031Z-7a4c9e12 | dump-state.ps1 | add dump-state script for smart-ic S3 logs and ic_* YDB tables
+# BUILD_END: bld-20261210T0945Z-8d3e1a42 | dump-state.ps1 | default TzOffsetHours to 1 (CET/Europe/Podgorica)
