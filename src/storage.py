@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/storage.py
+# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | src/storage.py
 import hashlib
 import json
 import math
@@ -249,10 +249,20 @@ def ensure_ic_regulation_columns(wait_timeout: float = 2.0) -> bool:
             return True
         if _get_ydb_pool(wait_timeout=wait_timeout) is None:
             return False
-        for col in ("temp_offset_winter_c", "temp_offset_summer_c"):
+        rule_cols = (
+            ("temp_offset_winter_c", "Double"),
+            ("temp_offset_summer_c", "Double"),
+            ("startup_delay_minutes", "Int32"),
+            ("max_on_minutes", "Int32"),
+            ("max_off_minutes", "Int32"),
+            ("plateau_check_minutes", "Int32"),
+            ("plateau_slope_c_h", "Double"),
+            ("plateau_rest_minutes", "Int32"),
+        )
+        for col, col_type in rule_cols:
             try:
                 _ydb_scheme_exec(
-                    f"ALTER TABLE ic_regulation_rules ADD COLUMN {col} Double;",
+                    f"ALTER TABLE ic_regulation_rules ADD COLUMN {col} {col_type};",
                     wait_timeout=wait_timeout,
                 )
             except Exception as exc:
@@ -529,6 +539,12 @@ def default_ic_regulation_rule(user_id: str, device_id: str, device_name: str = 
         "window_start": "",
         "window_end": "",
         "min_hold_minutes": 15,
+        "startup_delay_minutes": 5,
+        "max_on_minutes": 0,
+        "max_off_minutes": 0,
+        "plateau_check_minutes": 0,
+        "plateau_slope_c_h": 0.08,
+        "plateau_rest_minutes": 35,
         "ols_window_minutes": 30,
         "look_ahead_minutes": 15,
         "min_r2": 0.6,
@@ -560,6 +576,12 @@ def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict
         "window_start": normalize_hhmm(r.get("window_start")),
         "window_end": normalize_hhmm(r.get("window_end")),
         "min_hold_minutes": r.get("min_hold_minutes") if r.get("min_hold_minutes") is not None else 15,
+        "startup_delay_minutes": r.get("startup_delay_minutes") if r.get("startup_delay_minutes") is not None else 5,
+        "max_on_minutes": r.get("max_on_minutes") if r.get("max_on_minutes") is not None else 0,
+        "max_off_minutes": r.get("max_off_minutes") if r.get("max_off_minutes") is not None else 0,
+        "plateau_check_minutes": r.get("plateau_check_minutes") if r.get("plateau_check_minutes") is not None else 0,
+        "plateau_slope_c_h": r.get("plateau_slope_c_h") if r.get("plateau_slope_c_h") is not None else 0.08,
+        "plateau_rest_minutes": r.get("plateau_rest_minutes") if r.get("plateau_rest_minutes") is not None else 35,
         "ols_window_minutes": r.get("ols_window_minutes") if r.get("ols_window_minutes") is not None else 30,
         "look_ahead_minutes": r.get("look_ahead_minutes") if r.get("look_ahead_minutes") is not None else 15,
         "min_r2": r.get("min_r2") if r.get("min_r2") is not None else 0.6,
@@ -623,7 +645,10 @@ def load_ic_regulation_rules(user_id: str, wait_timeout: float = 1.5) -> dict[st
         SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
                temp_offset_winter_c, temp_offset_summer_c,
-               window_start, window_end, min_hold_minutes, ols_window_minutes,
+               window_start, window_end, min_hold_minutes,
+               startup_delay_minutes, max_on_minutes, max_off_minutes,
+               plateau_check_minutes, plateau_slope_c_h, plateau_rest_minutes,
+               ols_window_minutes,
                look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
                gradient_check_min_delta_c, max_retry_count
         FROM ic_regulation_rules
@@ -650,7 +675,10 @@ def load_all_ic_regulation_rules(wait_timeout: float = 1.5) -> dict[tuple[str, s
         SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
                temp_offset_winter_c, temp_offset_summer_c,
-               window_start, window_end, min_hold_minutes, ols_window_minutes,
+               window_start, window_end, min_hold_minutes,
+               startup_delay_minutes, max_on_minutes, max_off_minutes,
+               plateau_check_minutes, plateau_slope_c_h, plateau_rest_minutes,
+               ols_window_minutes,
                look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
                gradient_check_min_delta_c, max_retry_count
         FROM ic_regulation_rules;
@@ -698,6 +726,12 @@ def upsert_ic_regulation_rule(
         DECLARE $window_start AS Utf8;
         DECLARE $window_end AS Utf8;
         DECLARE $min_hold_minutes AS Int32;
+        DECLARE $startup_delay_minutes AS Int32;
+        DECLARE $max_on_minutes AS Int32;
+        DECLARE $max_off_minutes AS Int32;
+        DECLARE $plateau_check_minutes AS Int32;
+        DECLARE $plateau_slope_c_h AS Double?;
+        DECLARE $plateau_rest_minutes AS Int32;
         DECLARE $ols_window_minutes AS Int32;
         DECLARE $look_ahead_minutes AS Int32;
         DECLARE $min_r2 AS Double?;
@@ -711,14 +745,20 @@ def upsert_ic_regulation_rule(
             user_id, device_id, device_name, auto_enabled, predictive_enabled,
             hysteresis_c, overshoot_margin_c, temp_offset_c,
             temp_offset_winter_c, temp_offset_summer_c,
-            window_start, window_end, min_hold_minutes, ols_window_minutes,
+            window_start, window_end, min_hold_minutes,
+            startup_delay_minutes, max_on_minutes, max_off_minutes,
+            plateau_check_minutes, plateau_slope_c_h, plateau_rest_minutes,
+            ols_window_minutes,
             look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
             gradient_check_min_delta_c, max_retry_count, updated_at
         ) VALUES (
             $uid, $dev_id, $dev_name, $auto_enabled, $predictive_enabled,
             $hysteresis_c, $overshoot_margin_c, $temp_offset_c,
             $temp_offset_winter_c, $temp_offset_summer_c,
-            $window_start, $window_end, $min_hold_minutes, $ols_window_minutes,
+            $window_start, $window_end, $min_hold_minutes,
+            $startup_delay_minutes, $max_on_minutes, $max_off_minutes,
+            $plateau_check_minutes, $plateau_slope_c_h, $plateau_rest_minutes,
+            $ols_window_minutes,
             $look_ahead_minutes, $min_r2, $min_slope_c_h, $min_points, $smooth_points,
             $gradient_check_min_delta_c, $max_retry_count, CAST($now_ts AS Timestamp)
         );
@@ -737,6 +777,12 @@ def upsert_ic_regulation_rule(
             "$window_start": win_start,
             "$window_end": win_end,
             "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), 15),
+            "$startup_delay_minutes": _param_int(rule.get("startup_delay_minutes"), 5),
+            "$max_on_minutes": _param_int(rule.get("max_on_minutes"), 0),
+            "$max_off_minutes": _param_int(rule.get("max_off_minutes"), 0),
+            "$plateau_check_minutes": _param_int(rule.get("plateau_check_minutes"), 0),
+            "$plateau_slope_c_h": _opt_double(rule.get("plateau_slope_c_h", 0.08)),
+            "$plateau_rest_minutes": _param_int(rule.get("plateau_rest_minutes"), 35),
             "$ols_window_minutes": _param_int(rule.get("ols_window_minutes"), 30),
             "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), 15),
             "$min_r2": _opt_double(rule.get("min_r2", 0.6)),
@@ -1297,4 +1343,68 @@ def sync_ic_devices(
                 deleted_count += 1
 
     return saved_count, deleted_count
-# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/storage.py | fix _to_utc_iso numeric YDB timestamps and add seasonal temp offsets
+
+
+def load_recent_ic_temp_points(
+    user_id: str,
+    device_id: str,
+    window_minutes: int,
+    min_ts: Any = None,
+    now_utc: datetime | None = None,
+    wait_timeout: float = 1.5,
+) -> list[tuple[datetime, float]]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id or int(window_minutes) <= 0:
+        return []
+    ref_now = now_utc.astimezone(timezone.utc) if now_utc is not None else datetime.now(timezone.utc)
+    since_dt = ref_now - timedelta(minutes=int(window_minutes))
+    if min_ts is not None and min_ts != "":
+        try:
+            min_iso = _to_utc_iso(min_ts)
+            min_dt = datetime.fromisoformat(min_iso.replace("Z", "+00:00"))
+            if min_dt > since_dt:
+                since_dt = min_dt
+        except Exception:
+            pass
+    since_utc = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    points: list[tuple[datetime, float]] = []
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $since_ts AS Utf8;
+        SELECT ts, temperature_c
+        FROM ic_telemetry_points
+        WHERE user_id = $uid
+          AND device_id = $dev_id
+          AND ts >= CAST($since_ts AS Timestamp)
+        ORDER BY ts ASC;
+        """
+        res = _ydb_exec(
+            q,
+            params={"$uid": uid, "$dev_id": dev_id, "$since_ts": since_utc},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
+        if res and res[0].rows:
+            for r in res[0].rows:
+                raw_temp = r.get("temperature_c")
+                if raw_temp is None or isinstance(raw_temp, bool):
+                    continue
+                try:
+                    t_val = float(raw_temp)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(t_val):
+                    continue
+                raw_ts = r.get("ts")
+                if raw_ts is None:
+                    continue
+                ts_iso = _to_utc_iso(raw_ts)
+                dt = datetime.fromisoformat(ts_iso.replace("Z", "+00:00"))
+                points.append((dt, t_val))
+    except Exception as exc:
+        append_log(uid, "ydb_recent_ic_temp_read_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return points
+# BUILD_END: bld-20261210T1055Z-c4e91a20 | src/storage.py | add asymmetric hold, cycle limit, plateau columns and load_recent_ic_temp_points

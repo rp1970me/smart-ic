@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T0945Z-8d3e1a42 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | tests/test_smoke.py
 import json
 import os
 import sys
@@ -289,6 +289,171 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         self.assertGreaterEqual(checked, 6)
 
 
+
+class SmokeAdaptiveRegulationTest(unittest.TestCase):
+    def test_rule_defaults_and_row_mapping(self) -> None:
+        rule = storage.default_ic_regulation_rule("ic-u1", "dev-1", "Спальня")
+        self.assertEqual(rule["startup_delay_minutes"], 5)
+        self.assertEqual(rule["max_on_minutes"], 0)
+        self.assertEqual(rule["max_off_minutes"], 0)
+        self.assertEqual(rule["plateau_check_minutes"], 0)
+        self.assertAlmostEqual(rule["plateau_slope_c_h"], 0.08)
+        self.assertEqual(rule["plateau_rest_minutes"], 35)
+
+        mapped = storage._row_to_ic_regulation_rule({
+            "user_id": "ic-u1",
+            "device_id": "dev-1",
+            "min_hold_minutes": 20,
+            "startup_delay_minutes": 5,
+            "max_on_minutes": 90,
+            "max_off_minutes": 120,
+            "plateau_check_minutes": 50,
+            "plateau_slope_c_h": 0.08,
+            "plateau_rest_minutes": 35,
+        })
+        self.assertEqual(mapped["min_hold_minutes"], 20)
+        self.assertEqual(mapped["startup_delay_minutes"], 5)
+        self.assertEqual(mapped["max_on_minutes"], 90)
+        self.assertEqual(mapped["max_off_minutes"], 120)
+        self.assertEqual(mapped["plateau_check_minutes"], 50)
+        self.assertEqual(mapped["plateau_rest_minutes"], 35)
+
+    def test_asymmetric_hold_on_and_off(self) -> None:
+        dev_off = {
+            "user_id": "ic-u1",
+            "device_id": "dev-1",
+            "device_name": "Спальня",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": False,
+            "vacation_mode": False,
+            "season_mode": "winter",
+            "target_temp_c": 18.0,
+        }
+        rule = {
+            "auto_enabled": True,
+            "predictive_enabled": False,
+            "hysteresis_c": 0.5,
+            "temp_offset_winter_c": 0.4,
+            "min_hold_minutes": 20,
+            "startup_delay_minutes": 5,
+        }
+        now_utc = datetime(2026, 12, 10, 22, 0, tzinfo=timezone.utc)
+        captured_states = []
+
+        def fake_upsert(uid, did, state, wait_timeout=1.5):
+            captured_states.append(dict(state))
+            return True
+
+        with (
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}),
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", side_effect=fake_upsert),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            res_on = automation.evaluate_and_apply_ic_control(
+                dev=dev_off, rule=rule, ctrl=None, raw_temp_c=17.0, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_on["action"], "on")
+            self.assertEqual(captured_states[-1]["hold_until"], "2026-12-10T22:25:00Z")
+
+            dev_on = {**dev_off, "assumed_is_on": True}
+            res_off = automation.evaluate_and_apply_ic_control(
+                dev=dev_on, rule=rule, ctrl=None, raw_temp_c=18.2, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_off["action"], "off")
+            self.assertEqual(captured_states[-1]["hold_until"], "2026-12-10T22:20:00Z")
+
+    def test_ols_predictive_off_plateau_and_cycle_limits(self) -> None:
+        dev_on = {
+            "user_id": "ic-u1",
+            "device_id": "dev-1",
+            "device_name": "Спальня",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": True,
+            "vacation_mode": False,
+            "season_mode": "winter",
+            "target_temp_c": 18.0,
+        }
+        now_utc = datetime(2026, 12, 10, 23, 0, tzinfo=timezone.utc)
+        rule = {
+            "auto_enabled": True,
+            "predictive_enabled": True,
+            "hysteresis_c": 0.5,
+            "temp_offset_winter_c": 0.4,
+            "min_hold_minutes": 20,
+            "startup_delay_minutes": 5,
+            "ols_window_minutes": 30,
+            "look_ahead_minutes": 15,
+            "min_r2": 0.55,
+            "min_slope_c_h": 0.15,
+            "min_points": 5,
+            "smooth_points": 3,
+            "max_on_minutes": 90,
+            "max_off_minutes": 120,
+            "plateau_check_minutes": 50,
+            "plateau_slope_c_h": 0.08,
+            "plateau_rest_minutes": 35,
+        }
+        # 1. OLS predictive off: t_eff = 18.4 (< 18.5), slope = +0.8 C/h -> t_pred = 18.6 >= 18.5
+        pts_rising = [
+            (now_utc - timedelta(minutes=20), 18.13),
+            (now_utc - timedelta(minutes=15), 18.20),
+            (now_utc - timedelta(minutes=10), 18.27),
+            (now_utc - timedelta(minutes=5), 18.33),
+        ]
+        ctrl_recent = {"fsm_state": "ACTIVE_ON", "window_reset_at": "2026-12-10T22:30:00Z"}
+        with (
+            patch.object(automation, "load_recent_ic_temp_points", return_value=pts_rising),
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}),
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", return_value=True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            res_pred = automation.evaluate_and_apply_ic_control(
+                dev=dev_on, rule=rule, ctrl=ctrl_recent, raw_temp_c=18.0, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_pred["action"], "off")
+            self.assertEqual(res_pred["reason"], "predictive_winter_off")
+
+        # 2. Thermal plateau off: ON 55 min, flat slope = 0.0 C/h, t_eff = 18.2 < 18.5
+        pts_flat = [
+            (now_utc - timedelta(minutes=20), 18.2),
+            (now_utc - timedelta(minutes=15), 18.2),
+            (now_utc - timedelta(minutes=10), 18.2),
+            (now_utc - timedelta(minutes=5), 18.2),
+        ]
+        ctrl_plateau = {"fsm_state": "ACTIVE_ON", "window_reset_at": "2026-12-10T22:05:00Z"}
+        captured_plateau = []
+        with (
+            patch.object(automation, "load_recent_ic_temp_points", return_value=pts_flat),
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}),
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", side_effect=lambda u, d, s, **kw: captured_plateau.append(dict(s)) or True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            res_plat = automation.evaluate_and_apply_ic_control(
+                dev=dev_on, rule=rule, ctrl=ctrl_plateau, raw_temp_c=17.8, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_plat["action"], "off")
+            self.assertEqual(res_plat["reason"], "thermal_plateau_off")
+            self.assertEqual(captured_plateau[-1]["hold_until"], "2026-12-10T23:35:00Z")
+
+        # 3. max_off_minutes keepalive ON: OFF 125 min, t_eff = 17.8 < 18.0
+        dev_off = {**dev_on, "assumed_is_on": False}
+        ctrl_long_off = {"fsm_state": "IDLE_OFF", "window_reset_at": "2026-12-10T20:55:00Z"}
+        with (
+            patch.object(automation, "load_recent_ic_temp_points", return_value=[]),
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}),
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", return_value=True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            res_keep = automation.evaluate_and_apply_ic_control(
+                dev=dev_off, rule=rule, ctrl=ctrl_long_off, raw_temp_c=17.4, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_keep["action"], "on")
+            self.assertEqual(res_keep["reason"], "max_off_keepalive_on")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T0945Z-8d3e1a42 | tests/test_smoke.py | offline QA smoke suite for smart-ic contracts, ZoneInfo cold-start, relay control and dump-state.ps1
+# BUILD_END: bld-20261210T1055Z-c4e91a20 | tests/test_smoke.py | add unit tests for asymmetric hold, OLS predictor, plateau and cycle limits

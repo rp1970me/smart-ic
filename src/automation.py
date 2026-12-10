@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/automation.py
+# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -6,6 +6,7 @@ from typing import Any
 from storage import (
     append_log,
     default_ic_regulation_rule,
+    load_recent_ic_temp_points,
     resolve_seasonal_temp_offset,
     update_ic_device_power,
     upsert_ic_control_state,
@@ -53,6 +54,51 @@ def _to_iso_or_none(dt: datetime | None) -> str | None:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _smooth_temp_points(
+    points: list[tuple[datetime, float]],
+    window: int = 3,
+) -> list[tuple[datetime, float]]:
+    w = max(1, int(window))
+    if w <= 1 or len(points) < w:
+        return list(points)
+    out: list[tuple[datetime, float]] = []
+    for idx in range(len(points)):
+        start = max(0, idx - w + 1)
+        chunk = points[start : idx + 1]
+        avg_val = sum(val for _, val in chunk) / len(chunk)
+        out.append((points[idx][0], avg_val))
+    return out
+
+
+def _compute_ols_trend(
+    points: list[tuple[datetime, float]],
+    min_points: int = 5,
+) -> tuple[float | None, float | None, int]:
+    n = len(points)
+    if n < max(3, int(min_points)):
+        return None, None, n
+    t0 = points[0][0]
+    xs = [(ts - t0).total_seconds() / 3600.0 for ts, _ in points]
+    ys = [float(val) for _, val in points]
+    x_mean = sum(xs) / n
+    y_mean = sum(ys) / n
+    s_xx = sum((x - x_mean) ** 2 for x in xs)
+    if s_xx <= 1e-9:
+        return None, None, n
+    s_xy = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
+    slope = s_xy / s_xx
+    intercept = y_mean - slope * x_mean
+    ss_tot = sum((y - y_mean) ** 2 for y in ys)
+    if ss_tot <= 1e-9:
+        r2 = 0.0
+    else:
+        ss_res = sum((y - (intercept + slope * x)) ** 2 for x, y in zip(xs, ys))
+        r2 = max(0.0, 1.0 - ss_res / ss_tot)
+    if not (math.isfinite(slope) and math.isfinite(r2)):
+        return None, None, n
+    return slope, r2, n
+
+
 def _build_ctrl_snapshot(ctrl: dict[str, Any] | None) -> dict[str, Any]:
     src = ctrl if isinstance(ctrl, dict) else {}
     return {
@@ -82,16 +128,19 @@ def _ctrl_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
     ):
         if before.get(key) != after.get(key):
             return True
-    b_t = before.get("hold_start_temp_c")
-    a_t = after.get("hold_start_temp_c")
-    if b_t is None and a_t is None:
-        return False
-    if b_t is None or a_t is None:
-        return True
-    try:
-        return abs(float(b_t) - float(a_t)) > 1e-4
-    except (TypeError, ValueError):
-        return True
+    for num_key in ("hold_start_temp_c", "last_slope_c_h", "last_r2", "last_predicted_temp_c"):
+        b_v = before.get(num_key)
+        a_v = after.get(num_key)
+        if b_v is None and a_v is None:
+            continue
+        if b_v is None or a_v is None:
+            return True
+        try:
+            if abs(float(b_v) - float(a_v)) > 1e-3:
+                return True
+        except (TypeError, ValueError):
+            return True
+    return False
 
 
 def _check_command_reaction(
@@ -164,10 +213,23 @@ def evaluate_and_apply_ic_control(
 
     eff_rule = rule if isinstance(rule, dict) and rule else default_ic_regulation_rule(uid, dev_id, dev_name)
     auto_enabled = bool(eff_rule.get("auto_enabled", True))
+    predictive_enabled = bool(eff_rule.get("predictive_enabled", True))
     hyst = max(0.0, _safe_float(eff_rule.get("hysteresis_c"), 1.0))
     margin = max(0.0, _safe_float(eff_rule.get("overshoot_margin_c"), 2.0))
     temp_offset = resolve_seasonal_temp_offset(eff_rule, season_mode)
     min_hold_min = max(1, _safe_int(eff_rule.get("min_hold_minutes"), 15))
+    startup_delay_min = max(0, _safe_int(eff_rule.get("startup_delay_minutes"), 5))
+    max_on_min = max(0, _safe_int(eff_rule.get("max_on_minutes"), 0))
+    max_off_min = max(0, _safe_int(eff_rule.get("max_off_minutes"), 0))
+    plateau_check_min = max(0, _safe_int(eff_rule.get("plateau_check_minutes"), 0))
+    plateau_slope_thr = max(0.0, _safe_float(eff_rule.get("plateau_slope_c_h"), 0.08))
+    plateau_rest_min = max(min_hold_min, _safe_int(eff_rule.get("plateau_rest_minutes"), 35))
+    ols_window_min = max(10, _safe_int(eff_rule.get("ols_window_minutes"), 30))
+    look_ahead_min = max(0, _safe_int(eff_rule.get("look_ahead_minutes"), 15))
+    min_r2 = min(1.0, max(0.0, _safe_float(eff_rule.get("min_r2"), 0.55)))
+    min_slope_c_h = max(0.0, _safe_float(eff_rule.get("min_slope_c_h"), 0.15))
+    min_points = max(3, _safe_int(eff_rule.get("min_points"), 5))
+    smooth_points = max(1, _safe_int(eff_rule.get("smooth_points"), 3))
     min_delta = max(0.0, _safe_float(eff_rule.get("gradient_check_min_delta_c"), 0.1))
 
     target_temp = _safe_float(dev.get("target_temp_c"), 24.0)
@@ -182,7 +244,13 @@ def evaluate_and_apply_ic_control(
         if (not had_existing_ctrl) or _ctrl_changed(before, after):
             upsert_ic_control_state(uid, dev_id, after, wait_timeout=1.5)
 
-    def _send_and_commit(turn_on: bool, fsm_state: str, reason: str, start_hold: bool) -> dict[str, Any]:
+    def _send_and_commit(
+        turn_on: bool,
+        fsm_state: str,
+        reason: str,
+        start_hold: bool,
+        hold_minutes_override: int | None = None,
+    ) -> dict[str, Any]:
         ir_res = send_ir_ac_power(
             hub_id,
             dev_id,
@@ -198,14 +266,23 @@ def evaluate_and_apply_ic_control(
             after["last_reason"] = reason
             after["command_mismatch"] = False
             after["retry_count"] = 0
+            now_iso = _to_iso_or_none(now_utc)
             if start_hold:
-                after["hold_until"] = _to_iso_or_none(now_utc + timedelta(minutes=min_hold_min))
-                after["hold_started_at"] = _to_iso_or_none(now_utc)
+                if hold_minutes_override is not None:
+                    eff_hold_min = max(1, int(hold_minutes_override))
+                elif turn_on:
+                    eff_hold_min = min_hold_min + startup_delay_min
+                else:
+                    eff_hold_min = min_hold_min
+                after["hold_until"] = _to_iso_or_none(now_utc + timedelta(minutes=eff_hold_min))
+                after["hold_started_at"] = now_iso
                 after["hold_start_temp_c"] = t_eff
+                after["window_reset_at"] = now_iso
             else:
                 after["hold_until"] = None
                 after["hold_started_at"] = None
                 after["hold_start_temp_c"] = None
+                after["window_reset_at"] = None
             upsert_ic_control_state(uid, dev_id, after, wait_timeout=1.5)
             return {
                 "action": "on" if turn_on else "off",
@@ -247,6 +324,7 @@ def evaluate_and_apply_ic_control(
         after["hold_until"] = None
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
+        after["window_reset_at"] = None
         after["last_reason"] = "vacation_active"
         _commit_ctrl_if_needed()
         return {
@@ -279,6 +357,7 @@ def evaluate_and_apply_ic_control(
         after["hold_until"] = None
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
+        after["window_reset_at"] = None
         after["last_reason"] = "out_of_window"
         _commit_ctrl_if_needed()
         return {
@@ -389,10 +468,98 @@ def evaluate_and_apply_ic_control(
             "t_eff": t_eff,
         }
 
-    # 7. Штатный релейный контур (медиана ± hysteresis_c)
+    # 7. Длительность текущей фазы ON/OFF и сглаженный OLS-тренд
+    phase_start_dt = _parse_utc_dt(after.get("window_reset_at")) or _parse_utc_dt(dev.get("last_command_at"))
+    phase_elapsed_min: float | None = None
+    if phase_start_dt is not None:
+        elapsed = (now_utc - phase_start_dt).total_seconds() / 60.0
+        if elapsed >= 0.0:
+            phase_elapsed_min = elapsed
+
+    slope_c_h: float | None = None
+    r2_val: float | None = None
+    n_pts = 0
+    t_pred: float | None = None
+
+    if predictive_enabled or (assumed_is_on and plateau_check_min > 0):
+        pts = load_recent_ic_temp_points(
+            uid,
+            dev_id,
+            ols_window_min,
+            min_ts=after.get("window_reset_at"),
+            now_utc=now_utc,
+            wait_timeout=1.5,
+        )
+        if not pts or (now_utc - pts[-1][0]).total_seconds() >= 5.0:
+            pts.append((now_utc, t_eff))
+        smoothed_pts = _smooth_temp_points(pts, smooth_points)
+        slope_c_h, r2_val, n_pts = _compute_ols_trend(smoothed_pts, min_points=min_points)
+        if slope_c_h is not None and math.isfinite(slope_c_h):
+            t_pred = round(t_eff + slope_c_h * (look_ahead_min / 60.0), 2)
+            after["last_slope_c_h"] = round(slope_c_h, 4)
+            after["last_r2"] = round(r2_val, 4) if r2_val is not None else None
+            after["last_predicted_temp_c"] = t_pred
+
     low_thr = round(target_temp - hyst, 2)
     high_thr = round(target_temp + hyst, 2)
 
+    # 7a. Детектор теплового плато (защита от 100% ON при недостижимом пороге)
+    if (
+        assumed_is_on
+        and plateau_check_min > 0
+        and phase_elapsed_min is not None
+        and phase_elapsed_min >= plateau_check_min
+        and slope_c_h is not None
+        and n_pts >= min_points
+        and abs(slope_c_h) < plateau_slope_thr
+    ):
+        not_at_target = (t_eff > low_thr) if season_mode == "summer" else (t_eff < high_thr)
+        if not_at_target:
+            res = _send_and_commit(
+                False,
+                "HOLD_OFF",
+                "thermal_plateau_off",
+                start_hold=True,
+                hold_minutes_override=plateau_rest_min,
+            )
+            append_log(
+                uid,
+                "ic_thermal_plateau_off",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "season_mode": season_mode,
+                    "t_eff": t_eff,
+                    "slope_c_h": round(slope_c_h, 3),
+                    "plateau_slope_c_h": plateau_slope_thr,
+                    "phase_elapsed_min": round(phase_elapsed_min, 1),
+                    "plateau_rest_minutes": plateau_rest_min,
+                    "ok": res.get("ok"),
+                },
+                level="info",
+            )
+            return res
+
+    # 7b. Ограничение максимальной длительности непрерывного цикла ON
+    if assumed_is_on and max_on_min > 0 and phase_elapsed_min is not None and phase_elapsed_min >= max_on_min:
+        res = _send_and_commit(False, "HOLD_OFF", "max_on_cycle_off", start_hold=True)
+        append_log(
+            uid,
+            "ic_max_on_off",
+            {
+                "device_id": dev_id,
+                "device_name": dev_name,
+                "season_mode": season_mode,
+                "t_eff": t_eff,
+                "phase_elapsed_min": round(phase_elapsed_min, 1),
+                "max_on_minutes": max_on_min,
+                "ok": res.get("ok"),
+            },
+            level="info",
+        )
+        return res
+
+    # 7c. Штатный релейный контур (медиана ± hysteresis_c)
     if season_mode == "summer":
         if (not assumed_is_on) and t_eff >= high_thr:
             res = _send_and_commit(True, "ACTIVE_HOLD_ON", "relay_summer_on", start_hold=True)
@@ -468,6 +635,76 @@ def evaluate_and_apply_ic_control(
             )
             return res
 
+    # 7d. Упреждающее отключение по OLS-предиктору
+    if (
+        assumed_is_on
+        and predictive_enabled
+        and slope_c_h is not None
+        and r2_val is not None
+        and n_pts >= min_points
+        and r2_val >= min_r2
+        and t_pred is not None
+    ):
+        pred_hit = False
+        pred_reason = ""
+        if season_mode == "summer":
+            if slope_c_h <= -min_slope_c_h and t_pred <= low_thr:
+                pred_hit = True
+                pred_reason = "predictive_summer_off"
+        else:
+            if slope_c_h >= min_slope_c_h and t_pred >= high_thr:
+                pred_hit = True
+                pred_reason = "predictive_winter_off"
+
+        if pred_hit:
+            res = _send_and_commit(False, "HOLD_OFF", pred_reason, start_hold=True)
+            append_log(
+                uid,
+                "ic_predictive_decision",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "action": "off",
+                    "season_mode": season_mode,
+                    "t_eff": t_eff,
+                    "t_pred": t_pred,
+                    "slope_c_h": round(slope_c_h, 3),
+                    "r2": round(r2_val, 3),
+                    "n_points": n_pts,
+                    "look_ahead_minutes": look_ahead_min,
+                    "ok": res.get("ok"),
+                },
+                level="info",
+            )
+            return res
+
+    # 7e. Ограничение максимальной длительности простоя OFF (поддерживающий импульс)
+    if (
+        (not assumed_is_on)
+        and max_off_min > 0
+        and phase_elapsed_min is not None
+        and phase_elapsed_min >= max_off_min
+    ):
+        need_keepalive = (t_eff > target_temp) if season_mode == "summer" else (t_eff < target_temp)
+        if need_keepalive:
+            res = _send_and_commit(True, "ACTIVE_HOLD_ON", "max_off_keepalive_on", start_hold=True)
+            append_log(
+                uid,
+                "ic_max_off_on",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "season_mode": season_mode,
+                    "t_eff": t_eff,
+                    "target_temp_c": target_temp,
+                    "phase_elapsed_min": round(phase_elapsed_min, 1),
+                    "max_off_minutes": max_off_min,
+                    "ok": res.get("ok"),
+                },
+                level="info",
+            )
+            return res
+
     # Внутри коридора или уже в нужном состоянии
     after["fsm_state"] = "ACTIVE_ON" if assumed_is_on else "IDLE_OFF"
     after["last_reason"] = "in_deadband"
@@ -480,4 +717,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/automation.py | use seasonal temperature offset in relay control loop
+# BUILD_END: bld-20261210T1055Z-c4e91a20 | src/automation.py | add asymmetric hold with startup_delay_minutes, OLS predictor, plateau and cycle limits

@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261209T1606Z-a4f7c21d | db/schema.yql
+-- FILE_BUILD: bld-20261210T1055Z-c4e91a20 | db/schema.yql
 -- YDB DDL schema for smart-ic and shared base_secrets
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 
@@ -41,6 +41,12 @@ CREATE TABLE ic_regulation_rules (
     window_start Utf8,
     window_end Utf8,
     min_hold_minutes Int32,
+    startup_delay_minutes Int32,
+    max_on_minutes Int32,
+    max_off_minutes Int32,
+    plateau_check_minutes Int32,
+    plateau_slope_c_h Double,
+    plateau_rest_minutes Int32,
     ols_window_minutes Int32,
     look_ahead_minutes Int32,
     min_r2 Double,
@@ -90,4 +96,4 @@ CREATE TABLE ic_telemetry_points (
 WITH (
     TTL = Interval("PT0S") ON expires_at
 );
--- BUILD_END: bld-20261209T1606Z-a4f7c21d | db/schema.yql | add temp_offset_winter_c and temp_offset_summer_c to ic_regulation_rules
+-- BUILD_END: bld-20261210T1055Z-c4e91a20 | db/schema.yql | add startup_delay_minutes, max_on_minutes, max_off_minutes and plateau columns to ic_regulation_rules

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | src/yandex_ui_api.py
 from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
@@ -360,6 +360,7 @@ def handle_action(
                     rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
                 rule = rules_cache.get(internal_id) or {}
                 min_hold_min = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
+                startup_delay_min = max(0, _safe_int(rule.get("startup_delay_minutes"), 5)) if desired_power else 0
                 temp_offset = resolve_seasonal_temp_offset(rule, season_mode)
                 cur_temp_raw = dev.get("temperature_c")
                 start_temp_c = (
@@ -368,12 +369,13 @@ def handle_action(
                     else None
                 )
                 now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-                hold_until_iso = (now_utc + timedelta(minutes=min_hold_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                hold_until_iso = (now_utc + timedelta(minutes=min_hold_min + startup_delay_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 ctrl_patch = {
                     "fsm_state": "ACTIVE_HOLD_ON" if desired_power else "HOLD_OFF",
                     "hold_until": hold_until_iso,
                     "hold_started_at": now_iso,
                     "hold_start_temp_c": start_temp_c,
+                    "window_reset_at": now_iso,
                     "retry_count": 0,
                     "command_mismatch": False,
                     "last_reason": "manual_on" if desired_power else "manual_off",
@@ -507,13 +509,15 @@ def handle_action(
                         if ir_res.get("ok"):
                             dev["assumed_is_on"] = True
                             min_hold_min = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
+                            startup_delay_min = max(0, _safe_int(rule.get("startup_delay_minutes"), 5))
                             now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-                            hold_until_iso = (now_utc + timedelta(minutes=min_hold_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            hold_until_iso = (now_utc + timedelta(minutes=min_hold_min + startup_delay_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
                             ctrl_patch = {
                                 "fsm_state": "ACTIVE_HOLD_ON",
                                 "hold_until": hold_until_iso,
                                 "hold_started_at": now_iso,
                                 "hold_start_temp_c": t_eff,
+                                "window_reset_at": now_iso,
                                 "retry_count": 0,
                                 "command_mismatch": False,
                                 "last_reason": "vacation_exit_auto_on",
@@ -576,4 +580,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/yandex_ui_api.py | sync ic_control_state on manual ON/OFF and vacation enter/exit with seasonal offset
+# BUILD_END: bld-20261210T1055Z-c4e91a20 | src/yandex_ui_api.py | apply startup_delay_minutes and window_reset_at on manual ON and vacation exit
