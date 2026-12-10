@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1135Z-9f4b2e10 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1150Z-7a2c4f18 | tests/test_smoke.py
 import json
 import os
 import sys
@@ -529,6 +529,69 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertEqual(res_keep["action"], "on")
             self.assertEqual(res_keep["reason"], "max_off_keepalive_on")
 
+    def test_settings_history_tab_render(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devices = [
+            {
+                "device_id": "dev-bed",
+                "device_name": "Спальня",
+                "season_mode": "winter",
+                "target_temp_c": 18.0,
+                "vacation_mode": False,
+                "assumed_is_on": True,
+                "temperature_c": 17.8,
+                "humidity_pct": 50,
+            }
+        ]
+        rules = {
+            "dev-bed": {
+                "hysteresis_c": 0.5,
+                "temp_offset_winter_c": 0.4,
+                "temp_offset_summer_c": 0.0,
+                "window_start": "21:00",
+                "window_end": "10:00",
+            }
+        }
+        min_ts = datetime(2026, 12, 9, 20, 5, tzinfo=timezone.utc)
+        max_ts = datetime(2026, 12, 10, 8, 55, tzinfo=timezone.utc)
+        pts = [
+            {"ts": datetime(2026, 12, 9, 20, 15, tzinfo=timezone.utc), "temperature_c": 17.6, "assumed_is_on": True},
+            {"ts": datetime(2026, 12, 9, 21, 0, tzinfo=timezone.utc), "temperature_c": 17.9, "assumed_is_on": True},
+            {"ts": datetime(2026, 12, 9, 22, 0, tzinfo=timezone.utc), "temperature_c": 18.2, "assumed_is_on": False},
+        ]
+
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devices),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "load_ic_telemetry_bounds", return_value=(min_ts, max_ts)),
+            patch.object(yandex_oauth, "load_ic_telemetry_range", return_value=pts),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
+            patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", side_effect=AssertionError("Should not call Tuya")),
+        ):
+            res = yandex_oauth.handle_settings(
+                {"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "history"}}
+            )
+            self.assertEqual(res["statusCode"], 200)
+            body = res["body"]
+            self.assertIn('name="device_id"', body)
+            self.assertIn('type="date"', body)
+            self.assertIn('value="2026-12-10"', body)
+            self.assertIn('min="2026-12-10"', body)
+            self.assertIn('max="2026-12-10"', body)
+            self.assertIn("<svg ", body)
+            self.assertIn("<polyline ", body)
+            self.assertIn("Работа ON", body)
+            self.assertIn("В коридоре", body)
+
+            res_params = yandex_oauth.handle_settings(
+                {"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "params"}}
+            )
+            self.assertIn("Целевая температура из Алисы", res_params["body"])
+            self.assertNotIn("уставка", res_params["body"].lower())
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1135Z-9f4b2e10 | tests/test_smoke.py | add smoke test for /settings?tab=params rendering
+# BUILD_END: bld-20261210T1150Z-7a2c4f18 | tests/test_smoke.py | add smoke test for /settings?tab=history and target_temp_c wording

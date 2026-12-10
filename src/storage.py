@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | src/storage.py
+# FILE_BUILD: bld-20261210T1150Z-7a2c4f18 | src/storage.py
 import hashlib
 import json
 import math
@@ -1407,4 +1407,127 @@ def load_recent_ic_temp_points(
     except Exception as exc:
         append_log(uid, "ydb_recent_ic_temp_read_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return points
-# BUILD_END: bld-20261210T1055Z-c4e91a20 | src/storage.py | add asymmetric hold, cycle limit, plateau columns and load_recent_ic_temp_points
+def load_ic_telemetry_bounds(
+    user_id: str,
+    device_id: str,
+    wait_timeout: float = 1.5,
+) -> tuple[datetime | None, datetime | None]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return None, None
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts
+        FROM ic_telemetry_points
+        WHERE user_id = $uid
+          AND device_id = $dev_id;
+        """
+        res = _ydb_exec(
+            q,
+            params={"$uid": uid, "$dev_id": dev_id},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
+        if res and res[0].rows:
+            row = res[0].rows[0]
+            min_raw = row.get("min_ts")
+            max_raw = row.get("max_ts")
+            min_dt = (
+                datetime.fromisoformat(_to_utc_iso(min_raw).replace("Z", "+00:00"))
+                if min_raw is not None
+                else None
+            )
+            max_dt = (
+                datetime.fromisoformat(_to_utc_iso(max_raw).replace("Z", "+00:00"))
+                if max_raw is not None
+                else None
+            )
+            return min_dt, max_dt
+    except Exception as exc:
+        append_log(uid, "ydb_ic_telemetry_bounds_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return None, None
+
+
+def load_ic_telemetry_range(
+    user_id: str,
+    device_id: str,
+    start_utc: datetime,
+    end_utc: datetime,
+    wait_timeout: float = 2.0,
+) -> list[dict[str, Any]]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return []
+    start_iso = start_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_iso = end_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out: list[dict[str, Any]] = []
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $start_ts AS Utf8;
+        DECLARE $end_ts AS Utf8;
+        SELECT ts, temperature_c, humidity_pct, assumed_is_on, season_mode, target_temp_c, reason
+        FROM ic_telemetry_points
+        WHERE user_id = $uid
+          AND device_id = $dev_id
+          AND ts >= CAST($start_ts AS Timestamp)
+          AND ts <= CAST($end_ts AS Timestamp)
+        ORDER BY ts ASC;
+        """
+        res = _ydb_exec(
+            q,
+            params={"$uid": uid, "$dev_id": dev_id, "$start_ts": start_iso, "$end_ts": end_iso},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
+        if res and res[0].rows:
+            for r in res[0].rows:
+                raw_ts = r.get("ts")
+                raw_temp = r.get("temperature_c")
+                if raw_ts is None or raw_temp is None or isinstance(raw_temp, bool):
+                    continue
+                try:
+                    t_val = float(raw_temp)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(t_val):
+                    continue
+                dt = datetime.fromisoformat(_to_utc_iso(raw_ts).replace("Z", "+00:00"))
+                hum_val: float | None = None
+                raw_hum = r.get("humidity_pct")
+                if raw_hum is not None and not isinstance(raw_hum, bool):
+                    try:
+                        h_f = float(raw_hum)
+                        if math.isfinite(h_f):
+                            hum_val = h_f
+                    except (TypeError, ValueError):
+                        pass
+                tgt_val: float | None = None
+                raw_tgt = r.get("target_temp_c")
+                if raw_tgt is not None and not isinstance(raw_tgt, bool):
+                    try:
+                        tg_f = float(raw_tgt)
+                        if math.isfinite(tg_f):
+                            tgt_val = tg_f
+                    except (TypeError, ValueError):
+                        pass
+                out.append(
+                    {
+                        "ts": dt,
+                        "temperature_c": t_val,
+                        "humidity_pct": hum_val,
+                        "assumed_is_on": bool(r.get("assumed_is_on", False)),
+                        "season_mode": str(r.get("season_mode") or "winter"),
+                        "target_temp_c": tgt_val,
+                        "reason": str(r.get("reason") or ""),
+                    }
+                )
+    except Exception as exc:
+        append_log(uid, "ydb_ic_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return out
+# BUILD_END: bld-20261210T1150Z-7a2c4f18 | src/storage.py | add load_ic_telemetry_bounds and load_ic_telemetry_range for history tab

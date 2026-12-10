@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1135Z-9f4b2e10 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261210T1150Z-7a2c4f18 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -8,7 +8,7 @@ import math
 import os
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -22,7 +22,10 @@ from storage import (
     load_ic_control_state,
     load_ic_devices,
     load_ic_regulation_rules,
+    load_ic_telemetry_bounds,
+    load_ic_telemetry_range,
     normalize_hhmm,
+    resolve_seasonal_temp_offset,
     set_secret,
     sync_ic_devices,
     sync_ic_regulation_windows,
@@ -168,7 +171,7 @@ body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;ma
 h1{{font-size:20px;margin:0 0 14px}}
 h2{{font-size:15px;margin:16px 0 8px;color:#0969da}}
 label{{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}}
-input[type=text],input[type=password],input[type=number],input[type=time],select{{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
+input[type=text],input[type=password],input[type=number],input[type=time],input[type=date],select{{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
 .hub{{border:1px solid #d0d7de;border-radius:10px;padding:12px;margin:12px 0;background:#f6f8fa}}
 .dev{{border:1px solid #e5e8ec;border-radius:8px;padding:10px;margin:8px 0;background:#fff}}
 .meta{{font-size:12px;color:#57606a;margin-bottom:6px}}
@@ -188,6 +191,17 @@ button.sec{{background:#6e7781}}
 .ptbl code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
 .ptbl td.val{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
 .ptbl td.desc{{font-size:11px;color:#424a53;word-break:break-word}}
+.hist-box{{border:1px solid #d0d7de;border-radius:10px;padding:12px;margin:10px 0 14px;background:#f6f8fa}}
+.hist-sub{{font-size:11.5px;color:#57606a;margin:4px 0 10px}}
+.hist-chart-wrap{{border:1px solid #d0d7de;border-radius:10px;padding:8px;background:#fff;margin-bottom:10px}}
+.hist-legend{{display:flex;flex-wrap:wrap;gap:10px;font-size:10.5px;color:#57606a;margin:6px 4px 2px}}
+.hist-legend span{{display:inline-flex;align-items:center;gap:4px}}
+.leg-sw{{display:inline-block;width:10px;height:10px;border-radius:2px}}
+.hist-stats{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}}
+@media (max-width:520px){{.hist-stats{{grid-template-columns:repeat(2,1fr)}}}}
+.stat-card{{border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;background:#f6f8fa}}
+.stat-lbl{{font-size:10px;color:#57606a;margin-bottom:2px}}
+.stat-val{{font-size:13px;font-weight:700;color:#1f2328}}
 </style>
 </head>
 <body><div class="card">{body_html}</div></body>
@@ -596,7 +610,7 @@ def _render_device_params_tables(
         rows: list[tuple[str, str, str, bool]] = [
             ("Профиль устройства (ic_devices)", "", "", True),
             ("season_mode", str(dev.get("season_mode") or "winter"), "Сезонный режим (winter / summer)", False),
-            ("target_temp_c", _fmt_num(dev.get("target_temp_c"), " °C", digits=1), "Целевая уставка из Алисы", False),
+            ("target_temp_c", _fmt_num(dev.get("target_temp_c"), " °C", digits=1), "Целевая температура из Алисы", False),
             ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
             ("assumed_is_on", _fmt_bool(dev.get("assumed_is_on", False)), "Текущее предполагаемое состояние питания", False),
             ("temperature_c / humidity_pct", sensor_str, "Последние показания датчика (без поправки)", False),
@@ -654,6 +668,304 @@ def _render_device_params_tables(
         )
     return "".join(chunks)
 
+
+
+def _parse_hhmm_tuple(hhmm: str) -> tuple[int, int] | None:
+    s = normalize_hhmm(hhmm)
+    if not s:
+        return None
+    try:
+        hh, mm = s.split(":")
+        return int(hh), int(mm)
+    except Exception:
+        return None
+
+
+def _telemetry_dt_to_interval_date(local_dt: datetime, win_start: str, win_end: str) -> date:
+    st = _parse_hhmm_tuple(win_start)
+    en = _parse_hhmm_tuple(win_end)
+    if st and en and st > en:
+        start_t = dt_time(st[0], st[1])
+        if local_dt.time() >= start_t:
+            return local_dt.date() + timedelta(days=1)
+    return local_dt.date()
+
+
+def _interval_bounds_for_date(
+    target_date: date,
+    win_start: str,
+    win_end: str,
+    active_tz: ZoneInfo,
+) -> tuple[datetime, datetime, str]:
+    st = _parse_hhmm_tuple(win_start)
+    en = _parse_hhmm_tuple(win_end)
+    if st and en:
+        if st > en:
+            start_local = datetime.combine(target_date - timedelta(days=1), dt_time(st[0], st[1]), tzinfo=active_tz)
+            end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
+        elif st < en:
+            start_local = datetime.combine(target_date, dt_time(st[0], st[1]), tzinfo=active_tz)
+            end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
+        else:
+            start_local = datetime.combine(target_date, dt_time(0, 0), tzinfo=active_tz)
+            end_local = start_local + timedelta(days=1)
+    else:
+        start_local = datetime.combine(target_date, dt_time(0, 0), tzinfo=active_tz)
+        end_local = start_local + timedelta(days=1)
+    label = f"{start_local.strftime('%Y-%m-%d %H:%M')} — {end_local.strftime('%Y-%m-%d %H:%M')}"
+    return start_local, end_local, label
+
+
+def _render_history_svg(
+    points: list[dict[str, Any]],
+    start_local: datetime,
+    end_local: datetime,
+    active_tz: ZoneInfo,
+    target_temp: float,
+    hyst: float,
+    temp_offset: float,
+) -> tuple[str, dict[str, str]]:
+    w, h = 560.0, 215.0
+    ml, mr, mt, mb = 36.0, 12.0, 14.0, 26.0
+    pw = w - ml - mr
+    ph = h - mt - mb
+
+    t_effs: list[float] = []
+    local_pts: list[tuple[datetime, float, bool]] = []
+    for pt in points:
+        raw_t = pt.get("temperature_c")
+        if raw_t is None:
+            continue
+        t_eff = round(float(raw_t) + temp_offset, 2)
+        dt_loc = pt["ts"].astimezone(active_tz)
+        is_on = bool(pt.get("assumed_is_on", False))
+        t_effs.append(t_eff)
+        local_pts.append((dt_loc, t_eff, is_on))
+
+    band_low = target_temp - hyst
+    band_high = target_temp + hyst
+    all_vals = t_effs + [band_low, band_high, target_temp]
+    y_min = math.floor((min(all_vals) - 0.3) * 2.0) / 2.0
+    y_max = math.ceil((max(all_vals) + 0.3) * 2.0) / 2.0
+    if y_max <= y_min:
+        y_max = y_min + 1.0
+
+    total_sec = max(60.0, (end_local - start_local).total_seconds())
+
+    def sx(dt_val: datetime) -> float:
+        ratio = (dt_val - start_local).total_seconds() / total_sec
+        ratio = max(0.0, min(1.0, ratio))
+        return ml + ratio * pw
+
+    def sy(temp_val: float) -> float:
+        ratio = (temp_val - y_min) / (y_max - y_min)
+        return mt + (1.0 - ratio) * ph
+
+    svg_parts: list[str] = [
+        f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;height:auto" role="img" aria-label="График температуры">',
+        f'<rect x="{ml}" y="{mt}" width="{pw}" height="{ph}" fill="#fafbfc" stroke="#e1e4e8" stroke-width="1"/>',
+    ]
+
+    # ON intervals shading
+    for idx, (dt_loc, _, is_on) in enumerate(local_pts):
+        if not is_on:
+            continue
+        x1 = sx(dt_loc)
+        if idx + 1 < len(local_pts):
+            dt_next = min(end_local, local_pts[idx + 1][0])
+        else:
+            dt_next = min(end_local, dt_loc + timedelta(minutes=10))
+        x2 = sx(dt_next)
+        if x2 > x1:
+            svg_parts.append(
+                f'<rect x="{x1:.1f}" y="{mt:.1f}" width="{x2 - x1:.1f}" height="{ph:.1f}" fill="#dbeafe" opacity="0.75"/>'
+            )
+
+    # Comfort corridor band
+    y_bh = sy(band_high)
+    y_bl = sy(band_low)
+    svg_parts.append(
+        f'<rect x="{ml:.1f}" y="{y_bh:.1f}" width="{pw:.1f}" height="{max(1.0, y_bl - y_bh):.1f}" fill="#dcfce7" opacity="0.65"/>'
+    )
+
+    # Horizontal grid & Y labels (step 0.5 C)
+    y_tick = y_min
+    while y_tick <= y_max + 1e-6:
+        yy = sy(y_tick)
+        svg_parts.append(
+            f'<line x1="{ml:.1f}" y1="{yy:.1f}" x2="{ml + pw:.1f}" y2="{yy:.1f}" stroke="#e5e8ec" stroke-width="0.8"/>'
+        )
+        svg_parts.append(
+            f'<text x="{ml - 4:.1f}" y="{yy + 3:.1f}" text-anchor="end" font-size="9.5" fill="#57606a">{y_tick:.1f}</text>'
+        )
+        y_tick += 0.5
+
+    # X axis ticks (5 ticks)
+    for step_i in range(5):
+        frac = step_i / 4.0
+        dt_tick = start_local + timedelta(seconds=total_sec * frac)
+        xx = ml + pw * frac
+        svg_parts.append(
+            f'<line x1="{xx:.1f}" y1="{mt:.1f}" x2="{xx:.1f}" y2="{mt + ph:.1f}" stroke="#eef1f4" stroke-width="0.8"/>'
+        )
+        anchor = "start" if step_i == 0 else ("end" if step_i == 4 else "middle")
+        svg_parts.append(
+            f'<text x="{xx:.1f}" y="{mt + ph + 15:.1f}" text-anchor="{anchor}" font-size="9.5" fill="#57606a">{dt_tick.strftime("%H:%M")}</text>'
+        )
+
+    # Target line
+    y_tgt = sy(target_temp)
+    svg_parts.append(
+        f'<line x1="{ml:.1f}" y1="{y_tgt:.1f}" x2="{ml + pw:.1f}" y2="{y_tgt:.1f}" stroke="#16a34a" stroke-width="1.3" stroke-dasharray="4,3"/>'
+    )
+
+    # Temperature polyline & dots
+    if local_pts:
+        poly_coords = " ".join(f"{sx(dt_loc):.1f},{sy(t_eff):.1f}" for dt_loc, t_eff, _ in local_pts)
+        svg_parts.append(
+            f'<polyline fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="{poly_coords}"/>'
+        )
+        for dt_loc, t_eff, _ in local_pts:
+            svg_parts.append(
+                f'<circle cx="{sx(dt_loc):.1f}" cy="{sy(t_eff):.1f}" r="2.2" fill="#1d4ed8"/>'
+            )
+
+    svg_parts.append("</svg>")
+
+    n_pts = len(local_pts)
+    if n_pts > 0:
+        in_corr = sum(1 for _, t_eff, _ in local_pts if band_low - 1e-6 <= t_eff <= band_high + 1e-6)
+        on_cnt = sum(1 for _, _, is_on in local_pts if is_on)
+        stats = {
+            "minmax": f"{min(t_effs):.1f} / {max(t_effs):.1f} °C",
+            "corridor": f"{round(100.0 * in_corr / n_pts)}%",
+            "on_pct": f"{round(100.0 * on_cnt / n_pts)}%",
+            "count": str(n_pts),
+        }
+    else:
+        stats = {"minmax": "—", "corridor": "—", "on_pct": "—", "count": "0"}
+
+    return "".join(svg_parts), stats
+
+
+def _render_history_tab(
+    user_id: str,
+    devices: list[dict[str, Any]],
+    rules_by_id: dict[str, dict[str, Any]],
+    q_params: dict[str, str],
+    active_tz: ZoneInfo,
+) -> str:
+    if not devices:
+        return '<p class="meta">Нет подключённых устройств для отображения истории.</p>'
+
+    ordered = sorted(
+        devices,
+        key=lambda d: (str(d.get("device_name") or "").lower(), str(d.get("device_id") or "")),
+    )
+    req_dev_id = str(q_params.get("device_id") or "").strip()
+    selected_dev = next((d for d in ordered if str(d.get("device_id") or "").strip() == req_dev_id), ordered[0])
+    dev_id = str(selected_dev.get("device_id") or "").strip()
+    rule = rules_by_id.get(dev_id) or {}
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+
+    min_ts, max_ts = load_ic_telemetry_bounds(user_id, dev_id, wait_timeout=1.5)
+    min_date_obj = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end) if min_ts else None
+    max_date_obj = _telemetry_dt_to_interval_date(max_ts.astimezone(active_tz), win_start, win_end) if max_ts else None
+
+    default_date = max_date_obj or datetime.now(active_tz).date()
+    req_date_str = str(q_params.get("date") or "").strip()
+    selected_date = default_date
+    if req_date_str:
+        try:
+            parsed_d = date.fromisoformat(req_date_str)
+            if min_date_obj and parsed_d < min_date_obj:
+                parsed_d = min_date_obj
+            if max_date_obj and parsed_d > max_date_obj:
+                parsed_d = max_date_obj
+            selected_date = parsed_d
+        except ValueError:
+            selected_date = default_date
+
+    start_local, end_local, interval_label = _interval_bounds_for_date(
+        selected_date, win_start, win_end, active_tz
+    )
+    points = load_ic_telemetry_range(
+        user_id,
+        dev_id,
+        start_local.astimezone(timezone.utc),
+        end_local.astimezone(timezone.utc),
+        wait_timeout=2.0,
+    )
+
+    season_mode = str(selected_dev.get("season_mode") or "winter")
+    temp_offset = resolve_seasonal_temp_offset(rule, season_mode)
+    target_temp = _parse_target_temp(selected_dev.get("target_temp_c"), 24.0)
+    try:
+        hyst = float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0)
+        if not math.isfinite(hyst) or hyst <= 0:
+            hyst = 1.0
+    except Exception:
+        hyst = 1.0
+
+    dev_options = []
+    for d in ordered:
+        did = str(d.get("device_id") or "").strip()
+        dname = str(d.get("device_name") or did or "Устройство").strip()
+        sel = "selected" if did == dev_id else ""
+        dev_options.append(f'<option value="{html.escape(did)}" {sel}>{html.escape(dname)}</option>')
+
+    min_attr = f' min="{min_date_obj.isoformat()}"' if min_date_obj else ""
+    max_attr = f' max="{max_date_obj.isoformat()}"' if max_date_obj else ""
+
+    filter_html = f"""<form method="get" action="/settings" class="hist-box">
+<input type="hidden" name="tab" value="history">
+<div class="row">
+  <div>
+    <label for="hist_dev" style="margin-top:0">Кондиционер</label>
+    <select id="hist_dev" name="device_id" onchange="this.form.submit()">{"".join(dev_options)}</select>
+  </div>
+  <div>
+    <label for="hist_date" style="margin-top:0">Дата интервала</label>
+    <input type="date" id="hist_date" name="date" value="{selected_date.isoformat()}"{min_attr}{max_attr} onchange="this.form.submit()">
+  </div>
+</div>
+<noscript><button type="submit" style="margin-top:8px">Показать</button></noscript>
+</form>"""
+
+    win_desc = f"{win_start}–{win_end}" if (win_start and win_end) else "24/7"
+    sub_html = (
+        f'<div class="hist-sub">Интервал: <code>{html.escape(interval_label)}</code> '
+        f'(окно {html.escape(win_desc)}, цель {target_temp:.1f} ± {hyst:.2f} °C, поправка {temp_offset:+.2f} °C)</div>'
+    )
+
+    if not points:
+        chart_html = '<div class="hist-chart-wrap"><p class="meta" style="margin:12px 4px">Нет данных телеметрии за выбранный интервал.</p></div>'
+        stats = {"minmax": "—", "corridor": "—", "on_pct": "—", "count": "0"}
+    else:
+        svg_html, stats = _render_history_svg(
+            points, start_local, end_local, active_tz, target_temp, hyst, temp_offset
+        )
+        chart_html = (
+            '<div class="hist-chart-wrap">'
+            f'{svg_html}'
+            '<div class="hist-legend">'
+            '<span><i class="leg-sw" style="background:#1d4ed8"></i>T_eff (°C)</span>'
+            '<span><i class="leg-sw" style="background:#16a34a"></i>Цель</span>'
+            '<span><i class="leg-sw" style="background:#dcfce7;border:1px solid #86efac"></i>Коридор</span>'
+            '<span><i class="leg-sw" style="background:#dbeafe;border:1px solid #93c5fd"></i>Работа ON</span>'
+            '</div></div>'
+        )
+
+    stats_html = (
+        '<div class="hist-stats">'
+        f'<div class="stat-card"><div class="stat-lbl">T_eff мин / макс</div><div class="stat-val">{html.escape(stats["minmax"])}</div></div>'
+        f'<div class="stat-card"><div class="stat-lbl">В коридоре</div><div class="stat-val">{html.escape(stats["corridor"])}</div></div>'
+        f'<div class="stat-card"><div class="stat-lbl">Работа ON</div><div class="stat-val">{html.escape(stats["on_pct"])}</div></div>'
+        f'<div class="stat-card"><div class="stat-lbl">Точек</div><div class="stat-val">{html.escape(stats["count"])}</div></div>'
+        '</div>'
+    )
+    return filter_html + sub_html + chart_html + stats_html
 
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     method = str(event.get("httpMethod") or "GET").upper()
@@ -729,7 +1041,8 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         notice = f'<div class="ok">Сохранено устройств: {saved_count}, удалено: {deleted_count}.{tz_msg}</div>'
 
     q_params = _query_params(event)
-    active_tab = "params" if (method != "POST" and str(q_params.get("tab") or "").strip().lower() == "params") else "settings"
+    raw_tab = str(q_params.get("tab") or "").strip().lower() if method != "POST" else "settings"
+    active_tab = raw_tab if raw_tab in ("params", "history") else "settings"
 
     active_tz_name = get_active_tz_name()
     active_tz = get_active_tz()
@@ -740,6 +1053,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         '<div class="tabs">'
         f'<a class="tab {"active" if active_tab == "settings" else ""}" href="/settings">Настройки</a>'
         f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params">Параметры</a>'
+        f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history">История</a>'
         '</div>'
     )
 
@@ -753,6 +1067,8 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             if did:
                 ctrl_by_id[did] = load_ic_control_state(user_id, did, wait_timeout=1.5)
         main_html = _render_device_params_tables(existing, rules_by_id, ctrl_by_id, active_tz)
+    elif active_tab == "history":
+        main_html = _render_history_tab(user_id, existing, rules_by_id, q_params, active_tz)
     else:
         tz_options_html = _render_timezone_select(active_tz_name)
         hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
@@ -784,4 +1100,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261210T1135Z-9f4b2e10 | src/yandex_oauth.py | add /settings?tab=params compact parameter and state tables
+# BUILD_END: bld-20261210T1150Z-7a2c4f18 | src/yandex_oauth.py | add /settings?tab=history tab with device selector, date picker and SVG chart
