@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1135Z-9f4b2e10 | tests/test_smoke.py
 import json
 import os
 import sys
@@ -263,6 +263,81 @@ class SmokeSettingsTest(unittest.TestCase):
             self.assertIn(("smart-ic", "tz_name", "Europe/Berlin"), saved_tz)
 
 
+    def test_settings_params_tab_render(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devs = [
+            {
+                "user_id": "ic-test-user",
+                "device_id": "dev-bed-1",
+                "device_name": "Спальня",
+                "season_mode": "winter",
+                "target_temp_c": 18.0,
+                "vacation_mode": False,
+                "assumed_is_on": True,
+                "temperature_c": 17.5,
+                "humidity_pct": 52.0,
+            }
+        ]
+        rules = {
+            "dev-bed-1": {
+                "auto_enabled": True,
+                "predictive_enabled": True,
+                "hysteresis_c": 0.5,
+                "overshoot_margin_c": 2.0,
+                "temp_offset_winter_c": 0.4,
+                "temp_offset_summer_c": 0.0,
+                "window_start": "21:00",
+                "window_end": "10:00",
+                "min_hold_minutes": 20,
+                "startup_delay_minutes": 5,
+                "max_on_minutes": 90,
+                "max_off_minutes": 120,
+                "plateau_check_minutes": 50,
+                "plateau_slope_c_h": 0.08,
+                "plateau_rest_minutes": 35,
+                "ols_window_minutes": 30,
+                "look_ahead_minutes": 15,
+                "min_r2": 0.55,
+                "min_slope_c_h": 0.15,
+                "min_points": 5,
+                "smooth_points": 3,
+                "gradient_check_min_delta_c": 0.1,
+                "max_retry_count": 3,
+            }
+        }
+        ctrl = {
+            "fsm_state": "ACTIVE_HOLD_ON",
+            "hold_until": "2026-12-10T20:25:00Z",
+            "last_slope_c_h": 0.32,
+            "last_predicted_temp_c": 18.1,
+            "last_reason": "relay_on",
+        }
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value=ctrl),
+            patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", side_effect=AssertionError("should not call Tuya")),
+        ):
+            res = yandex_oauth.handle_settings({
+                "httpMethod": "GET",
+                "headers": headers,
+                "queryStringParameters": {"tab": "params"},
+                "body": "",
+            })
+        self.assertEqual(res["statusCode"], 200)
+        body = res["body"]
+        self.assertIn("Спальня", body)
+        self.assertIn("dev-bed-1", body)
+        self.assertIn("startup_delay_minutes", body)
+        self.assertIn("итого ON: 25 мин", body)
+        self.assertIn("ACTIVE_HOLD_ON", body)
+        self.assertIn("relay_on", body)
+        self.assertIn("0 °C", body)
+
+
 class SmokeBuildHygieneTest(unittest.TestCase):
     def test_debug_mode_default_off_and_ps1_tz_default(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
@@ -456,4 +531,4 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1055Z-c4e91a20 | tests/test_smoke.py | add unit tests for asymmetric hold, OLS predictor, plateau and cycle limits
+# BUILD_END: bld-20261210T1135Z-9f4b2e10 | tests/test_smoke.py | add smoke test for /settings?tab=params rendering

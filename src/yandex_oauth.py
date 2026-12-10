@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1606Z-a4f7c21d | src/yandex_oauth.py
+# FILE_BUILD: bld-20261210T1135Z-9f4b2e10 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -19,6 +19,7 @@ from storage import (
     get_active_tz_name,
     get_secret,
     hash_password,
+    load_ic_control_state,
     load_ic_devices,
     load_ic_regulation_rules,
     normalize_hhmm,
@@ -176,6 +177,17 @@ button{{margin-top:16px;width:100%;padding:11px;border:0;border-radius:8px;backg
 button.sec{{background:#6e7781}}
 .err{{color:#cf222e;font-size:13px;margin-bottom:10px}}
 .ok{{color:#1a7f37;font-size:13px;margin-bottom:10px}}
+.tabs{{display:flex;gap:8px;margin:12px 0 14px;border-bottom:1px solid #d0d7de;padding-bottom:8px}}
+.tab{{font-size:13px;font-weight:600;padding:6px 12px;border-radius:6px;text-decoration:none;color:#57606a;background:#f6f8fa;border:1px solid #d0d7de}}
+.tab.active{{color:#fff;background:#1f6feb;border-color:#1f6feb}}
+.tbl-wrap{{overflow-x:auto}}
+.ptbl{{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:11px;line-height:1.35}}
+.ptbl th,.ptbl td{{border:1px solid #d0d7de;padding:4px 6px;text-align:left;vertical-align:top}}
+.ptbl th{{background:#f6f8fa;font-size:11px;font-weight:600}}
+.ptbl tr.sec td{{background:#f0f3f6;font-weight:600;font-size:10.5px;color:#24292f}}
+.ptbl code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
+.ptbl td.val{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
+.ptbl td.desc{{font-size:11px;color:#424a53;word-break:break-word}}
 </style>
 </head>
 <body><div class="card">{body_html}</div></body>
@@ -507,6 +519,142 @@ def _render_timezone_select(active_tz_name: str) -> str:
     return "".join(opts_html)
 
 
+
+def _fmt_num(val: Any, suffix: str = "", signed: bool = False, digits: int = 2) -> str:
+    if val is None or isinstance(val, bool):
+        return "—"
+    try:
+        num = float(val)
+    except Exception:
+        return "—"
+    if not math.isfinite(num):
+        return "—"
+    if digits == 0:
+        txt = f"{int(round(num)):+d}" if signed else f"{int(round(num))}"
+    else:
+        fmt = f"{{:{'+' if signed else ''}.{digits}f}}"
+        txt = fmt.format(num).rstrip("0").rstrip(".")
+        if txt in ("", "-", "+"):
+            txt = "0"
+    return f"{txt}{suffix}"
+
+
+def _fmt_bool(val: Any) -> str:
+    if val is None:
+        return "—"
+    return "true" if bool(val) else "false"
+
+
+def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo) -> str:
+    s = str(ts_iso or "").strip()
+    if not s:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return s
+        return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S %Z")
+    except Exception:
+        return s
+
+
+def _render_device_params_tables(
+    devices: list[dict[str, Any]],
+    rules_by_id: dict[str, dict[str, Any]],
+    ctrl_by_id: dict[str, dict[str, Any]],
+    active_tz: ZoneInfo,
+) -> str:
+    if not devices:
+        return '<p class="meta">Нет подключённых устройств.</p>'
+
+    ordered = sorted(
+        devices,
+        key=lambda d: (str(d.get("device_name") or "").lower(), str(d.get("device_id") or "")),
+    )
+    chunks: list[str] = []
+    for dev in ordered:
+        dev_id = str(dev.get("device_id") or "").strip()
+        dev_name = str(dev.get("device_name") or dev_id or "Устройство").strip()
+        rule = rules_by_id.get(dev_id) or {}
+        ctrl = ctrl_by_id.get(dev_id) or {}
+
+        win_start = normalize_hhmm(rule.get("window_start"))
+        win_end = normalize_hhmm(rule.get("window_end"))
+        win_str = f"{win_start} – {win_end}" if (win_start and win_end) else "24/7"
+
+        raw_t = _fmt_num(dev.get("temperature_c"), " °C", digits=1)
+        raw_h = _fmt_num(dev.get("humidity_pct"), "%", digits=0)
+        sensor_str = f"{raw_t} / {raw_h}"
+
+        startup_min = rule.get("startup_delay_minutes", 0)
+        min_hold = rule.get("min_hold_minutes", 15)
+        try:
+            hold_on_total = int(min_hold or 15) + max(0, int(startup_min or 0))
+        except Exception:
+            hold_on_total = 15
+
+        rows: list[tuple[str, str, str, bool]] = [
+            ("Профиль устройства (ic_devices)", "", "", True),
+            ("season_mode", str(dev.get("season_mode") or "winter"), "Сезонный режим (winter / summer)", False),
+            ("target_temp_c", _fmt_num(dev.get("target_temp_c"), " °C", digits=1), "Целевая уставка из Алисы", False),
+            ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
+            ("assumed_is_on", _fmt_bool(dev.get("assumed_is_on", False)), "Текущее предполагаемое состояние питания", False),
+            ("temperature_c / humidity_pct", sensor_str, "Последние показания датчика (без поправки)", False),
+            ("Контур и калибровка (ic_regulation_rules)", "", "", True),
+            ("auto_enabled", _fmt_bool(rule.get("auto_enabled", True)), "Включено ли автоматическое регулирование", False),
+            ("hysteresis_c", _fmt_num(rule.get("hysteresis_c", 1.0), " °C", digits=2), "Полуширина коридора комфорта (T_target ± hysteresis)", False),
+            ("overshoot_margin_c", _fmt_num(rule.get("overshoot_margin_c", 2.0), " °C", digits=2), "Запас до жёсткого аварийного отключения (cut-off)", False),
+            ("temp_offset_winter_c", _fmt_num(rule.get("temp_offset_winter_c", 0.0), " °C", signed=True, digits=2), "Поправка к датчику зимой (T_eff = T_raw + offset)", False),
+            ("temp_offset_summer_c", _fmt_num(rule.get("temp_offset_summer_c", 0.0), " °C", signed=True, digits=2), "Поправка к датчику летом", False),
+            ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
+            ("Удержание и разгон инвертора", "", "", True),
+            ("min_hold_minutes", _fmt_num(min_hold, " мин", digits=0), "Базовый охранный интервал (для OFF и основа ON)", False),
+            ("startup_delay_minutes", _fmt_num(startup_min, " мин", digits=0), f"Доп. задержка разгона при ON (итого ON: {hold_on_total} мин)", False),
+            ("Ограничение циклов и детектор плато", "", "", True),
+            ("max_on_minutes", _fmt_num(rule.get("max_on_minutes", 0), " мин", digits=0), "Макс. непрерывная работа ON (0 — выключено)", False),
+            ("max_off_minutes", _fmt_num(rule.get("max_off_minutes", 0), " мин", digits=0), "Макс. пауза OFF внутри окна (0 — выключено)", False),
+            ("plateau_check_minutes", _fmt_num(rule.get("plateau_check_minutes", 0), " мин", digits=0), "Мин. время ON до проверки теплового плато (0 — выкл.)", False),
+            ("plateau_slope_c_h", _fmt_num(rule.get("plateau_slope_c_h", 0.08), " °C/ч", digits=2), "Порог скорости, ниже которого фиксируется плато", False),
+            ("plateau_rest_minutes", _fmt_num(rule.get("plateau_rest_minutes", 30), " мин", digits=0), "Принудительная пауза после фиксации плато", False),
+            ("OLS-предиктор", "", "", True),
+            ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", True)), "Упреждающее выключение по линейной регрессии dT/dt", False),
+            ("ols_window_minutes", _fmt_num(rule.get("ols_window_minutes", 30), " мин", digits=0), "Окно истории из ic_telemetry_points для тренда", False),
+            ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", 15), " мин", digits=0), "Горизонт прогноза температуры вперёд", False),
+            ("min_r2", _fmt_num(rule.get("min_r2", 0.6), "", digits=2), "Мин. достоверность тренда (R²) для предиктора", False),
+            ("min_slope_c_h", _fmt_num(rule.get("min_slope_c_h", 0.2), " °C/ч", digits=2), "Мин. скорость изменения T для учёта прогноза", False),
+            ("min_points / smooth_points", f"{_fmt_num(rule.get('min_points', 5), digits=0)} / {_fmt_num(rule.get('smooth_points', 3), digits=0)}", "Мин. точек в окне / окно сглаживания", False),
+            ("Контроль команд", "", "", True),
+            ("gradient_check_min_delta_c", _fmt_num(rule.get("gradient_check_min_delta_c", 0.1), " °C", digits=2), "Мин. сдвиг T за hold для подтверждения реакции", False),
+            ("max_retry_count", _fmt_num(rule.get("max_retry_count", 3), "", digits=0), "Лимит повторов при отсутствии реакции", False),
+            ("Текущее состояние (ic_control_state)", "", "", True),
+            ("fsm_state", str(ctrl.get("fsm_state") or "—"), "Текущее состояние конечного автомата", False),
+            ("hold_until", _fmt_local_ts(ctrl.get("hold_until"), active_tz), "Время окончания активного удержания (hold)", False),
+            ("last_slope_c_h", _fmt_num(ctrl.get("last_slope_c_h"), " °C/ч", signed=True, digits=2), "Последняя оценённая скорость изменения T", False),
+            ("last_predicted_temp_c", _fmt_num(ctrl.get("last_predicted_temp_c"), " °C", digits=2), "Последняя прогнозная T на горизонте", False),
+            ("last_reason", str(ctrl.get("last_reason") or "—"), "Причина последнего перехода или решения", False),
+        ]
+
+        tr_html: list[str] = []
+        for var_name, val_str, desc_str, is_sec in rows:
+            if is_sec:
+                tr_html.append(f'<tr class="sec"><td colspan="3">{html.escape(var_name)}</td></tr>')
+            else:
+                tr_html.append(
+                    f'<tr><td><code>{html.escape(var_name)}</code></td>'
+                    f'<td class="val">{html.escape(val_str)}</td>'
+                    f'<td class="desc">{html.escape(desc_str)}</td></tr>'
+                )
+
+        chunks.append(
+            f'<h2>{html.escape(dev_name)} (<code>{html.escape(dev_id)}</code>)</h2>'
+            '<div class="tbl-wrap"><table class="ptbl">'
+            '<thead><tr><th>Переменная</th><th>Значение</th><th>Описание</th></tr></thead>'
+            f'<tbody>{"".join(tr_html)}</tbody>'
+            '</table></div>'
+        )
+    return "".join(chunks)
+
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     method = str(event.get("httpMethod") or "GET").upper()
     cookies = _cookies(event)
@@ -580,26 +728,41 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         )
         notice = f'<div class="ok">Сохранено устройств: {saved_count}, удалено: {deleted_count}.{tz_msg}</div>'
 
-    active_tz_name = get_active_tz_name()
-    now_local = datetime.now(get_active_tz())
-    local_time_str = now_local.strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
-    tz_options_html = _render_timezone_select(active_tz_name)
+    q_params = _query_params(event)
+    active_tab = "params" if (method != "POST" and str(q_params.get("tab") or "").strip().lower() == "params") else "settings"
 
-    hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
-    existing = load_ic_devices(user_id, wait_timeout=1.5)
-    rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
-    blocks_html, total_count = _render_device_selection_blocks(
-        hubs,
-        existing,
-        rules_by_id=rules_by_id,
-        show_window_fields=True,
+    active_tz_name = get_active_tz_name()
+    active_tz = get_active_tz()
+    now_local = datetime.now(active_tz)
+    local_time_str = now_local.strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
+
+    tabs_html = (
+        '<div class="tabs">'
+        f'<a class="tab {"active" if active_tab == "settings" else ""}" href="/settings">Настройки</a>'
+        f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params">Параметры</a>'
+        '</div>'
     )
 
-    body = f"""<h1>Настройки smart-ic</h1>
-<p class="meta">Пользователь: <code>{html.escape(user_id)}</code></p>
-<p class="meta">Локальное время: <code>{html.escape(local_time_str)}</code></p>
-{notice}
-<form method="post" action="/settings">
+    existing = load_ic_devices(user_id, wait_timeout=1.5)
+    rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+
+    if active_tab == "params":
+        ctrl_by_id: dict[str, dict[str, Any]] = {}
+        for d in existing:
+            did = str(d.get("device_id") or "").strip()
+            if did:
+                ctrl_by_id[did] = load_ic_control_state(user_id, did, wait_timeout=1.5)
+        main_html = _render_device_params_tables(existing, rules_by_id, ctrl_by_id, active_tz)
+    else:
+        tz_options_html = _render_timezone_select(active_tz_name)
+        hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
+        blocks_html, total_count = _render_device_selection_blocks(
+            hubs,
+            existing,
+            rules_by_id=rules_by_id,
+            show_window_fields=True,
+        )
+        main_html = f"""<form method="post" action="/settings">
 <input type="hidden" name="action" value="save">
 <input type="hidden" name="count" value="{total_count}">
 <div class="hub">
@@ -608,10 +771,17 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 </div>
 {blocks_html}
 <button type="submit">Сохранить настройки</button>
-</form>
+</form>"""
+
+    body = f"""<h1>Настройки smart-ic</h1>
+<p class="meta">Пользователь: <code>{html.escape(user_id)}</code></p>
+<p class="meta">Локальное время: <code>{html.escape(local_time_str)}</code></p>
+{tabs_html}
+{notice}
+{main_html}
 <form method="post" action="/settings">
 <input type="hidden" name="action" value="logout">
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261209T1606Z-a4f7c21d | src/yandex_oauth.py | add seasonal temp_offset_winter_c and temp_offset_summer_c fields to /settings
+# BUILD_END: bld-20261210T1135Z-9f4b2e10 | src/yandex_oauth.py | add /settings?tab=params compact parameter and state tables
