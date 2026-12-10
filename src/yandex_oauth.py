@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1204Z-8d3f1a62 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261210T1230Z-2e8a4b19 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -214,7 +214,7 @@ def _parse_temp_offset(raw: Any, fallback: float = 0.0) -> float:
     try:
         num = float(raw)
         if math.isfinite(num):
-            return min(10.0, max(-10.0, round(num * 2.0) / 2.0))
+            return min(10.0, max(-10.0, round(num, 1)))
     except (TypeError, ValueError):
         pass
     return fallback
@@ -249,11 +249,11 @@ def _render_window_fields_html(idx: int, rule: dict[str, Any] | None) -> str:
 <div class="row">
   <div>
     <label>Калибровка Зима (°C)</label>
-    <input type="number" name="offset_winter_{idx}" min="-10" max="10" step="0.5" value="{off_winter}">
+    <input type="number" name="offset_winter_{idx}" min="-10" max="10" step="0.1" value="{off_winter}">
   </div>
   <div>
     <label>Калибровка Лето (°C)</label>
-    <input type="number" name="offset_summer_{idx}" min="-10" max="10" step="0.5" value="{off_summer}">
+    <input type="number" name="offset_summer_{idx}" min="-10" max="10" step="0.1" value="{off_summer}">
   </div>
 </div>
 <div class="meta">Поправка к датчику для расчёта регулирования (T_контура = T_датчика + поправка; на карточке Алисы остаётся реальное значение датчика).</div>"""
@@ -1104,4 +1104,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261210T1204Z-8d3f1a62 | src/yandex_oauth.py | avoid double temp_offset on temperature_c in /settings?tab=history chart
+# BUILD_END: bld-20261210T1230Z-2e8a4b19 | src/yandex_oauth.py | set calibration temp_offset step to 0.1 C in /settings

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1208Z-4c7e9a15 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1230Z-2e8a4b19 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -141,7 +141,7 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
         schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
         schema_cols: dict[str, set[str]] = {}
         for m in re.finditer(
-            r"CREATE\s+TABLE\s+([a-zA-Z0-9_]+)\s*\\((.*?)\\)\s*(?:WITH\s*\\(.*?\\))?\s*;",
+            r"CREATE\s+TABLE\s+([a-zA-Z0-9_]+)\s*\((.*?)\)\s*(?:WITH\s*\(.*?\))?\s*;",
             schema_txt,
             re.DOTALL | re.IGNORECASE,
         ):
@@ -158,7 +158,6 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
         storage_txt = (SRC_DIR / "storage.py").read_text(encoding="utf-8")
         tree = ast.parse(storage_txt)
 
-        # 1. Check all SELECT / UPSERT / INSERT / UPDATE queries in src/storage.py
         checked_queries = 0
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
@@ -174,13 +173,13 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
                     continue
                 for item in select_part.split(","):
                     expr = re.sub(r"\s+AS\s+[a-zA-Z0-9_]+\s*$", "", item.strip(), flags=re.IGNORECASE).strip()
-                    agg = re.match(r"^(?:MIN|MAX|COUNT|SUM|AVG)\s*\\(\s*([a-zA-Z0-9_*]+)\s*\\)$", expr, re.IGNORECASE)
+                    agg = re.match(r"^(?:MIN|MAX|COUNT|SUM|AVG)\s*\(\s*([a-zA-Z0-9_*]+)\s*\)$", expr, re.IGNORECASE)
                     col = agg.group(1) if agg else expr
                     if col == "*":
                         continue
                     self.assertIn(col, schema_cols[tname], f"SELECT column '{col}' missing in {tname} (line {node.lineno})")
 
-            for m in re.finditer(r"\b(?:UPSERT|INSERT)\s+INTO\s+([a-zA-Z0-9_]+)\s*\\((.*?)\\)", q, re.DOTALL | re.IGNORECASE):
+            for m in re.finditer(r"\b(?:UPSERT|INSERT)\s+INTO\s+([a-zA-Z0-9_]+)\s*\((.*?)\)", q, re.DOTALL | re.IGNORECASE):
                 tname, cols_part = m.group(1), m.group(2)
                 self.assertIn(tname, schema_cols, f"Unknown table in UPSERT/INSERT (line {node.lineno}): {tname}")
                 checked_queries += 1
@@ -210,19 +209,6 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
                     self.assertIn(m_alt.group(1), schema_cols, f"Unknown table in ALTER TABLE (line {node.lineno})")
 
         self.assertGreaterEqual(checked_queries, 18)
-
-        # 2. Check ensure_ic_regulation_columns() auto-migration list against db/schema.yql
-        for col, _ in (
-            ("temp_offset_winter_c", "Double"),
-            ("temp_offset_summer_c", "Double"),
-            ("startup_delay_minutes", "Int32"),
-            ("max_on_minutes", "Int32"),
-            ("max_off_minutes", "Int32"),
-            ("plateau_check_minutes", "Int32"),
-            ("plateau_slope_c_h", "Double"),
-            ("plateau_rest_minutes", "Int32"),
-        ):
-            self.assertIn(col, schema_cols["ic_regulation_rules"])
 
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "ensure_ic_regulation_columns":
@@ -440,6 +426,77 @@ class SmokeSettingsTest(unittest.TestCase):
         self.assertIn("ACTIVE_HOLD_ON", body)
         self.assertIn("relay_on", body)
         self.assertIn("0 °C", body)
+
+    def test_settings_temp_offset_step_0_1(self) -> None:
+        self.assertEqual(yandex_oauth._parse_temp_offset("0.4"), 0.4)
+        self.assertEqual(yandex_oauth._parse_temp_offset("-0.7"), -0.7)
+        self.assertEqual(yandex_oauth._parse_temp_offset("0.0"), 0.0)
+        self.assertEqual(yandex_oauth._parse_temp_offset("12.0"), 10.0)
+        self.assertEqual(yandex_oauth._parse_temp_offset("-12.0"), -10.0)
+        self.assertEqual(yandex_oauth._parse_temp_offset(float("nan"), fallback=0.2), 0.2)
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        hubs = [
+            {
+                "hub_id": "hub-1",
+                "hub_name": "Пульт",
+                "acs": [{"device_id": "dev-bed-1", "device_name": "Спальня"}],
+            }
+        ]
+        devs = [
+            {
+                "user_id": "ic-test-user",
+                "device_id": "dev-bed-1",
+                "device_name": "Спальня",
+                "ir_hub_id": "hub-1",
+                "sensor_id": "hub-1",
+                "season_mode": "winter",
+                "target_temp_c": 18.0,
+            }
+        ]
+        rules = {
+            "dev-bed-1": {
+                "temp_offset_winter_c": 0.4,
+                "temp_offset_summer_c": -0.7,
+                "window_start": "21:00",
+                "window_end": "10:00",
+            }
+        }
+        captured_selected = []
+
+        def fake_sync_windows(uid, selected, wait_timeout=2.0):
+            captured_selected.extend(selected)
+            return len(selected)
+
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", return_value=hubs),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "sync_ic_devices", return_value=(1, 0)),
+            patch.object(yandex_oauth, "sync_ic_regulation_windows", side_effect=fake_sync_windows),
+            patch.object(yandex_oauth, "append_log", return_value=None),
+        ):
+            get_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "body": ""})
+            self.assertEqual(get_res["statusCode"], 200)
+            self.assertIn('name="offset_winter_0" min="-10" max="10" step="0.1" value="0.4"', get_res["body"])
+            self.assertIn('name="offset_summer_0" min="-10" max="10" step="0.1" value="-0.7"', get_res["body"])
+
+            post_res = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": (
+                    "action=save&count=1&use_0=1&id_0=dev-bed-1&hub_0=hub-1&sensor_0=hub-1"
+                    "&name_0=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F&season_0=winter&target_0=18.0"
+                    "&win_start_0=21%3A00&win_end_0=10%3A00&offset_winter_0=0.4&offset_summer_0=-0.7"
+                ),
+            })
+            self.assertEqual(post_res["statusCode"], 200)
+            self.assertEqual(len(captured_selected), 1)
+            self.assertEqual(captured_selected[0]["temp_offset_winter_c"], 0.4)
+            self.assertEqual(captured_selected[0]["temp_offset_summer_c"], -0.7)
 
 
 class SmokeBuildHygieneTest(unittest.TestCase):
@@ -701,7 +758,7 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
 
     def test_load_ic_telemetry_range_matches_schema(self) -> None:
         schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
-        m_tbl = re.search(r"CREATE TABLE ic_telemetry_points \\((.*?)\\)\s*WITH", schema_txt, re.S)
+        m_tbl = re.search(r"CREATE TABLE ic_telemetry_points \((.*?)\)\s*WITH", schema_txt, re.S)
         self.assertIsNotNone(m_tbl)
         schema_cols = {
             line.strip().split()[0]
@@ -746,4 +803,4 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1208Z-4c7e9a15 | tests/test_smoke.py | add full YQL-to-schema.yql validation in offline smoke tests
+# BUILD_END: bld-20261210T1230Z-2e8a4b19 | tests/test_smoke.py | verify calibration temp_offset step 0.1 C and full YQL schema validation
