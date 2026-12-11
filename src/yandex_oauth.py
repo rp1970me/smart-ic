@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0935Z-7e2b9d14 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -217,36 +217,13 @@ button.sec{{background:#6e7781}}
 button.ok-btn{{background:#1a7f37}}
 button.warn-btn{{background:#bf8700}}
 button.off-btn{{background:#cf222e}}
-button.btn-neutral{{background:#f6f8fa;color:#24292f;border:2px solid #d0d7de}}
-button.btn-neutral.is-active{{background:#ddf4ff;color:#0969da;border-color:#1f6feb;box-shadow:0 0 0 1px rgba(31,111,235,.25)}}
-button:disabled{{opacity:0.48;cursor:not-allowed}}
 .badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f4;color:#24292f}}
 .badge.on{{background:#dafbe1;color:#1a7f37}}
 .badge.vac{{background:#fff8c5;color:#9a6700}}
 </style>
 </head>
 <body><div class="card">{body_html}</div>
-<script>
-if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
-document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
-  var btn=form.querySelector('button[type="submit"]');
-  if(!btn)return;
-  var fields=Array.prototype.slice.call(form.querySelectorAll('select,input:not([type=hidden])'));
-  var init=fields.map(function(el){{return el.type==='checkbox'?String(el.checked):String(el.value);}});
-  function sync(){{
-    var dirty=fields.some(function(el,i){{
-      var cur=el.type==='checkbox'?String(el.checked):String(el.value);
-      return cur!==init[i];
-    }});
-    btn.disabled=!dirty;
-  }}
-  fields.forEach(function(el){{
-    el.addEventListener('change',sync);
-    el.addEventListener('input',sync);
-  }});
-  sync();
-}});
-</script>
+<script>if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}</script>
 </body>
 </html>"""
     headers = {"Content-Type": "text/html; charset=utf-8", **(extra_headers or {})}
@@ -707,18 +684,17 @@ def _render_control_tab(
         f'</div>'
     )
 
-    is_paused = not auto_enabled
     cmd_html = f"""<div class="hub">
 <h2 style="margin-top:0">Оперативные команды (УДЯ)</h2>
 <form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
 <input type="hidden" name="action" value="control_cmd">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="power_cmd" value="on" class="btn-neutral{' is-active' if is_on else ''}">Включить</button>
-  <button type="submit" name="power_cmd" value="off" class="btn-neutral{' is-active' if not is_on else ''}">Выключить</button>
+  <button type="submit" name="power_cmd" value="on" class="ok-btn">Включить</button>
+  <button type="submit" name="power_cmd" value="off" class="off-btn">Выключить</button>
 </div>
 </form>
-<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}" style="margin-top:10px" data-dirty-guard="1">
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}" style="margin-top:10px">
 <input type="hidden" name="action" value="control_cmd">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="row">
@@ -734,7 +710,7 @@ def _render_control_tab(
     <input id="ctrl_temp" type="number" name="target_cmd" min="16" max="30" step="0.5" value="{target_t}">
   </div>
 </div>
-<button type="submit" disabled>Применить режим и температуру</button>
+<button type="submit">Применить режим и температуру</button>
 </form>
 </div>"""
 
@@ -744,8 +720,8 @@ def _render_control_tab(
 <input type="hidden" name="action" value="control_modes">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="mode_cmd" value="{'resume' if is_paused else 'pause'}" class="btn-neutral{' is-active' if is_paused else ''}">Пауза авто (Pause)</button>
-  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
+  <button type="submit" name="mode_cmd" value="{'resume' if not auto_enabled else 'pause'}" class="{'ok-btn' if not auto_enabled else 'warn-btn'}">{'Возобновить авто' if not auto_enabled else 'Пауза авто (Pause)'}</button>
+  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="{'ok-btn' if vacation_mode else 'sec'}">{'Выйти из отпуска' if vacation_mode else 'Отпуск (Vacation)'}</button>
 </div>
 </form>
 </div>"""
@@ -1493,4 +1469,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261211T0935Z-7e2b9d14 | src/yandex_oauth.py | neutral state-highlighted control buttons and dirty-guard apply button in control tab
+# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/yandex_oauth.py | add PWA control tab, binding-only settings, and ±1h interval history selector

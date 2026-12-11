@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0935Z-7e2b9d14 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -922,39 +922,6 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
                 self.assertEqual(res["statusCode"], 200)
                 self.assertIn("Устройства ещё не привязаны", res["body"])
 
-    def test_control_tab_state_highlights_and_dirty_guard(self) -> None:
-        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
-        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
-        devs = [{
-            "user_id": "ic-test-user",
-            "device_id": "dev-bed",
-            "device_name": "Спальня",
-            "season_mode": "winter",
-            "target_temp_c": 18.5,
-            "vacation_mode": True,
-            "assumed_is_on": True,
-            "temperature_c": 18.0,
-            "humidity_pct": 50,
-        }]
-        rules = {"dev-bed": {"auto_enabled": False, "window_start": "17:00", "window_end": "10:00", "hysteresis_c": 0.5}}
-        with (
-            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
-            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
-            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
-            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
-            patch.object(yandex_oauth, "load_ic_control_state", return_value={"fsm_state": "VACATION"}),
-        ):
-            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
-            self.assertEqual(res["statusCode"], 200)
-            body = res["body"]
-            self.assertIn('<button type="submit" name="power_cmd" value="on" class="btn-neutral is-active">Включить</button>', body)
-            self.assertIn('<button type="submit" name="power_cmd" value="off" class="btn-neutral">Выключить</button>', body)
-            self.assertIn('data-dirty-guard="1"', body)
-            self.assertIn('<button type="submit" disabled>Применить режим и температуру</button>', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
-            self.assertIn('<button type="submit">Сохранить параметры контура</button>', body)
-
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0935Z-7e2b9d14 | tests/test_smoke.py | test control tab neutral state highlights and dirty-guard apply button
+# BUILD_END: bld-20261211T0735Z-4a8e2c11 | tests/test_smoke.py | test max_on corridor gate, passive outside window, PWA control tab, and interval selector
