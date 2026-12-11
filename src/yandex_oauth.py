@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261211T0950Z-5c4d8a19 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -217,13 +217,49 @@ button.sec{{background:#6e7781}}
 button.ok-btn{{background:#1a7f37}}
 button.warn-btn{{background:#bf8700}}
 button.off-btn{{background:#cf222e}}
+button.btn-neutral{{background:#f6f8fa;color:#24292f;border:2px solid #d0d7de}}
+button.btn-neutral.is-active{{background:#ddf4ff;color:#0969da;border-color:#1f6feb;box-shadow:0 0 0 1px rgba(31,111,235,.25)}}
+button:disabled{{opacity:0.48;cursor:not-allowed}}
 .badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f4;color:#24292f}}
 .badge.on{{background:#dafbe1;color:#1a7f37}}
 .badge.vac{{background:#fff8c5;color:#9a6700}}
+.toast-wrap{{position:fixed;top:12px;left:50%;transform:translateX(-50%);width:calc(100% - 24px);max-width:560px;z-index:9999;pointer-events:none}}
+.toast{{pointer-events:auto;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.16);border:1px solid transparent;transition:opacity .3s ease,transform .3s ease}}
+.toast.ok{{background:#dafbe1;color:#116329;border-color:#4ac26b}}
+.toast.err{{background:#ffebe9;color:#a40e26;border-color:#ff8182}}
+.toast.hide{{opacity:0;transform:translateY(-8px);pointer-events:none}}
+.toast-close{{margin:0;padding:0 4px;width:auto;background:transparent;color:inherit;font-size:16px;line-height:1;font-weight:700;cursor:pointer;border:0;flex-shrink:0}}
 </style>
 </head>
 <body><div class="card">{body_html}</div>
-<script>if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}</script>
+<script>
+if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
+document.querySelectorAll('.toast').forEach(function(t){{
+  var closeBtn=t.querySelector('.toast-close');
+  function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(t.parentNode)t.parentNode.style.display='none';}},320);}}
+  if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
+  t.addEventListener('click',dismiss);
+  if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
+}});
+document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
+  var btn=form.querySelector('button[type="submit"]');
+  if(!btn)return;
+  var fields=Array.prototype.slice.call(form.querySelectorAll('select,input:not([type=hidden])'));
+  var init=fields.map(function(el){{return el.type==='checkbox'?String(el.checked):String(el.value);}});
+  function sync(){{
+    var dirty=fields.some(function(el,i){{
+      var cur=el.type==='checkbox'?String(el.checked):String(el.value);
+      return cur!==init[i];
+    }});
+    btn.disabled=!dirty;
+  }}
+  fields.forEach(function(el){{
+    el.addEventListener('change',sync);
+    el.addEventListener('input',sync);
+  }});
+  sync();
+}});
+</script>
 </body>
 </html>"""
     headers = {"Content-Type": "text/html; charset=utf-8", **(extra_headers or {})}
@@ -684,17 +720,18 @@ def _render_control_tab(
         f'</div>'
     )
 
+    is_paused = not auto_enabled
     cmd_html = f"""<div class="hub">
 <h2 style="margin-top:0">Оперативные команды (УДЯ)</h2>
 <form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
 <input type="hidden" name="action" value="control_cmd">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="power_cmd" value="on" class="ok-btn">Включить</button>
-  <button type="submit" name="power_cmd" value="off" class="off-btn">Выключить</button>
+  <button type="submit" name="power_cmd" value="on" class="btn-neutral{' is-active' if is_on else ''}">Включить</button>
+  <button type="submit" name="power_cmd" value="off" class="btn-neutral{' is-active' if not is_on else ''}">Выключить</button>
 </div>
 </form>
-<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}" style="margin-top:10px">
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}" style="margin-top:10px" data-dirty-guard="1">
 <input type="hidden" name="action" value="control_cmd">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="row">
@@ -710,7 +747,7 @@ def _render_control_tab(
     <input id="ctrl_temp" type="number" name="target_cmd" min="16" max="30" step="0.5" value="{target_t}">
   </div>
 </div>
-<button type="submit">Применить режим и температуру</button>
+<button type="submit" disabled>Применить режим и температуру</button>
 </form>
 </div>"""
 
@@ -720,8 +757,8 @@ def _render_control_tab(
 <input type="hidden" name="action" value="control_modes">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="mode_cmd" value="{'resume' if not auto_enabled else 'pause'}" class="{'ok-btn' if not auto_enabled else 'warn-btn'}">{'Возобновить авто' if not auto_enabled else 'Пауза авто (Pause)'}</button>
-  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="{'ok-btn' if vacation_mode else 'sec'}">{'Выйти из отпуска' if vacation_mode else 'Отпуск (Vacation)'}</button>
+  <button type="submit" name="mode_cmd" value="{'resume' if is_paused else 'pause'}" class="btn-neutral{' is-active' if is_paused else ''}">Пауза авто (Pause)</button>
+  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
 </div>
 </form>
 </div>"""
@@ -1208,6 +1245,34 @@ def _render_history_tab(
     return filter_html + sub_html + chart_html + stats_html
 
 
+def _toast_html(kind: str, msg: str) -> str:
+    k = "err" if kind == "err" else "ok"
+    return (
+        '<div class="toast-wrap" role="status" aria-live="polite">'
+        f'<div class="toast {k}" data-toast-kind="{k}">'
+        f'<span>{html.escape(msg)}</span>'
+        '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
+        '</div></div>'
+    )
+
+
+def _extract_uya_action_error(res: dict[str, Any] | None) -> tuple[bool, str]:
+    devs_out = ((res or {}).get("payload") or {}).get("devices") or []
+    caps_out = devs_out[0].get("capabilities", []) if devs_out else []
+    if not caps_out:
+        return False, "нет ответа от устройства/УДЯ"
+    errs: list[str] = []
+    for c in caps_out:
+        ar = (c.get("state") or {}).get("action_result") or {}
+        if ar.get("status") != "DONE":
+            code = str(ar.get("error_code") or "ERROR").strip()
+            msg = str(ar.get("error_message") or "").strip()
+            errs.append(f"{code}: {msg}" if msg else code)
+    if errs:
+        return False, "; ".join(errs)
+    return True, ""
+
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     q_params = _query_params(event)
     if q_params.get("manifest") == "1":
@@ -1299,14 +1364,17 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         post_tab = "settings"
         req_tz = str(form.get("tz_name") or "").strip()
         tz_msg = ""
+        tz_err = ""
         if req_tz and req_tz != get_active_tz_name():
             try:
                 ZoneInfo(req_tz)
                 if set_secret("smart-ic", "tz_name", req_tz, wait_timeout=1.5):
                     append_log(user_id, "settings_timezone_updated", {"tz_name": req_tz}, level="info")
-                    tz_msg = f" Часовой пояс: {html.escape(req_tz)}."
+                    tz_msg = f" Часовой пояс: {req_tz}."
+                else:
+                    tz_err = " Не удалось сохранить часовой пояс в YDB."
             except Exception:
-                pass
+                tz_err = f" Некорректный часовой пояс: {req_tz}."
         selected = _collect_selected_devices(form)
         saved_count, deleted_count = sync_ic_devices(user_id, selected, wait_timeout=2.0)
         existing_rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
@@ -1323,13 +1391,16 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             {"saved": saved_count, "deleted": deleted_count, "rules_created": rules_created},
             level="info",
         )
-        notice = f'<div class="ok">Привязки сохранены (устройств: {saved_count}, удалено: {deleted_count}).{tz_msg}</div>'
+        if tz_err:
+            notice = _toast_html("err", f"Привязки сохранены ({saved_count}), но возникла ошибка:{tz_err}")
+        else:
+            notice = _toast_html("ok", f"Привязки сохранены (устройств: {saved_count}, удалено: {deleted_count}).{tz_msg}")
     elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params"):
         post_tab = "control"
         devs_now = load_ic_devices(user_id, wait_timeout=1.5)
         target_dev = next((d for d in devs_now if str(d.get("device_id") or "").strip() == req_dev_id), None)
         if not target_dev:
-            notice = '<div class="err">Устройство не привязано или не найдено.</div>'
+            notice = _toast_html("err", "Устройство не привязано или не найдено.")
         elif post_action == "control_cmd":
             caps: list[dict[str, Any]] = []
             power_cmd = str(form.get("power_cmd") or "").strip().lower()
@@ -1341,34 +1412,43 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                     caps.append({"type": "devices.capabilities.mode", "state": {"instance": "thermostat", "value": tmode}})
             if "target_cmd" in form:
                 caps.append({"type": "devices.capabilities.range", "state": {"instance": "temperature", "value": _parse_target_temp(form.get("target_cmd"), 24.0)}})
-            if caps:
+            if not caps:
+                notice = _toast_html("err", "Не переданы параметры команды.")
+            else:
                 res = uya_handle_action(
                     user_id=user_id,
                     request_id=f"ui-{int(time.time())}",
                     payload={"payload": {"devices": [{"id": req_dev_id, "capabilities": caps}]}},
                 )
-                devs_out = (res.get("payload") or {}).get("devices") or []
-                caps_out = devs_out[0].get("capabilities", []) if devs_out else []
-                all_done = bool(caps_out) and all(
-                    (c.get("state") or {}).get("action_result", {}).get("status") == "DONE"
-                    for c in caps_out
-                )
-                notice = '<div class="ok">Команда выполнена.</div>' if all_done else '<div class="err">Ошибка отправки команды на устройство.</div>'
+                all_done, err_diag = _extract_uya_action_error(res)
+                if all_done:
+                    notice = _toast_html("ok", "Команда выполнена.")
+                else:
+                    notice = _toast_html("err", f"Ошибка отправки команды на устройство: {err_diag}.")
         elif post_action == "control_modes":
             mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
             if mode_cmd in ("pause", "resume"):
                 rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
                 cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
                 cur_rule["auto_enabled"] = (mode_cmd == "resume")
-                upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
-                notice = '<div class="ok">Автоматика поставлена на паузу.</div>' if mode_cmd == "pause" else '<div class="ok">Автоматика возобновлена.</div>'
+                saved_ok = upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
+                if not saved_ok:
+                    notice = _toast_html("err", "Ошибка: не удалось сохранить режим автоматики в YDB.")
+                else:
+                    notice = _toast_html("ok", "Автоматика поставлена на паузу." if mode_cmd == "pause" else "Автоматика возобновлена.")
             elif mode_cmd in ("vac_on", "vac_off"):
-                uya_handle_action(
+                res_vac = uya_handle_action(
                     user_id=user_id,
                     request_id=f"ui-vac-{int(time.time())}",
                     payload={"payload": {"devices": [{"id": req_dev_id, "capabilities": [{"type": "devices.capabilities.toggle", "state": {"instance": "pause", "value": mode_cmd == "vac_on"}}]}]}},
                 )
-                notice = '<div class="ok">Режим «Отпуск» включён.</div>' if mode_cmd == "vac_on" else '<div class="ok">Режим «Отпуск» выключен.</div>'
+                vac_done, vac_diag = _extract_uya_action_error(res_vac)
+                if not vac_done:
+                    notice = _toast_html("err", f"Ошибка переключения режима «Отпуск»: {vac_diag}.")
+                else:
+                    notice = _toast_html("ok", "Режим «Отпуск» включён." if mode_cmd == "vac_on" else "Режим «Отпуск» выключен.")
+            else:
+                notice = _toast_html("err", f"Неизвестная команда режима: {mode_cmd or '—'}.")
         elif post_action == "control_params":
             rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
             cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
@@ -1380,21 +1460,31 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             cur_rule["window_end"] = win_e
             cur_rule["temp_offset_winter_c"] = _parse_temp_offset(form.get("offset_winter"), 0.0)
             cur_rule["temp_offset_summer_c"] = _parse_temp_offset(form.get("offset_summer"), 0.0)
-            try:
-                h_val = float(form.get("hysteresis_c") or cur_rule.get("hysteresis_c") or 1.0)
-                if math.isfinite(h_val):
-                    cur_rule["hysteresis_c"] = min(5.0, max(0.1, round(h_val, 2)))
-            except (TypeError, ValueError):
-                pass
-            upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
-
-            season_val = str(form.get("season_mode") or target_dev.get("season_mode") or "winter").strip().lower()
-            if season_val not in ("winter", "summer"):
-                season_val = "winter"
-            target_dev["season_mode"] = season_val
-            target_dev["target_temp_c"] = _parse_target_temp(form.get("target_temp_c"), float(target_dev.get("target_temp_c") or 24.0))
-            upsert_ic_device(user_id, target_dev, wait_timeout=1.5)
-            notice = '<div class="ok">Параметры контура сохранены.</div>'
+            val_errs: list[str] = []
+            if "hysteresis_c" in form:
+                try:
+                    h_val = float(form.get("hysteresis_c") or 0)
+                    if math.isfinite(h_val) and 0.1 <= h_val <= 5.0:
+                        cur_rule["hysteresis_c"] = round(h_val, 2)
+                    else:
+                        val_errs.append("гистерезис должен быть от 0.1 до 5.0 °C")
+                except (TypeError, ValueError):
+                    val_errs.append("некорректный формат гистерезиса")
+            if val_errs:
+                notice = _toast_html("err", f"Параметры не сохранены: {'; '.join(val_errs)}.")
+            else:
+                rule_ok = upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
+                season_val = str(form.get("season_mode") or target_dev.get("season_mode") or "winter").strip().lower()
+                if season_val not in ("winter", "summer"):
+                    season_val = "winter"
+                target_dev["season_mode"] = season_val
+                target_dev["target_temp_c"] = _parse_target_temp(form.get("target_temp_c"), float(target_dev.get("target_temp_c") or 24.0))
+                dev_ok = upsert_ic_device(user_id, target_dev, wait_timeout=1.5)
+                if not rule_ok or not dev_ok:
+                    failed_parts = [p for p, ok_f in (("правило", rule_ok), ("профиль устройства", dev_ok)) if not ok_f]
+                    notice = _toast_html("err", f"Ошибка записи в YDB ({', '.join(failed_parts)}).")
+                else:
+                    notice = _toast_html("ok", "Параметры контура сохранены.")
 
     raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
     active_tab = raw_tab if raw_tab in ("control", "params", "history", "settings") else "settings"
@@ -1469,4 +1559,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/yandex_oauth.py | add PWA control tab, binding-only settings, and ±1h interval history selector
+# BUILD_END: bld-20261211T0950Z-5c4d8a19 | src/yandex_oauth.py | fixed top toast notifications with error diagnostics

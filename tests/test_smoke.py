@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0950Z-5c4d8a19 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -922,6 +922,80 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
                 self.assertEqual(res["statusCode"], 200)
                 self.assertIn("Устройства ещё не привязаны", res["body"])
 
+    def test_control_tab_state_highlights_and_dirty_guard(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devs = [{
+            "user_id": "ic-test-user",
+            "device_id": "dev-bed",
+            "device_name": "Спальня",
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+            "vacation_mode": True,
+            "assumed_is_on": True,
+            "temperature_c": 18.0,
+            "humidity_pct": 50,
+        }]
+        rules = {"dev-bed": {"auto_enabled": False, "window_start": "17:00", "window_end": "10:00", "hysteresis_c": 0.5}}
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={"fsm_state": "VACATION"}),
+        ):
+            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            self.assertEqual(res["statusCode"], 200)
+            body = res["body"]
+            self.assertIn('<button type="submit" name="power_cmd" value="on" class="btn-neutral is-active">Включить</button>', body)
+            self.assertIn('<button type="submit" name="power_cmd" value="off" class="btn-neutral">Выключить</button>', body)
+            self.assertIn('data-dirty-guard="1"', body)
+            self.assertIn('<button type="submit" disabled>Применить режим и температуру</button>', body)
+            self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
+            self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
+            self.assertIn('<button type="submit">Сохранить параметры контура</button>', body)
+
+    def test_top_toast_notifications_and_error_diagnostics(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devs = [{"user_id": "ic-test-user", "device_id": "dev-1", "device_name": "Спальня", "season_mode": "winter", "target_temp_c": 18.0}]
+        err_res = {"payload": {"devices": [{"id": "dev-1", "capabilities": [{"type": "devices.capabilities.on_off", "state": {"instance": "on", "action_result": {"status": "ERROR", "error_code": "DEVICE_UNREACHABLE", "error_message": "Tuya timeout"}}}]}]}}
+        ok_res = {"payload": {"devices": [{"id": "dev-1", "capabilities": [{"type": "devices.capabilities.on_off", "state": {"instance": "on", "action_result": {"status": "DONE"}}}]}]}}
+
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"dev-1": {"hysteresis_c": 0.5}}),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
+            patch.object(yandex_oauth, "uya_handle_action", return_value=err_res),
+        ):
+            r_err = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_cmd&device_id=dev-1&power_cmd=on",
+            })
+            self.assertEqual(r_err["statusCode"], 200)
+            self.assertIn('class="toast err" data-toast-kind="err"', r_err["body"])
+            self.assertIn("DEVICE_UNREACHABLE: Tuya timeout", r_err["body"])
+            self.assertIn("setTimeout(dismiss,3500)", r_err["body"])
+
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"dev-1": {"hysteresis_c": 0.5}}),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
+            patch.object(yandex_oauth, "uya_handle_action", return_value=ok_res),
+        ):
+            r_ok = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_cmd&device_id=dev-1&power_cmd=on",
+            })
+            self.assertIn('class="toast ok" data-toast-kind="ok"', r_ok["body"])
+            self.assertIn("Команда выполнена.", r_ok["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0735Z-4a8e2c11 | tests/test_smoke.py | test max_on corridor gate, passive outside window, PWA control tab, and interval selector
+# BUILD_END: bld-20261211T0950Z-5c4d8a19 | tests/test_smoke.py | test fixed top toast notifications and error diagnostics
