@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1230Z-2e8a4b19 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from config import DEFAULT_USER_ID, SECRET_KEY, SUPPORTED_TIMEZONES
 from storage import (
     append_log,
+    default_ic_regulation_rule,
     get_active_tz,
     get_active_tz_name,
     get_secret,
@@ -28,9 +29,11 @@ from storage import (
     resolve_seasonal_temp_offset,
     set_secret,
     sync_ic_devices,
-    sync_ic_regulation_windows,
+    upsert_ic_device,
+    upsert_ic_regulation_rule,
 )
 from tuya_client import list_tuya_ir_hubs_with_acs
+from yandex_ui_api import handle_action as uya_handle_action
 
 
 def _token_key() -> bytes:
@@ -164,6 +167,12 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1f6feb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="smart-ic">
+<link rel="manifest" href="/settings?manifest=1">
+<link rel="icon" type="image/svg+xml" href="/settings?icon=192">
 <title>{html.escape(title)}</title>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
@@ -202,9 +211,20 @@ button.sec{{background:#6e7781}}
 .stat-card{{border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;background:#f6f8fa}}
 .stat-lbl{{font-size:10px;color:#57606a;margin-bottom:2px}}
 .stat-val{{font-size:13px;font-weight:700;color:#1f2328}}
+.tabs{{flex-wrap:wrap}}
+.btn-grid{{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}}
+.btn-grid button{{margin-top:0}}
+button.ok-btn{{background:#1a7f37}}
+button.warn-btn{{background:#bf8700}}
+button.off-btn{{background:#cf222e}}
+.badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f4;color:#24292f}}
+.badge.on{{background:#dafbe1;color:#1a7f37}}
+.badge.vac{{background:#fff8c5;color:#9a6700}}
 </style>
 </head>
-<body><div class="card">{body_html}</div></body>
+<body><div class="card">{body_html}</div>
+<script>if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}</script>
+</body>
 </html>"""
     headers = {"Content-Type": "text/html; charset=utf-8", **(extra_headers or {})}
     return {"statusCode": 200, "headers": headers, "body": page}
@@ -264,6 +284,7 @@ def _render_device_selection_blocks(
     existing_devices: list[dict[str, Any]],
     rules_by_id: dict[str, dict[str, Any]] | None = None,
     show_window_fields: bool = False,
+    binding_only: bool = False,
 ) -> tuple[str, int]:
     existing_by_id = {str(d.get("device_id") or ""): d for d in existing_devices if d.get("device_id")}
     rules_map = rules_by_id or {}
@@ -290,17 +311,8 @@ def _render_device_selection_blocks(
             sensor_id = str((prev or {}).get("sensor_id") or hub_id)
             brand = str(ac.get("brand_name") or "").strip()
             brand_txt = f" | Бренд: {html.escape(brand)}" if brand else ""
-            window_html = _render_window_fields_html(idx, rules_map.get(dev_id)) if show_window_fields else ""
-
-            ac_blocks.append(f"""<div class="dev">
-<label><input type="checkbox" name="use_{idx}" value="1" {checked}> Добавить в Яндекс Дом</label>
-<input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
-<input type="hidden" name="hub_{idx}" value="{html.escape(hub_id)}">
-<input type="hidden" name="sensor_{idx}" value="{html.escape(sensor_id)}">
-<div class="meta">ID: <code>{html.escape(dev_id)}</code>{brand_txt}</div>
-<label>Название в Яндекс Доме</label>
-<input type="text" name="name_{idx}" value="{html.escape(dev_name)}">
-<div class="row">
+            window_html = _render_window_fields_html(idx, rules_map.get(dev_id)) if (show_window_fields and not binding_only) else ""
+            mode_html = "" if binding_only else f"""<div class="row">
   <div>
     <label>Сезонный режим</label>
     <select name="season_{idx}">
@@ -312,7 +324,17 @@ def _render_device_selection_blocks(
     <label>Целевая температура (°C)</label>
     <input type="number" name="target_{idx}" min="16" max="30" step="0.5" value="{target_t}">
   </div>
-</div>
+</div>"""
+
+            ac_blocks.append(f"""<div class="dev">
+<label><input type="checkbox" name="use_{idx}" value="1" {checked}> Добавить в Яндекс Дом</label>
+<input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
+<input type="hidden" name="hub_{idx}" value="{html.escape(hub_id)}">
+<input type="hidden" name="sensor_{idx}" value="{html.escape(sensor_id)}">
+<div class="meta">ID: <code>{html.escape(dev_id)}</code>{brand_txt}</div>
+<label>Название в Яндекс Доме</label>
+<input type="text" name="name_{idx}" value="{html.escape(dev_name)}">
+{mode_html}
 {window_html}
 </div>""")
             idx += 1
@@ -333,16 +355,8 @@ def _render_device_selection_blocks(
         sensor_id = str(prev.get("sensor_id") or hub_id)
         season = str(prev.get("season_mode") or "winter").lower()
         target_t = _parse_target_temp(prev.get("target_temp_c"), 24.0)
-        window_html = _render_window_fields_html(idx, rules_map.get(dev_id)) if show_window_fields else ""
-        orphan_blocks.append(f"""<div class="dev">
-<label><input type="checkbox" name="use_{idx}" value="1" checked> Сохранить в Яндекс Доме</label>
-<input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
-<input type="hidden" name="hub_{idx}" value="{html.escape(hub_id)}">
-<input type="hidden" name="sensor_{idx}" value="{html.escape(sensor_id)}">
-<div class="meta">ID: <code>{html.escape(dev_id)}</code> | Пульт: <code>{html.escape(hub_id or '—')}</code></div>
-<label>Название в Яндекс Доме</label>
-<input type="text" name="name_{idx}" value="{html.escape(dev_name)}">
-<div class="row">
+        window_html = _render_window_fields_html(idx, rules_map.get(dev_id)) if (show_window_fields and not binding_only) else ""
+        mode_html = "" if binding_only else f"""<div class="row">
   <div>
     <label>Сезонный режим</label>
     <select name="season_{idx}">
@@ -354,7 +368,16 @@ def _render_device_selection_blocks(
     <label>Целевая температура (°C)</label>
     <input type="number" name="target_{idx}" min="16" max="30" step="0.5" value="{target_t}">
   </div>
-</div>
+</div>"""
+        orphan_blocks.append(f"""<div class="dev">
+<label><input type="checkbox" name="use_{idx}" value="1" checked> Сохранить в Яндекс Доме</label>
+<input type="hidden" name="id_{idx}" value="{html.escape(dev_id)}">
+<input type="hidden" name="hub_{idx}" value="{html.escape(hub_id)}">
+<input type="hidden" name="sensor_{idx}" value="{html.escape(sensor_id)}">
+<div class="meta">ID: <code>{html.escape(dev_id)}</code> | Пульт: <code>{html.escape(hub_id or '—')}</code></div>
+<label>Название в Яндекс Доме</label>
+<input type="text" name="name_{idx}" value="{html.escape(dev_name)}">
+{mode_html}
 {window_html}
 </div>""")
         idx += 1
@@ -386,18 +409,17 @@ def _collect_selected_devices(form: dict[str, Any]) -> list[dict[str, Any]]:
         hub_id = str(form.get(f"hub_{idx}") or "").strip()
         sensor_id = str(form.get(f"sensor_{idx}") or hub_id).strip()
         dev_name = str(form.get(f"name_{idx}") or f"AC {dev_id[:6]}").strip()
-        season = str(form.get(f"season_{idx}") or "winter").strip().lower()
-        if season not in ("winter", "summer"):
-            season = "winter"
-        target_t = _parse_target_temp(form.get(f"target_{idx}"), 24.0)
         entry: dict[str, Any] = {
             "device_id": dev_id,
             "device_name": dev_name,
             "ir_hub_id": hub_id,
             "sensor_id": sensor_id,
-            "season_mode": season,
-            "target_temp_c": target_t,
         }
+        if f"season_{idx}" in form:
+            season = str(form.get(f"season_{idx}") or "winter").strip().lower()
+            entry["season_mode"] = season if season in ("winter", "summer") else "winter"
+        if f"target_{idx}" in form:
+            entry["target_temp_c"] = _parse_target_temp(form.get(f"target_{idx}"), 24.0)
         if f"win_start_{idx}" in form or f"win_end_{idx}" in form:
             win_start = normalize_hhmm(form.get(f"win_start_{idx}"))
             win_end = normalize_hhmm(form.get(f"win_end_{idx}"))
@@ -572,102 +594,279 @@ def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo) -> str:
         return s
 
 
+def _select_active_device(
+    devices: list[dict[str, Any]],
+    req_dev_id: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
+    ordered = sorted(
+        devices,
+        key=lambda d: (str(d.get("device_name") or "").lower(), str(d.get("device_id") or "")),
+    )
+    if not ordered:
+        return [], None, ""
+    req_id = str(req_dev_id or "").strip()
+    selected = next((d for d in ordered if str(d.get("device_id") or "").strip() == req_id), ordered[0])
+    dev_id = str(selected.get("device_id") or "").strip()
+    return ordered, selected, dev_id
+
+
+def _render_device_selector_form(
+    tab_name: str,
+    ordered: list[dict[str, Any]],
+    selected_dev_id: str,
+    label_text: str = "Кондиционер",
+) -> str:
+    opts = []
+    for d in ordered:
+        did = str(d.get("device_id") or "").strip()
+        dname = str(d.get("device_name") or did or "Устройство").strip()
+        sel = "selected" if did == selected_dev_id else ""
+        opts.append(f'<option value="{html.escape(did)}" {sel}>{html.escape(dname)}</option>')
+    return f"""<form method="get" action="/settings" class="hist-box">
+<input type="hidden" name="tab" value="{html.escape(tab_name)}">
+<label for="sel_dev_{html.escape(tab_name)}" style="margin-top:0">{html.escape(label_text)}</label>
+<select id="sel_dev_{html.escape(tab_name)}" name="device_id" onchange="this.form.submit()">{"".join(opts)}</select>
+<noscript><button type="submit" style="margin-top:8px">Выбрать</button></noscript>
+</form>"""
+
+
+def _render_no_devices_notice() -> str:
+    return (
+        '<div class="hub">'
+        '<p class="meta" style="margin:0 0 8px">Устройства ещё не привязаны. Сначала выполните привязку пары «кондиционер–датчик».</p>'
+        '<a class="tab" href="/settings">Перейти в Настройки</a>'
+        '</div>'
+    )
+
+
+def _render_control_tab(
+    devices: list[dict[str, Any]],
+    rules_by_id: dict[str, dict[str, Any]],
+    ctrl_by_id: dict[str, dict[str, Any]],
+    req_dev_id: str,
+) -> str:
+    ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
+    if not dev:
+        return _render_no_devices_notice()
+
+    selector_html = _render_device_selector_form("control", ordered, dev_id)
+    rule = rules_by_id.get(dev_id) or default_ic_regulation_rule(str(dev.get("user_id") or ""), dev_id, str(dev.get("device_name") or dev_id))
+    ctrl = ctrl_by_id.get(dev_id) or {}
+
+    is_on = bool(dev.get("assumed_is_on", False))
+    vacation_mode = bool(dev.get("vacation_mode", False))
+    auto_enabled = bool(rule.get("auto_enabled", True))
+    season = str(dev.get("season_mode") or "winter").strip().lower()
+    target_t = _parse_target_temp(dev.get("target_temp_c"), 24.0)
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    off_winter = _parse_temp_offset(rule.get("temp_offset_winter_c"), 0.0)
+    off_summer = _parse_temp_offset(rule.get("temp_offset_summer_c"), 0.0)
+    try:
+        hyst = round(float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0), 2)
+        if not math.isfinite(hyst) or hyst <= 0:
+            hyst = 1.0
+    except Exception:
+        hyst = 1.0
+
+    raw_t = _fmt_num(dev.get("temperature_c"), " °C", digits=1)
+    raw_h = _fmt_num(dev.get("humidity_pct"), "%", digits=0)
+    fsm_state = str(ctrl.get("fsm_state") or "—")
+
+    on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
+    auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge vac">Пауза</span>'
+    vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
+
+    status_html = (
+        f'<div class="hub">'
+        f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}</div>'
+        f'<div class="meta">Датчик: <code>{html.escape(raw_t)} / {html.escape(raw_h)}</code> | FSM: <code>{html.escape(fsm_state)}</code></div>'
+        f'</div>'
+    )
+
+    cmd_html = f"""<div class="hub">
+<h2 style="margin-top:0">Оперативные команды (УДЯ)</h2>
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<input type="hidden" name="action" value="control_cmd">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<div class="btn-grid">
+  <button type="submit" name="power_cmd" value="on" class="ok-btn">Включить</button>
+  <button type="submit" name="power_cmd" value="off" class="off-btn">Выключить</button>
+</div>
+</form>
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}" style="margin-top:10px">
+<input type="hidden" name="action" value="control_cmd">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<div class="row">
+  <div>
+    <label for="ctrl_thermostat">Режим термостата</label>
+    <select id="ctrl_thermostat" name="thermostat_cmd">
+      <option value="heat" {'selected' if season != 'summer' else ''}>Обогрев (heat)</option>
+      <option value="cool" {'selected' if season == 'summer' else ''}>Охлаждение (cool)</option>
+    </select>
+  </div>
+  <div>
+    <label for="ctrl_temp">Целевая температура (°C)</label>
+    <input id="ctrl_temp" type="number" name="target_cmd" min="16" max="30" step="0.5" value="{target_t}">
+  </div>
+</div>
+<button type="submit">Применить режим и температуру</button>
+</form>
+</div>"""
+
+    modes_html = f"""<div class="hub">
+<h2 style="margin-top:0">Режимы автоматики</h2>
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<input type="hidden" name="action" value="control_modes">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<div class="btn-grid">
+  <button type="submit" name="mode_cmd" value="{'resume' if not auto_enabled else 'pause'}" class="{'ok-btn' if not auto_enabled else 'warn-btn'}">{'Возобновить авто' if not auto_enabled else 'Пауза авто (Pause)'}</button>
+  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="{'ok-btn' if vacation_mode else 'sec'}">{'Выйти из отпуска' if vacation_mode else 'Отпуск (Vacation)'}</button>
+</div>
+</form>
+</div>"""
+
+    params_html = f"""<div class="hub">
+<h2 style="margin-top:0">Параметры контура регулирования</h2>
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<input type="hidden" name="action" value="control_params">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<div class="row">
+  <div>
+    <label for="ctrl_win_start">Начало окна регулирования</label>
+    <input id="ctrl_win_start" type="time" name="win_start" value="{html.escape(win_start)}">
+  </div>
+  <div>
+    <label for="ctrl_win_end">Конец окна регулирования</label>
+    <input id="ctrl_win_end" type="time" name="win_end" value="{html.escape(win_end)}">
+  </div>
+</div>
+<div class="meta">Пустые поля = круглосуточно 24/7; поддерживается ночное окно (например, 21:00 – 10:00).</div>
+<div class="row">
+  <div>
+    <label for="ctrl_season">Сезонный режим</label>
+    <select id="ctrl_season" name="season_mode">
+      <option value="winter" {'selected' if season != 'summer' else ''}>Зима (обогрев)</option>
+      <option value="summer" {'selected' if season == 'summer' else ''}>Лето (охлаждение)</option>
+    </select>
+  </div>
+  <div>
+    <label for="ctrl_target_p">Целевая температура (°C)</label>
+    <input id="ctrl_target_p" type="number" name="target_temp_c" min="16" max="30" step="0.5" value="{target_t}">
+  </div>
+</div>
+<div class="row">
+  <div>
+    <label for="ctrl_off_w">Калибровка Зима (°C)</label>
+    <input id="ctrl_off_w" type="number" name="offset_winter" min="-10" max="10" step="0.1" value="{off_winter}">
+  </div>
+  <div>
+    <label for="ctrl_off_s">Калибровка Лето (°C)</label>
+    <input id="ctrl_off_s" type="number" name="offset_summer" min="-10" max="10" step="0.1" value="{off_summer}">
+  </div>
+</div>
+<div>
+  <label for="ctrl_hyst">Гистерезис (°C)</label>
+  <input id="ctrl_hyst" type="number" name="hysteresis_c" min="0.1" max="5" step="0.1" value="{hyst}">
+</div>
+<button type="submit">Сохранить параметры контура</button>
+</form>
+</div>"""
+
+    return selector_html + status_html + cmd_html + modes_html + params_html
+
+
 def _render_device_params_tables(
     devices: list[dict[str, Any]],
     rules_by_id: dict[str, dict[str, Any]],
     ctrl_by_id: dict[str, dict[str, Any]],
     active_tz: ZoneInfo,
+    req_dev_id: str = "",
 ) -> str:
-    if not devices:
-        return '<p class="meta">Нет подключённых устройств.</p>'
+    ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
+    if not dev:
+        return _render_no_devices_notice()
 
-    ordered = sorted(
-        devices,
-        key=lambda d: (str(d.get("device_name") or "").lower(), str(d.get("device_id") or "")),
+    selector_html = _render_device_selector_form("params", ordered, dev_id)
+    dev_name = str(dev.get("device_name") or dev_id or "Устройство").strip()
+    rule = rules_by_id.get(dev_id) or {}
+    ctrl = ctrl_by_id.get(dev_id) or {}
+
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    win_str = f"{win_start} – {win_end}" if (win_start and win_end) else "24/7"
+
+    raw_t = _fmt_num(dev.get("temperature_c"), " °C", digits=1)
+    raw_h = _fmt_num(dev.get("humidity_pct"), "%", digits=0)
+    sensor_str = f"{raw_t} / {raw_h}"
+
+    startup_min = rule.get("startup_delay_minutes", 0)
+    min_hold = rule.get("min_hold_minutes", 15)
+    try:
+        hold_on_total = int(min_hold or 15) + max(0, int(startup_min or 0))
+    except Exception:
+        hold_on_total = 15
+
+    rows: list[tuple[str, str, str, bool]] = [
+        ("Профиль устройства (ic_devices)", "", "", True),
+        ("season_mode", str(dev.get("season_mode") or "winter"), "Сезонный режим (winter / summer)", False),
+        ("target_temp_c", _fmt_num(dev.get("target_temp_c"), " °C", digits=1), "Целевая температура из Алисы", False),
+        ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
+        ("assumed_is_on", _fmt_bool(dev.get("assumed_is_on", False)), "Текущее предполагаемое состояние питания", False),
+        ("temperature_c / humidity_pct", sensor_str, "Последние показания датчика (без поправки)", False),
+        ("Контур и калибровка (ic_regulation_rules)", "", "", True),
+        ("auto_enabled", _fmt_bool(rule.get("auto_enabled", True)), "Включено ли автоматическое регулирование", False),
+        ("hysteresis_c", _fmt_num(rule.get("hysteresis_c", 1.0), " °C", digits=2), "Полуширина коридора комфорта (T_target ± hysteresis)", False),
+        ("overshoot_margin_c", _fmt_num(rule.get("overshoot_margin_c", 2.0), " °C", digits=2), "Запас до жёсткого аварийного отключения (cut-off)", False),
+        ("temp_offset_winter_c", _fmt_num(rule.get("temp_offset_winter_c", 0.0), " °C", signed=True, digits=2), "Поправка к датчику зимой (T_eff = T_raw + offset)", False),
+        ("temp_offset_summer_c", _fmt_num(rule.get("temp_offset_summer_c", 0.0), " °C", signed=True, digits=2), "Поправка к датчику летом", False),
+        ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
+        ("Удержание и разгон инвертора", "", "", True),
+        ("min_hold_minutes", _fmt_num(min_hold, " мин", digits=0), "Базовый охранный интервал (для OFF и основа ON)", False),
+        ("startup_delay_minutes", _fmt_num(startup_min, " мин", digits=0), f"Доп. задержка разгона при ON (итого ON: {hold_on_total} мин)", False),
+        ("Ограничение циклов и детектор плато", "", "", True),
+        ("max_on_minutes", _fmt_num(rule.get("max_on_minutes", 0), " мин", digits=0), "Макс. непрерывная работа ON внутри коридора (0 — выключено)", False),
+        ("max_off_minutes", _fmt_num(rule.get("max_off_minutes", 0), " мин", digits=0), "Макс. пауза OFF внутри окна (0 — выключено)", False),
+        ("plateau_check_minutes", _fmt_num(rule.get("plateau_check_minutes", 0), " мин", digits=0), "Мин. время ON до проверки теплового плато (0 — выкл.)", False),
+        ("plateau_slope_c_h", _fmt_num(rule.get("plateau_slope_c_h", 0.08), " °C/ч", digits=2), "Порог скорости, ниже которого фиксируется плато", False),
+        ("plateau_rest_minutes", _fmt_num(rule.get("plateau_rest_minutes", 30), " мин", digits=0), "Принудительная пауза после фиксации плато", False),
+        ("OLS-предиктор", "", "", True),
+        ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", True)), "Упреждающее выключение по линейной регрессии dT/dt", False),
+        ("ols_window_minutes", _fmt_num(rule.get("ols_window_minutes", 30), " мин", digits=0), "Окно истории из ic_telemetry_points для тренда", False),
+        ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", 15), " мин", digits=0), "Горизонт прогноза температуры вперёд", False),
+        ("min_r2", _fmt_num(rule.get("min_r2", 0.6), "", digits=2), "Мин. достоверность тренда (R²) для предиктора", False),
+        ("min_slope_c_h", _fmt_num(rule.get("min_slope_c_h", 0.2), " °C/ч", digits=2), "Мин. скорость изменения T для учёта прогноза", False),
+        ("min_points / smooth_points", f"{_fmt_num(rule.get('min_points', 5), digits=0)} / {_fmt_num(rule.get('smooth_points', 3), digits=0)}", "Мин. точек в окне / окно сглаживания", False),
+        ("Контроль команд", "", "", True),
+        ("gradient_check_min_delta_c", _fmt_num(rule.get("gradient_check_min_delta_c", 0.1), " °C", digits=2), "Мин. сдвиг T за hold для подтверждения реакции", False),
+        ("max_retry_count", _fmt_num(rule.get("max_retry_count", 3), "", digits=0), "Лимит повторов при отсутствии реакции", False),
+        ("Текущее состояние (ic_control_state)", "", "", True),
+        ("fsm_state", str(ctrl.get("fsm_state") or "—"), "Текущее состояние конечного автомата", False),
+        ("hold_until", _fmt_local_ts(ctrl.get("hold_until"), active_tz), "Время окончания активного удержания (hold)", False),
+        ("last_slope_c_h", _fmt_num(ctrl.get("last_slope_c_h"), " °C/ч", signed=True, digits=2), "Последняя оценённая скорость изменения T", False),
+        ("last_predicted_temp_c", _fmt_num(ctrl.get("last_predicted_temp_c"), " °C", digits=2), "Последняя прогнозная T на горизонте", False),
+        ("last_reason", str(ctrl.get("last_reason") or "—"), "Причина последнего перехода или решения", False),
+    ]
+
+    tr_html: list[str] = []
+    for var_name, val_str, desc_str, is_sec in rows:
+        if is_sec:
+            tr_html.append(f'<tr class="sec"><td colspan="3">{html.escape(var_name)}</td></tr>')
+        else:
+            tr_html.append(
+                f'<tr><td><code>{html.escape(var_name)}</code></td>'
+                f'<td class="val">{html.escape(val_str)}</td>'
+                f'<td class="desc">{html.escape(desc_str)}</td></tr>'
+            )
+
+    return (
+        selector_html
+        + f'<h2>{html.escape(dev_name)} (<code>{html.escape(dev_id)}</code>)</h2>'
+        '<div class="tbl-wrap"><table class="ptbl">'
+        '<thead><tr><th>Переменная</th><th>Значение</th><th>Описание</th></tr></thead>'
+        f'<tbody>{"".join(tr_html)}</tbody>'
+        '</table></div>'
     )
-    chunks: list[str] = []
-    for dev in ordered:
-        dev_id = str(dev.get("device_id") or "").strip()
-        dev_name = str(dev.get("device_name") or dev_id or "Устройство").strip()
-        rule = rules_by_id.get(dev_id) or {}
-        ctrl = ctrl_by_id.get(dev_id) or {}
-
-        win_start = normalize_hhmm(rule.get("window_start"))
-        win_end = normalize_hhmm(rule.get("window_end"))
-        win_str = f"{win_start} – {win_end}" if (win_start and win_end) else "24/7"
-
-        raw_t = _fmt_num(dev.get("temperature_c"), " °C", digits=1)
-        raw_h = _fmt_num(dev.get("humidity_pct"), "%", digits=0)
-        sensor_str = f"{raw_t} / {raw_h}"
-
-        startup_min = rule.get("startup_delay_minutes", 0)
-        min_hold = rule.get("min_hold_minutes", 15)
-        try:
-            hold_on_total = int(min_hold or 15) + max(0, int(startup_min or 0))
-        except Exception:
-            hold_on_total = 15
-
-        rows: list[tuple[str, str, str, bool]] = [
-            ("Профиль устройства (ic_devices)", "", "", True),
-            ("season_mode", str(dev.get("season_mode") or "winter"), "Сезонный режим (winter / summer)", False),
-            ("target_temp_c", _fmt_num(dev.get("target_temp_c"), " °C", digits=1), "Целевая температура из Алисы", False),
-            ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
-            ("assumed_is_on", _fmt_bool(dev.get("assumed_is_on", False)), "Текущее предполагаемое состояние питания", False),
-            ("temperature_c / humidity_pct", sensor_str, "Последние показания датчика (без поправки)", False),
-            ("Контур и калибровка (ic_regulation_rules)", "", "", True),
-            ("auto_enabled", _fmt_bool(rule.get("auto_enabled", True)), "Включено ли автоматическое регулирование", False),
-            ("hysteresis_c", _fmt_num(rule.get("hysteresis_c", 1.0), " °C", digits=2), "Полуширина коридора комфорта (T_target ± hysteresis)", False),
-            ("overshoot_margin_c", _fmt_num(rule.get("overshoot_margin_c", 2.0), " °C", digits=2), "Запас до жёсткого аварийного отключения (cut-off)", False),
-            ("temp_offset_winter_c", _fmt_num(rule.get("temp_offset_winter_c", 0.0), " °C", signed=True, digits=2), "Поправка к датчику зимой (T_eff = T_raw + offset)", False),
-            ("temp_offset_summer_c", _fmt_num(rule.get("temp_offset_summer_c", 0.0), " °C", signed=True, digits=2), "Поправка к датчику летом", False),
-            ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
-            ("Удержание и разгон инвертора", "", "", True),
-            ("min_hold_minutes", _fmt_num(min_hold, " мин", digits=0), "Базовый охранный интервал (для OFF и основа ON)", False),
-            ("startup_delay_minutes", _fmt_num(startup_min, " мин", digits=0), f"Доп. задержка разгона при ON (итого ON: {hold_on_total} мин)", False),
-            ("Ограничение циклов и детектор плато", "", "", True),
-            ("max_on_minutes", _fmt_num(rule.get("max_on_minutes", 0), " мин", digits=0), "Макс. непрерывная работа ON (0 — выключено)", False),
-            ("max_off_minutes", _fmt_num(rule.get("max_off_minutes", 0), " мин", digits=0), "Макс. пауза OFF внутри окна (0 — выключено)", False),
-            ("plateau_check_minutes", _fmt_num(rule.get("plateau_check_minutes", 0), " мин", digits=0), "Мин. время ON до проверки теплового плато (0 — выкл.)", False),
-            ("plateau_slope_c_h", _fmt_num(rule.get("plateau_slope_c_h", 0.08), " °C/ч", digits=2), "Порог скорости, ниже которого фиксируется плато", False),
-            ("plateau_rest_minutes", _fmt_num(rule.get("plateau_rest_minutes", 30), " мин", digits=0), "Принудительная пауза после фиксации плато", False),
-            ("OLS-предиктор", "", "", True),
-            ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", True)), "Упреждающее выключение по линейной регрессии dT/dt", False),
-            ("ols_window_minutes", _fmt_num(rule.get("ols_window_minutes", 30), " мин", digits=0), "Окно истории из ic_telemetry_points для тренда", False),
-            ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", 15), " мин", digits=0), "Горизонт прогноза температуры вперёд", False),
-            ("min_r2", _fmt_num(rule.get("min_r2", 0.6), "", digits=2), "Мин. достоверность тренда (R²) для предиктора", False),
-            ("min_slope_c_h", _fmt_num(rule.get("min_slope_c_h", 0.2), " °C/ч", digits=2), "Мин. скорость изменения T для учёта прогноза", False),
-            ("min_points / smooth_points", f"{_fmt_num(rule.get('min_points', 5), digits=0)} / {_fmt_num(rule.get('smooth_points', 3), digits=0)}", "Мин. точек в окне / окно сглаживания", False),
-            ("Контроль команд", "", "", True),
-            ("gradient_check_min_delta_c", _fmt_num(rule.get("gradient_check_min_delta_c", 0.1), " °C", digits=2), "Мин. сдвиг T за hold для подтверждения реакции", False),
-            ("max_retry_count", _fmt_num(rule.get("max_retry_count", 3), "", digits=0), "Лимит повторов при отсутствии реакции", False),
-            ("Текущее состояние (ic_control_state)", "", "", True),
-            ("fsm_state", str(ctrl.get("fsm_state") or "—"), "Текущее состояние конечного автомата", False),
-            ("hold_until", _fmt_local_ts(ctrl.get("hold_until"), active_tz), "Время окончания активного удержания (hold)", False),
-            ("last_slope_c_h", _fmt_num(ctrl.get("last_slope_c_h"), " °C/ч", signed=True, digits=2), "Последняя оценённая скорость изменения T", False),
-            ("last_predicted_temp_c", _fmt_num(ctrl.get("last_predicted_temp_c"), " °C", digits=2), "Последняя прогнозная T на горизонте", False),
-            ("last_reason", str(ctrl.get("last_reason") or "—"), "Причина последнего перехода или решения", False),
-        ]
-
-        tr_html: list[str] = []
-        for var_name, val_str, desc_str, is_sec in rows:
-            if is_sec:
-                tr_html.append(f'<tr class="sec"><td colspan="3">{html.escape(var_name)}</td></tr>')
-            else:
-                tr_html.append(
-                    f'<tr><td><code>{html.escape(var_name)}</code></td>'
-                    f'<td class="val">{html.escape(val_str)}</td>'
-                    f'<td class="desc">{html.escape(desc_str)}</td></tr>'
-                )
-
-        chunks.append(
-            f'<h2>{html.escape(dev_name)} (<code>{html.escape(dev_id)}</code>)</h2>'
-            '<div class="tbl-wrap"><table class="ptbl">'
-            '<thead><tr><th>Переменная</th><th>Значение</th><th>Описание</th></tr></thead>'
-            f'<tbody>{"".join(tr_html)}</tbody>'
-            '</table></div>'
-        )
-    return "".join(chunks)
-
 
 
 def _parse_hhmm_tuple(hhmm: str) -> tuple[int, int] | None:
@@ -712,8 +911,41 @@ def _interval_bounds_for_date(
     else:
         start_local = datetime.combine(target_date, dt_time(0, 0), tzinfo=active_tz)
         end_local = start_local + timedelta(days=1)
-    label = f"{start_local.strftime('%Y-%m-%d %H:%M')} — {end_local.strftime('%Y-%m-%d %H:%M')}"
+    label = f"{start_local.strftime('%d.%m %H:%M')} - {end_local.strftime('%d.%m %H:%M')}"
     return start_local, end_local, label
+
+
+def _build_available_intervals(
+    min_ts: datetime | None,
+    max_ts: datetime | None,
+    win_start: str,
+    win_end: str,
+    active_tz: ZoneInfo,
+    max_items: int = 8,
+) -> list[dict[str, Any]]:
+    if min_ts is not None and max_ts is not None:
+        min_d = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end)
+        max_d = _telemetry_dt_to_interval_date(max_ts.astimezone(active_tz), win_start, win_end)
+        if max_d < min_d:
+            max_d = min_d
+    else:
+        max_d = datetime.now(active_tz).date()
+        min_d = max_d
+
+    items: list[dict[str, Any]] = []
+    cur_d = max_d
+    while cur_d >= min_d and len(items) < max(1, int(max_items)):
+        win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz)
+        items.append({
+            "key": cur_d.isoformat(),
+            "label": label,
+            "win_start": win_s,
+            "win_end": win_e,
+            "plot_start": win_s - timedelta(hours=1),
+            "plot_end": win_e + timedelta(hours=1),
+        })
+        cur_d -= timedelta(days=1)
+    return items
 
 
 def _render_history_svg(
@@ -724,6 +956,8 @@ def _render_history_svg(
     target_temp: float,
     hyst: float,
     temp_offset: float,
+    win_start_local: datetime | None = None,
+    win_end_local: datetime | None = None,
 ) -> tuple[str, dict[str, str]]:
     w, h = 560.0, 215.0
     ml, mr, mt, mb = 36.0, 12.0, 14.0, 26.0
@@ -770,7 +1004,6 @@ def _render_history_svg(
         f'<rect x="{ml}" y="{mt}" width="{pw}" height="{ph}" fill="#fafbfc" stroke="#e1e4e8" stroke-width="1"/>',
     ]
 
-    # ON intervals shading
     for idx, (dt_loc, _, is_on) in enumerate(local_pts):
         if not is_on:
             continue
@@ -785,14 +1018,12 @@ def _render_history_svg(
                 f'<rect x="{x1:.1f}" y="{mt:.1f}" width="{x2 - x1:.1f}" height="{ph:.1f}" fill="#dbeafe" opacity="0.75"/>'
             )
 
-    # Comfort corridor band
     y_bh = sy(band_high)
     y_bl = sy(band_low)
     svg_parts.append(
         f'<rect x="{ml:.1f}" y="{y_bh:.1f}" width="{pw:.1f}" height="{max(1.0, y_bl - y_bh):.1f}" fill="#dcfce7" opacity="0.65"/>'
     )
 
-    # Horizontal grid & Y labels (step 0.5 C)
     y_tick = y_min
     while y_tick <= y_max + 1e-6:
         yy = sy(y_tick)
@@ -804,7 +1035,6 @@ def _render_history_svg(
         )
         y_tick += 0.5
 
-    # X axis ticks (5 ticks)
     for step_i in range(5):
         frac = step_i / 4.0
         dt_tick = start_local + timedelta(seconds=total_sec * frac)
@@ -817,13 +1047,18 @@ def _render_history_svg(
             f'<text x="{xx:.1f}" y="{mt + ph + 15:.1f}" text-anchor="{anchor}" font-size="9.5" fill="#57606a">{dt_tick.strftime("%H:%M")}</text>'
         )
 
-    # Target line
+    for bnd_dt in (win_start_local, win_end_local):
+        if bnd_dt is not None and start_local < bnd_dt < end_local:
+            bx = sx(bnd_dt)
+            svg_parts.append(
+                f'<line x1="{bx:.1f}" y1="{mt:.1f}" x2="{bx:.1f}" y2="{mt + ph:.1f}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>'
+            )
+
     y_tgt = sy(target_temp)
     svg_parts.append(
         f'<line x1="{ml:.1f}" y1="{y_tgt:.1f}" x2="{ml + pw:.1f}" y2="{y_tgt:.1f}" stroke="#16a34a" stroke-width="1.3" stroke-dasharray="4,3"/>'
     )
 
-    # Temperature polyline & dots
     if local_pts:
         poly_coords = " ".join(f"{sx(dt_loc):.1f},{sy(t_eff):.1f}" for dt_loc, t_eff, _ in local_pts)
         svg_parts.append(
@@ -836,12 +1071,20 @@ def _render_history_svg(
 
     svg_parts.append("</svg>")
 
-    n_pts = len(local_pts)
+    if win_start_local is not None and win_end_local is not None:
+        stat_pts = [(dt_loc, t_eff, is_on) for dt_loc, t_eff, is_on in local_pts if win_start_local <= dt_loc <= win_end_local]
+        if not stat_pts:
+            stat_pts = local_pts
+    else:
+        stat_pts = local_pts
+
+    n_pts = len(stat_pts)
     if n_pts > 0:
-        in_corr = sum(1 for _, t_eff, _ in local_pts if band_low - 1e-6 <= t_eff <= band_high + 1e-6)
-        on_cnt = sum(1 for _, _, is_on in local_pts if is_on)
+        stat_t = [t for _, t, _ in stat_pts]
+        in_corr = sum(1 for _, t_eff, _ in stat_pts if band_low - 1e-6 <= t_eff <= band_high + 1e-6)
+        on_cnt = sum(1 for _, _, is_on in stat_pts if is_on)
         stats = {
-            "minmax": f"{min(t_effs):.1f} / {max(t_effs):.1f} °C",
+            "minmax": f"{min(stat_t):.1f} / {max(stat_t):.1f} °C",
             "corridor": f"{round(100.0 * in_corr / n_pts)}%",
             "on_pct": f"{round(100.0 * on_cnt / n_pts)}%",
             "count": str(n_pts),
@@ -859,46 +1102,29 @@ def _render_history_tab(
     q_params: dict[str, str],
     active_tz: ZoneInfo,
 ) -> str:
-    if not devices:
-        return '<p class="meta">Нет подключённых устройств для отображения истории.</p>'
+    ordered, selected_dev, dev_id = _select_active_device(devices, str(q_params.get("device_id") or ""))
+    if not selected_dev:
+        return _render_no_devices_notice()
 
-    ordered = sorted(
-        devices,
-        key=lambda d: (str(d.get("device_name") or "").lower(), str(d.get("device_id") or "")),
-    )
-    req_dev_id = str(q_params.get("device_id") or "").strip()
-    selected_dev = next((d for d in ordered if str(d.get("device_id") or "").strip() == req_dev_id), ordered[0])
-    dev_id = str(selected_dev.get("device_id") or "").strip()
     rule = rules_by_id.get(dev_id) or {}
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
 
     min_ts, max_ts = load_ic_telemetry_bounds(user_id, dev_id, wait_timeout=1.5)
-    min_date_obj = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end) if min_ts else None
-    max_date_obj = _telemetry_dt_to_interval_date(max_ts.astimezone(active_tz), win_start, win_end) if max_ts else None
+    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=8)
+    req_int = str(q_params.get("interval") or q_params.get("date") or "").strip()
+    selected_int = next((it for it in intervals if it["key"] == req_int), intervals[0])
 
-    default_date = max_date_obj or datetime.now(active_tz).date()
-    req_date_str = str(q_params.get("date") or "").strip()
-    selected_date = default_date
-    if req_date_str:
-        try:
-            parsed_d = date.fromisoformat(req_date_str)
-            if min_date_obj and parsed_d < min_date_obj:
-                parsed_d = min_date_obj
-            if max_date_obj and parsed_d > max_date_obj:
-                parsed_d = max_date_obj
-            selected_date = parsed_d
-        except ValueError:
-            selected_date = default_date
+    win_s = selected_int["win_start"]
+    win_e = selected_int["win_end"]
+    plot_s = selected_int["plot_start"]
+    plot_e = selected_int["plot_end"]
 
-    start_local, end_local, interval_label = _interval_bounds_for_date(
-        selected_date, win_start, win_end, active_tz
-    )
     points = load_ic_telemetry_range(
         user_id,
         dev_id,
-        start_local.astimezone(timezone.utc),
-        end_local.astimezone(timezone.utc),
+        plot_s.astimezone(timezone.utc),
+        plot_e.astimezone(timezone.utc),
         wait_timeout=2.0,
     )
 
@@ -919,8 +1145,10 @@ def _render_history_tab(
         sel = "selected" if did == dev_id else ""
         dev_options.append(f'<option value="{html.escape(did)}" {sel}>{html.escape(dname)}</option>')
 
-    min_attr = f' min="{min_date_obj.isoformat()}"' if min_date_obj else ""
-    max_attr = f' max="{max_date_obj.isoformat()}"' if max_date_obj else ""
+    int_options = []
+    for it in intervals:
+        sel = "selected" if it["key"] == selected_int["key"] else ""
+        int_options.append(f'<option value="{html.escape(it["key"])}" {sel}>{html.escape(it["label"])}</option>')
 
     filter_html = f"""<form method="get" action="/settings" class="hist-box">
 <input type="hidden" name="tab" value="history">
@@ -930,8 +1158,8 @@ def _render_history_tab(
     <select id="hist_dev" name="device_id" onchange="this.form.submit()">{"".join(dev_options)}</select>
   </div>
   <div>
-    <label for="hist_date" style="margin-top:0">Дата интервала</label>
-    <input type="date" id="hist_date" name="date" value="{selected_date.isoformat()}"{min_attr}{max_attr} onchange="this.form.submit()">
+    <label for="hist_interval" style="margin-top:0">Интервал телеметрии</label>
+    <select id="hist_interval" name="interval" onchange="this.form.submit()">{"".join(int_options)}</select>
   </div>
 </div>
 <noscript><button type="submit" style="margin-top:8px">Показать</button></noscript>
@@ -939,8 +1167,8 @@ def _render_history_tab(
 
     win_desc = f"{win_start}–{win_end}" if (win_start and win_end) else "24/7"
     sub_html = (
-        f'<div class="hist-sub">Интервал: <code>{html.escape(interval_label)}</code> '
-        f'(окно {html.escape(win_desc)}, цель {target_temp:.1f} ± {hyst:.2f} °C, поправка {temp_offset:+.2f} °C)</div>'
+        f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
+        f'(масштаб ±1 ч, окно {html.escape(win_desc)}, цель {target_temp:.1f} ± {hyst:.2f} °C, поправка {temp_offset:+.2f} °C)</div>'
     )
 
     if not points:
@@ -948,7 +1176,15 @@ def _render_history_tab(
         stats = {"minmax": "—", "corridor": "—", "on_pct": "—", "count": "0"}
     else:
         svg_html, stats = _render_history_svg(
-            points, start_local, end_local, active_tz, target_temp, hyst, temp_offset
+            points,
+            plot_s,
+            plot_e,
+            active_tz,
+            target_temp,
+            hyst,
+            temp_offset,
+            win_start_local=win_s,
+            win_end_local=win_e,
         )
         chart_html = (
             '<div class="hist-chart-wrap">'
@@ -971,7 +1207,40 @@ def _render_history_tab(
     )
     return filter_html + sub_html + chart_html + stats_html
 
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
+    q_params = _query_params(event)
+    if q_params.get("manifest") == "1":
+        manifest = {
+            "name": "smart-ic Управление",
+            "short_name": "smart-ic",
+            "start_url": "/settings?tab=control",
+            "scope": "/settings",
+            "display": "standalone",
+            "background_color": "#f7f8fa",
+            "theme_color": "#1f6feb",
+            "icons": [{"src": "/settings?icon=192", "sizes": "192x192", "type": "image/svg+xml", "purpose": "any"}],
+        }
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/manifest+json; charset=utf-8"},
+            "body": json.dumps(manifest, ensure_ascii=False),
+        }
+    if q_params.get("icon") == "192":
+        svg_icon = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">'
+            '<rect width="192" height="192" rx="40" fill="#1f6feb"/>'
+            '<text x="96" y="114" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="#ffffff">IC</text>'
+            '</svg>'
+        )
+        return {"statusCode": 200, "headers": {"Content-Type": "image/svg+xml; charset=utf-8"}, "body": svg_icon}
+    if q_params.get("sw") == "1":
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/javascript; charset=utf-8"},
+            "body": "self.addEventListener('fetch', function(){});",
+        }
+
     method = str(event.get("httpMethod") or "GET").upper()
     cookies = _cookies(event)
     auth_cookie = unpack_token(cookies.get("smart_ic_settings_auth", ""))
@@ -1022,7 +1291,12 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 
     user_id = str(auth_cookie["user_id"])
     notice = ""
-    if method == "POST" and form.get("action") == "save":
+    post_action = str(form.get("action") or "").strip() if method == "POST" else ""
+    post_tab = ""
+    req_dev_id = str(q_params.get("device_id") or form.get("device_id") or "").strip()
+
+    if method == "POST" and post_action == "save":
+        post_tab = "settings"
         req_tz = str(form.get("tz_name") or "").strip()
         tz_msg = ""
         if req_tz and req_tz != get_active_tz_name():
@@ -1035,52 +1309,143 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                 pass
         selected = _collect_selected_devices(form)
         saved_count, deleted_count = sync_ic_devices(user_id, selected, wait_timeout=2.0)
-        windows_saved = sync_ic_regulation_windows(user_id, selected, wait_timeout=2.0)
+        existing_rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+        rules_created = 0
+        for item in selected:
+            did = str(item.get("device_id") or "").strip()
+            if did and did not in existing_rules_now:
+                dname = str(item.get("device_name") or did).strip()
+                if upsert_ic_regulation_rule(user_id, did, default_ic_regulation_rule(user_id, did, dname), wait_timeout=1.5):
+                    rules_created += 1
         append_log(
             user_id,
             "settings_devices_saved",
-            {"saved": saved_count, "deleted": deleted_count, "windows_saved": windows_saved},
+            {"saved": saved_count, "deleted": deleted_count, "rules_created": rules_created},
             level="info",
         )
-        notice = f'<div class="ok">Сохранено устройств: {saved_count}, удалено: {deleted_count}.{tz_msg}</div>'
+        notice = f'<div class="ok">Привязки сохранены (устройств: {saved_count}, удалено: {deleted_count}).{tz_msg}</div>'
+    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params"):
+        post_tab = "control"
+        devs_now = load_ic_devices(user_id, wait_timeout=1.5)
+        target_dev = next((d for d in devs_now if str(d.get("device_id") or "").strip() == req_dev_id), None)
+        if not target_dev:
+            notice = '<div class="err">Устройство не привязано или не найдено.</div>'
+        elif post_action == "control_cmd":
+            caps: list[dict[str, Any]] = []
+            power_cmd = str(form.get("power_cmd") or "").strip().lower()
+            if power_cmd in ("on", "off"):
+                caps.append({"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": power_cmd == "on"}})
+            if "thermostat_cmd" in form:
+                tmode = str(form.get("thermostat_cmd") or "").strip().lower()
+                if tmode in ("heat", "cool"):
+                    caps.append({"type": "devices.capabilities.mode", "state": {"instance": "thermostat", "value": tmode}})
+            if "target_cmd" in form:
+                caps.append({"type": "devices.capabilities.range", "state": {"instance": "temperature", "value": _parse_target_temp(form.get("target_cmd"), 24.0)}})
+            if caps:
+                res = uya_handle_action(
+                    user_id=user_id,
+                    request_id=f"ui-{int(time.time())}",
+                    payload={"payload": {"devices": [{"id": req_dev_id, "capabilities": caps}]}},
+                )
+                devs_out = (res.get("payload") or {}).get("devices") or []
+                caps_out = devs_out[0].get("capabilities", []) if devs_out else []
+                all_done = bool(caps_out) and all(
+                    (c.get("state") or {}).get("action_result", {}).get("status") == "DONE"
+                    for c in caps_out
+                )
+                notice = '<div class="ok">Команда выполнена.</div>' if all_done else '<div class="err">Ошибка отправки команды на устройство.</div>'
+        elif post_action == "control_modes":
+            mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
+            if mode_cmd in ("pause", "resume"):
+                rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+                cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
+                cur_rule["auto_enabled"] = (mode_cmd == "resume")
+                upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
+                notice = '<div class="ok">Автоматика поставлена на паузу.</div>' if mode_cmd == "pause" else '<div class="ok">Автоматика возобновлена.</div>'
+            elif mode_cmd in ("vac_on", "vac_off"):
+                uya_handle_action(
+                    user_id=user_id,
+                    request_id=f"ui-vac-{int(time.time())}",
+                    payload={"payload": {"devices": [{"id": req_dev_id, "capabilities": [{"type": "devices.capabilities.toggle", "state": {"instance": "pause", "value": mode_cmd == "vac_on"}}]}]}},
+                )
+                notice = '<div class="ok">Режим «Отпуск» включён.</div>' if mode_cmd == "vac_on" else '<div class="ok">Режим «Отпуск» выключен.</div>'
+        elif post_action == "control_params":
+            rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+            cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
+            win_s = normalize_hhmm(form.get("win_start"))
+            win_e = normalize_hhmm(form.get("win_end"))
+            if not win_s or not win_e:
+                win_s, win_e = "", ""
+            cur_rule["window_start"] = win_s
+            cur_rule["window_end"] = win_e
+            cur_rule["temp_offset_winter_c"] = _parse_temp_offset(form.get("offset_winter"), 0.0)
+            cur_rule["temp_offset_summer_c"] = _parse_temp_offset(form.get("offset_summer"), 0.0)
+            try:
+                h_val = float(form.get("hysteresis_c") or cur_rule.get("hysteresis_c") or 1.0)
+                if math.isfinite(h_val):
+                    cur_rule["hysteresis_c"] = min(5.0, max(0.1, round(h_val, 2)))
+            except (TypeError, ValueError):
+                pass
+            upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
 
-    q_params = _query_params(event)
-    raw_tab = str(q_params.get("tab") or "").strip().lower() if method != "POST" else "settings"
-    active_tab = raw_tab if raw_tab in ("params", "history") else "settings"
+            season_val = str(form.get("season_mode") or target_dev.get("season_mode") or "winter").strip().lower()
+            if season_val not in ("winter", "summer"):
+                season_val = "winter"
+            target_dev["season_mode"] = season_val
+            target_dev["target_temp_c"] = _parse_target_temp(form.get("target_temp_c"), float(target_dev.get("target_temp_c") or 24.0))
+            upsert_ic_device(user_id, target_dev, wait_timeout=1.5)
+            notice = '<div class="ok">Параметры контура сохранены.</div>'
+
+    raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
+    active_tab = raw_tab if raw_tab in ("control", "params", "history", "settings") else "settings"
 
     active_tz_name = get_active_tz_name()
     active_tz = get_active_tz()
     now_local = datetime.now(active_tz)
     local_time_str = now_local.strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
 
+    existing = load_ic_devices(user_id, wait_timeout=1.5)
+    dev_suffix = f"&device_id={urllib.parse.quote(req_dev_id)}" if req_dev_id else ""
+
     tabs_html = (
         '<div class="tabs">'
+        f'<a class="tab {"active" if active_tab == "control" else ""}" href="/settings?tab=control{dev_suffix}">Управление</a>'
+        f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params{dev_suffix}">Параметры</a>'
+        f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history{dev_suffix}">История</a>'
         f'<a class="tab {"active" if active_tab == "settings" else ""}" href="/settings">Настройки</a>'
-        f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params">Параметры</a>'
-        f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history">История</a>'
         '</div>'
     )
 
-    existing = load_ic_devices(user_id, wait_timeout=1.5)
-    rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
-
-    if active_tab == "params":
-        ctrl_by_id: dict[str, dict[str, Any]] = {}
-        for d in existing:
-            did = str(d.get("device_id") or "").strip()
-            if did:
-                ctrl_by_id[did] = load_ic_control_state(user_id, did, wait_timeout=1.5)
-        main_html = _render_device_params_tables(existing, rules_by_id, ctrl_by_id, active_tz)
+    if active_tab == "control":
+        if not existing:
+            main_html = _render_no_devices_notice()
+        else:
+            rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+            _, _, active_dev_id = _select_active_device(existing, req_dev_id)
+            ctrl_by_id = {active_dev_id: load_ic_control_state(user_id, active_dev_id, wait_timeout=1.5)} if active_dev_id else {}
+            main_html = _render_control_tab(existing, rules_by_id, ctrl_by_id, req_dev_id)
+    elif active_tab == "params":
+        if not existing:
+            main_html = _render_no_devices_notice()
+        else:
+            rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+            _, _, active_dev_id = _select_active_device(existing, req_dev_id)
+            ctrl_by_id = {active_dev_id: load_ic_control_state(user_id, active_dev_id, wait_timeout=1.5)} if active_dev_id else {}
+            main_html = _render_device_params_tables(existing, rules_by_id, ctrl_by_id, active_tz, req_dev_id=req_dev_id)
     elif active_tab == "history":
-        main_html = _render_history_tab(user_id, existing, rules_by_id, q_params, active_tz)
+        if not existing:
+            main_html = _render_no_devices_notice()
+        else:
+            rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+            main_html = _render_history_tab(user_id, existing, rules_by_id, q_params, active_tz)
     else:
         tz_options_html = _render_timezone_select(active_tz_name)
         hubs = list_tuya_ir_hubs_with_acs(user_id=user_id)
         blocks_html, total_count = _render_device_selection_blocks(
             hubs,
             existing,
-            rules_by_id=rules_by_id,
-            show_window_fields=True,
+            show_window_fields=False,
+            binding_only=True,
         )
         main_html = f"""<form method="post" action="/settings">
 <input type="hidden" name="action" value="save">
@@ -1104,4 +1469,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261210T1230Z-2e8a4b19 | src/yandex_oauth.py | set calibration temp_offset step to 0.1 C in /settings
+# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/yandex_oauth.py | add PWA control tab, binding-only settings, and ±1h interval history selector

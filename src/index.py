@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T0945Z-8d3e1a42 | src/index.py
+# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/index.py
 import json
 import math
 import re
@@ -275,6 +275,7 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             raw_temp_c=new_temp,
             now_utc=now_utc,
             in_window=in_window,
+            now_local=now_local,
         )
         if ctrl_res.get("action") in ("on", "off") and ctrl_res.get("ok"):
             control_actions += 1
@@ -502,4 +503,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261210T0945Z-8d3e1a42 | src/index.py | call ensure_base_secrets() at start of _run_cron_telemetry_poll()
+# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/index.py | pass now_local to evaluate_and_apply_ic_control

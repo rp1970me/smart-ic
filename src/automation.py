@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | src/automation.py
+# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -6,7 +6,9 @@ from typing import Any
 from storage import (
     append_log,
     default_ic_regulation_rule,
+    get_active_tz,
     load_recent_ic_temp_points,
+    normalize_hhmm,
     resolve_seasonal_temp_offset,
     update_ic_device_power,
     upsert_ic_control_state,
@@ -193,6 +195,21 @@ def _check_command_reaction(
     return False, None, delta
 
 
+
+def _in_window_close_grace(now_local: datetime, window_end: str, grace_minutes: int) -> bool:
+    end_norm = normalize_hhmm(window_end)
+    if not end_norm or int(grace_minutes) <= 0:
+        return False
+    try:
+        hh, mm = end_norm.split(":", 1)
+        end_min = int(hh) * 60 + int(mm)
+    except Exception:
+        return False
+    now_min = now_local.hour * 60 + now_local.minute
+    elapsed = (now_min - end_min) % 1440
+    return 0 <= elapsed < int(grace_minutes)
+
+
 def evaluate_and_apply_ic_control(
     *,
     dev: dict[str, Any],
@@ -201,6 +218,7 @@ def evaluate_and_apply_ic_control(
     raw_temp_c: float | None,
     now_utc: datetime,
     in_window: bool,
+    now_local: datetime | None = None,
 ) -> dict[str, Any]:
     uid = str(dev.get("user_id") or "").strip()
     dev_id = str(dev.get("device_id") or "").strip()
@@ -336,9 +354,15 @@ def evaluate_and_apply_ic_control(
             "t_eff": t_eff,
         }
 
-    # 2. Вне окна времени — принудительный OFF независимо от hold
+    # 2. Вне окна времени — однократный OFF на границе [window_end ; window_end + min_hold_minutes), далее полный пассив
     if not in_window:
-        if assumed_is_on:
+        eff_local = now_local if now_local is not None else now_utc.astimezone(get_active_tz())
+        in_close_grace = _in_window_close_grace(
+            eff_local,
+            str(eff_rule.get("window_end") or ""),
+            min_hold_min,
+        )
+        if auto_enabled and assumed_is_on and before["fsm_state"] != "OUT_OF_WINDOW" and in_close_grace:
             res = _send_and_commit(False, "OUT_OF_WINDOW", "out_of_window_forced_off", start_hold=False)
             append_log(
                 uid,
@@ -348,6 +372,7 @@ def evaluate_and_apply_ic_control(
                     "device_name": dev_name,
                     "window_start": eff_rule.get("window_start"),
                     "window_end": eff_rule.get("window_end"),
+                    "min_hold_minutes": min_hold_min,
                     "ok": res.get("ok"),
                 },
                 level="info",
@@ -358,14 +383,14 @@ def evaluate_and_apply_ic_control(
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
         after["window_reset_at"] = None
-        after["last_reason"] = "out_of_window"
+        after["last_reason"] = "out_of_window_passive" if assumed_is_on else "out_of_window"
         _commit_ctrl_if_needed()
         return {
             "action": "none",
             "ok": True,
-            "assumed_is_on": False,
+            "assumed_is_on": assumed_is_on,
             "fsm_state": "OUT_OF_WINDOW",
-            "reason": "out_of_window",
+            "reason": after["last_reason"],
             "t_eff": t_eff,
         }
 
@@ -540,8 +565,9 @@ def evaluate_and_apply_ic_control(
             )
             return res
 
-    # 7b. Ограничение максимальной длительности непрерывного цикла ON
-    if assumed_is_on and max_on_min > 0 and phase_elapsed_min is not None and phase_elapsed_min >= max_on_min:
+    # 7b. Ограничение максимальной длительности непрерывного цикла ON (только после входа в рабочий коридор)
+    in_corridor = (t_eff >= low_thr) if season_mode != "summer" else (t_eff <= high_thr)
+    if assumed_is_on and max_on_min > 0 and phase_elapsed_min is not None and phase_elapsed_min >= max_on_min and in_corridor:
         res = _send_and_commit(False, "HOLD_OFF", "max_on_cycle_off", start_hold=True)
         append_log(
             uid,
@@ -717,4 +743,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261210T1055Z-c4e91a20 | src/automation.py | add asymmetric hold with startup_delay_minutes, OLS predictor, plateau and cycle limits
+# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/automation.py | gate max_on_minutes by corridor and passive outside window with min_hold_minutes close grace

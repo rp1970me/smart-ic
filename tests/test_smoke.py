@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1230Z-2e8a4b19 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -274,25 +274,57 @@ class SmokeAutomationAndTimezoneTest(unittest.TestCase):
             "overshoot_margin_c": 2.0,
             "temp_offset_winter_c": 0.4,
             "min_hold_minutes": 15,
+            "window_start": "22:00",
+            "window_end": "09:00",
             "gradient_check_min_delta_c": 0.1,
         }
         now_utc = datetime(2026, 12, 10, 9, 5, tzinfo=timezone.utc)
+        now_local_grace = datetime(2026, 12, 10, 9, 5, tzinfo=ZoneInfo("Europe/Podgorica"))
+        now_local_morning = datetime(2026, 12, 10, 7, 30, tzinfo=ZoneInfo("Europe/Podgorica"))
         with (
             patch.object(automation, "send_ir_ac_power", return_value={"ok": True}),
             patch.object(automation, "update_ic_device_power", return_value=True),
             patch.object(automation, "upsert_ic_control_state", return_value=True),
             patch.object(automation, "append_log", return_value=None),
         ):
+            # Inside close grace [09:00; 09:15) -> one-time forced OFF
             out_win = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl={"fsm_state": "ACTIVE_ON"},
+                raw_temp_c=17.5,
+                now_utc=now_utc,
+                in_window=False,
+                now_local=now_local_grace,
+            )
+            self.assertEqual(out_win["action"], "off")
+            self.assertEqual(out_win["reason"], "out_of_window_forced_off")
+
+            # Already OUT_OF_WINDOW -> passive (do not turn off manual start again)
+            out_win_repeat = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl={"fsm_state": "OUT_OF_WINDOW"},
+                raw_temp_c=17.5,
+                now_utc=now_utc,
+                in_window=False,
+                now_local=now_local_grace,
+            )
+            self.assertEqual(out_win_repeat["action"], "none")
+            self.assertEqual(out_win_repeat["reason"], "out_of_window_passive")
+
+            # Outside close grace (e.g. 07:30 manual start before window) -> passive
+            out_win_passive = automation.evaluate_and_apply_ic_control(
                 dev=dev,
                 rule=rule,
                 ctrl=None,
                 raw_temp_c=17.5,
                 now_utc=now_utc,
                 in_window=False,
+                now_local=now_local_morning,
             )
-            self.assertEqual(out_win["action"], "off")
-            self.assertEqual(out_win["reason"], "out_of_window_forced_off")
+            self.assertEqual(out_win_passive["action"], "none")
+            self.assertEqual(out_win_passive["reason"], "out_of_window_passive")
 
             # Inside window, t_eff = 18.2 + 0.4 = 18.6 >= 18.5 -> turn off
             in_win_off = automation.evaluate_and_apply_ic_control(
@@ -338,7 +370,7 @@ class SmokeSettingsTest(unittest.TestCase):
             patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
             patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
             patch.object(yandex_oauth, "sync_ic_devices", return_value=(1, 0)),
-            patch.object(yandex_oauth, "sync_ic_regulation_windows", return_value=1),
+
             patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", return_value=[]),
             patch.object(yandex_oauth, "load_ic_devices", return_value=[]),
             patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={}),
@@ -463,11 +495,16 @@ class SmokeSettingsTest(unittest.TestCase):
                 "window_end": "10:00",
             }
         }
-        captured_selected = []
+        captured_rules = []
+        captured_devs = []
 
-        def fake_sync_windows(uid, selected, wait_timeout=2.0):
-            captured_selected.extend(selected)
-            return len(selected)
+        def fake_upsert_rule(uid, did, rule_obj, wait_timeout=1.5):
+            captured_rules.append(dict(rule_obj))
+            return True
+
+        def fake_upsert_dev(uid, dev_obj, wait_timeout=1.5):
+            captured_devs.append(dict(dev_obj))
+            return True
 
         with (
             patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
@@ -475,28 +512,42 @@ class SmokeSettingsTest(unittest.TestCase):
             patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", return_value=hubs),
             patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
             patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
             patch.object(yandex_oauth, "sync_ic_devices", return_value=(1, 0)),
-            patch.object(yandex_oauth, "sync_ic_regulation_windows", side_effect=fake_sync_windows),
+            patch.object(yandex_oauth, "upsert_ic_regulation_rule", side_effect=fake_upsert_rule),
+            patch.object(yandex_oauth, "upsert_ic_device", side_effect=fake_upsert_dev),
             patch.object(yandex_oauth, "append_log", return_value=None),
         ):
-            get_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "body": ""})
-            self.assertEqual(get_res["statusCode"], 200)
-            self.assertIn('name="offset_winter_0" min="-10" max="10" step="0.1" value="0.4"', get_res["body"])
-            self.assertIn('name="offset_summer_0" min="-10" max="10" step="0.1" value="-0.7"', get_res["body"])
+            # Settings tab is now binding-only (no offset/window fields)
+            settings_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "body": ""})
+            self.assertEqual(settings_res["statusCode"], 200)
+            self.assertNotIn("offset_winter_0", settings_res["body"])
+
+            # Control tab has step=0.1 offsets & regulation params
+            ctrl_res = yandex_oauth.handle_settings({
+                "httpMethod": "GET",
+                "headers": headers,
+                "queryStringParameters": {"tab": "control", "device_id": "dev-bed-1"},
+            })
+            self.assertEqual(ctrl_res["statusCode"], 200)
+            self.assertIn('name="offset_winter" min="-10" max="10" step="0.1" value="0.4"', ctrl_res["body"])
+            self.assertIn('name="offset_summer" min="-10" max="10" step="0.1" value="-0.7"', ctrl_res["body"])
 
             post_res = yandex_oauth.handle_settings({
                 "httpMethod": "POST",
                 "headers": headers,
                 "body": (
-                    "action=save&count=1&use_0=1&id_0=dev-bed-1&hub_0=hub-1&sensor_0=hub-1"
-                    "&name_0=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F&season_0=winter&target_0=18.0"
-                    "&win_start_0=21%3A00&win_end_0=10%3A00&offset_winter_0=0.4&offset_summer_0=-0.7"
+                    "action=control_params&device_id=dev-bed-1&season_mode=winter&target_temp_c=18.0"
+                    "&win_start=21%3A00&win_end=10%3A00&offset_winter=0.4&offset_summer=-0.7&hysteresis_c=0.5"
                 ),
             })
             self.assertEqual(post_res["statusCode"], 200)
-            self.assertEqual(len(captured_selected), 1)
-            self.assertEqual(captured_selected[0]["temp_offset_winter_c"], 0.4)
-            self.assertEqual(captured_selected[0]["temp_offset_summer_c"], -0.7)
+            self.assertEqual(len(captured_rules), 1)
+            self.assertEqual(captured_rules[0]["temp_offset_winter_c"], 0.4)
+            self.assertEqual(captured_rules[0]["temp_offset_summer_c"], -0.7)
+            self.assertEqual(captured_rules[0]["hysteresis_c"], 0.5)
+            self.assertEqual(len(captured_devs), 1)
+            self.assertEqual(captured_devs[0]["target_temp_c"], 18.0)
 
 
 class SmokeBuildHygieneTest(unittest.TestCase):
@@ -738,10 +789,10 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertEqual(res["statusCode"], 200)
             body = res["body"]
             self.assertIn('name="device_id"', body)
-            self.assertIn('type="date"', body)
-            self.assertIn('value="2026-12-10"', body)
-            self.assertIn('min="2026-12-10"', body)
-            self.assertIn('max="2026-12-10"', body)
+            self.assertIn('name="interval"', body)
+            self.assertIn("09.12 21:00 - 10.12 10:00", body)
+            self.assertIn("20:00", body)
+            self.assertIn("11:00", body)
             self.assertIn("<svg ", body)
             self.assertIn("<polyline ", body)
             self.assertIn("Работа ON", body)
@@ -801,6 +852,76 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
         selected_cols = {c.strip() for c in m_sel.group(1).split(",")}
         self.assertTrue(selected_cols.issubset(schema_cols), f"Unknown cols: {selected_cols - schema_cols}")
 
+
+    def test_max_on_minutes_corridor_gate(self) -> None:
+        now_utc = datetime(2026, 12, 10, 23, 0, tzinfo=timezone.utc)
+        dev_on = {
+            "user_id": "ic-test",
+            "device_id": "dev-bed",
+            "device_name": "Bedroom",
+            "ir_hub_id": "hub-1",
+            "season_mode": "winter",
+            "target_temp_c": 18.0,
+            "assumed_is_on": True,
+        }
+        rule = {
+            "auto_enabled": True,
+            "predictive_enabled": False,
+            "hysteresis_c": 0.5,
+            "overshoot_margin_c": 2.0,
+            "temp_offset_winter_c": 0.0,
+            "min_hold_minutes": 20,
+            "max_on_minutes": 90,
+            "plateau_check_minutes": 0,
+        }
+        ctrl_long_on = {
+            "fsm_state": "ACTIVE_ON",
+            "window_reset_at": "2026-12-10T21:00:00Z",
+        }
+        with (
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}),
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", return_value=True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            # Below corridor (16.5 < 17.5) -> must NOT shut off by max_on_minutes
+            res_cold = automation.evaluate_and_apply_ic_control(
+                dev=dev_on, rule=rule, ctrl=ctrl_long_on, raw_temp_c=16.5, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_cold["action"], "none")
+
+            # Inside corridor (17.8 >= 17.5) -> shuts off by max_on_minutes
+            res_corr = automation.evaluate_and_apply_ic_control(
+                dev=dev_on, rule=rule, ctrl=ctrl_long_on, raw_temp_c=17.8, now_utc=now_utc, in_window=True
+            )
+            self.assertEqual(res_corr["action"], "off")
+            self.assertEqual(res_corr["reason"], "max_on_cycle_off")
+
+    def test_pwa_manifest_and_empty_devices_guard(self) -> None:
+        m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
+        self.assertEqual(m_res["statusCode"], 200)
+        manifest = json.loads(m_res["body"])
+        self.assertEqual(manifest["start_url"], "/settings?tab=control")
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-empty", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", side_effect=AssertionError("Should not query rules")),
+            patch.object(yandex_oauth, "load_ic_control_state", side_effect=AssertionError("Should not query ctrl")),
+            patch.object(yandex_oauth, "load_ic_telemetry_bounds", side_effect=AssertionError("Should not query bounds")),
+        ):
+            for tab in ("control", "params", "history"):
+                res = yandex_oauth.handle_settings({
+                    "httpMethod": "GET",
+                    "headers": headers,
+                    "queryStringParameters": {"tab": tab},
+                })
+                self.assertEqual(res["statusCode"], 200)
+                self.assertIn("Устройства ещё не привязаны", res["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1230Z-2e8a4b19 | tests/test_smoke.py | verify calibration temp_offset step 0.1 C and full YQL schema validation
+# BUILD_END: bld-20261211T0735Z-4a8e2c11 | tests/test_smoke.py | test max_on corridor gate, passive outside window, PWA control tab, and interval selector
