@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | src/automation.py
+# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -519,7 +519,30 @@ def evaluate_and_apply_ic_control(
             res["retry"] = True
             return res
 
+    phase_start_dt = _parse_utc_dt(after.get("window_reset_at")) or _parse_utc_dt(dev.get("last_command_at"))
+    phase_elapsed_min: float | None = None
+    if phase_start_dt is not None:
+        elapsed = (now_utc - phase_start_dt).total_seconds() / 60.0
+        if elapsed >= 0.0:
+            phase_elapsed_min = elapsed
+
     if t_eff is None:
+        if assumed_is_on and max_on_min > 0 and phase_elapsed_min is not None and phase_elapsed_min >= max_on_min:
+            res = _send_and_commit(False, "HOLD_OFF", "no_temp_max_on_off", start_hold=True)
+            append_log(
+                uid,
+                "ic_no_temp_max_on_off",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "season_mode": season_mode,
+                    "phase_elapsed_min": round(phase_elapsed_min, 1),
+                    "max_on_minutes": max_on_min,
+                    "ok": res.get("ok"),
+                },
+                level="warn",
+            )
+            return res
         _commit_ctrl_if_needed()
         return {
             "action": "none",
@@ -576,13 +599,7 @@ def evaluate_and_apply_ic_control(
             "t_eff": t_eff,
         }
 
-    # 7. Длительность текущей фазы ON/OFF и сглаженный OLS-тренд
-    phase_start_dt = _parse_utc_dt(after.get("window_reset_at")) or _parse_utc_dt(dev.get("last_command_at"))
-    phase_elapsed_min: float | None = None
-    if phase_start_dt is not None:
-        elapsed = (now_utc - phase_start_dt).total_seconds() / 60.0
-        if elapsed >= 0.0:
-            phase_elapsed_min = elapsed
+    # 7. Сглаженный OLS-тренд (длительность фазы вычислена выше)
 
     low_thr = round(target_temp - hyst, 2)
     high_thr = round(target_temp + hyst, 2)
@@ -859,4 +876,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261212T0935Z-7f3a9d21 | src/automation.py | add remote ac status mismatch check, active command retry, and unconfirmed active fallback
+# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/automation.py | add max_on_minutes failsafe when temperature reading is missing or stale

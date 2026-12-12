@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1136Z-8c2e4a10 | src/config.py
+# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -28,6 +28,7 @@ TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
 TELEMETRY_HEARTBEAT_SEC = int(os.environ.get("TELEMETRY_HEARTBEAT_SEC", "300"))
 TELEMETRY_TEMP_DEADBAND_C = float(os.environ.get("TELEMETRY_TEMP_DEADBAND_C", "0.2"))
 TELEMETRY_HUM_DEADBAND_PCT = float(os.environ.get("TELEMETRY_HUM_DEADBAND_PCT", "3.0"))
+SENSOR_MAX_AGE_SEC = int(os.environ.get("SENSOR_MAX_AGE_SEC", "1200"))
 
 TZ_NAME = os.environ.get("TZ_NAME", "Europe/Podgorica").strip() or "Europe/Podgorica"
 SUPPORTED_TIMEZONES = (
@@ -49,4 +50,4 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
 
 
 TZ = resolve_timezone(TZ_NAME)
-# BUILD_END: bld-20261208T1136Z-8c2e4a10 | src/config.py | set TELEMETRY_TTL_DAYS default to 7 and add telemetry write thresholds
+# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/config.py | add SENSOR_MAX_AGE_SEC threshold for hub sensor staleness check

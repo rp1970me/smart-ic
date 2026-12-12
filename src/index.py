@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | src/index.py
+# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/index.py
 import json
 import math
 import re
@@ -237,7 +237,7 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             continue
 
         if sensor_id not in hub_cache:
-            hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid)
+            hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid, now_utc=now_utc)
 
         reading = hub_cache[sensor_id]
         temp_c = reading.get("temperature_c")
@@ -510,4 +510,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261212T0935Z-7f3a9d21 | src/index.py | poll virtual IR AC remote status in cron and pass remote_is_on
+# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/index.py | pass now_utc to fetch_tuya_hub_climate for sensor freshness check

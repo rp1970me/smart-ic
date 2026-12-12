@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | tests/test_smoke.py
+# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1186,6 +1186,96 @@ class SmokeDualFailsafeTest(unittest.TestCase):
             self.assertEqual(res_cut["reason"], "emergency_cutoff_unconfirmed")
 
 
+    def test_hub_climate_staleness_offline_and_warn_logging(self) -> None:
+        now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+        stale_ms = int((now - timedelta(minutes=30)).timestamp() * 1000)
+        fresh_ms = int((now - timedelta(minutes=2)).timestamp() * 1000)
+        warns: list[tuple[str, str]] = []
+
+        def fake_log(uid, ev, details=None, level="info"):
+            if level == "warn":
+                warns.append((ev, str(uid)))
+
+        with (
+            patch.object(tuya_client, "tuya_request", return_value={"success": True, "result": [{"code": "temp_current", "value": 205, "time": fresh_ms}]}),
+            patch.object(tuya_client, "append_log", side_effect=fake_log),
+        ):
+            r_fresh = tuya_client.fetch_tuya_hub_climate("hub-1", user_id="u1", now_utc=now, max_age_sec=1200)
+            self.assertTrue(r_fresh["ok"])
+            self.assertFalse(r_fresh["is_stale"])
+            self.assertEqual(r_fresh["temperature_c"], 20.5)
+            self.assertEqual(warns, [])
+
+        with (
+            patch.object(tuya_client, "tuya_request", return_value={"success": True, "result": [{"code": "temp_current", "value": 205, "time": stale_ms}]}),
+            patch.object(tuya_client, "_fetch_device_detail", return_value={"is_online": True}),
+            patch.object(tuya_client, "append_log", side_effect=fake_log),
+        ):
+            r_stale = tuya_client.fetch_tuya_hub_climate("hub-1", user_id="u1", now_utc=now, max_age_sec=1200)
+            self.assertFalse(r_stale["ok"])
+            self.assertTrue(r_stale["is_stale"])
+            self.assertIsNone(r_stale["temperature_c"])
+            self.assertEqual(warns[-1][0], "tuya_hub_sensor_stale")
+
+        with (
+            patch.object(tuya_client, "tuya_request", return_value={"success": True, "result": [{"code": "temp_current", "value": 205}]}),
+            patch.object(tuya_client, "_fetch_device_detail", return_value={"is_online": False}),
+            patch.object(tuya_client, "append_log", side_effect=fake_log),
+        ):
+            r_off = tuya_client.fetch_tuya_hub_climate("hub-1", user_id="u1", now_utc=now, max_age_sec=1200)
+            self.assertFalse(r_off["ok"])
+            self.assertIs(r_off["is_online"], False)
+            self.assertIsNone(r_off["temperature_c"])
+            self.assertEqual(warns[-1][0], "tuya_hub_offline")
+
+        with (
+            patch.object(tuya_client, "tuya_request", return_value={"success": False, "code": 1106, "msg": "perm"}),
+            patch.object(tuya_client, "append_log", side_effect=fake_log),
+        ):
+            r_err = tuya_client.fetch_ir_ac_status("hub-1", "rem-1", user_id="u1")
+            self.assertFalse(r_err["ok"])
+            self.assertEqual(warns[-1][0], "tuya_v2_ir_ac_status_error")
+
+    def test_no_temp_reading_triggers_max_on_off_failsafe(self) -> None:
+        now = datetime(2026, 12, 12, 10, 0, tzinfo=timezone.utc)
+        dev = {
+            "user_id": "ic-u1",
+            "device_id": "dev-1",
+            "device_name": "Living",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": True,
+            "season_mode": "winter",
+            "target_temp_c": 20.0,
+            "vacation_mode": False,
+            "last_command_at": (now - timedelta(minutes=95)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        rule = {"auto_enabled": True, "max_on_minutes": 90, "min_hold_minutes": 15}
+        ctrl = {"fsm_state": "ACTIVE_ON", "window_reset_at": (now - timedelta(minutes=95)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        sent: list[bool] = []
+        logs: list[str] = []
+
+        with (
+            patch.object(automation, "send_ir_ac_power", side_effect=lambda *a, **kw: sent.append(bool(kw["turn_on"])) or {"ok": True}),
+            patch.object(automation, "update_ic_device_power"),
+            patch.object(automation, "upsert_ic_control_state"),
+            patch.object(automation, "append_log", side_effect=lambda u, ev, *a, **kw: logs.append(ev)),
+        ):
+            res = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl,
+                raw_temp_c=None,
+                now_utc=now,
+                in_window=True,
+                now_local=now,
+                remote_is_on=True,
+            )
+            self.assertEqual(res["action"], "off")
+            self.assertEqual(res["reason"], "no_temp_max_on_off")
+            self.assertEqual(sent, [False])
+            self.assertIn("ic_no_temp_max_on_off", logs)
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261212T0935Z-7f3a9d21 | tests/test_smoke.py | add SmokeDualFailsafeTest for virtual remote polling, active retry, and unconfirmed fallback
+# BUILD_END: bld-20261212T1040Z-3e8b5c14 | tests/test_smoke.py | add tests for hub staleness/offline warn logging and no-temp max_on_minutes failsafe
