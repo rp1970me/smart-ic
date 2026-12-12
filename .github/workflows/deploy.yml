@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1120Z-5e8a3d14 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261212T1125Z-4f7c2a91 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
@@ -19,12 +19,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Validate Python syntax
-        run: |
-          if ls src/*.py >/dev/null 2>&1; then
-            python3 -m py_compile src/*.py
-          else
-            echo "No Python files in src/ yet, skipping py_compile."
-          fi
+        run: python3 -m py_compile src/*.py
 
       - name: Check deployment secrets
         id: check_secrets
@@ -38,6 +33,46 @@ jobs:
           else
             echo "ready=true" >> $GITHUB_OUTPUT
           fi
+
+      - name: Cache Python dependencies
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py312-${{ hashFiles('src/requirements.txt') }}
+
+      - name: Build deployment package
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          rm -rf build_src deploy-package.zip
+          cp -r src build_src
+          if [ -f src/requirements.txt ]; then
+            python3 -m pip install \
+              --platform manylinux2014_x86_64 \
+              --python-version 3.12 \
+              --implementation cp \
+              --only-binary=:all: \
+              --upgrade \
+              --target build_src \
+              -r src/requirements.txt
+            rm -f build_src/requirements.txt
+          fi
+          python3 - << 'EOF'
+          import os, shutil, zipfile
+          from pathlib import Path
+
+          root = Path("build_src")
+          for p in root.rglob("__pycache__"):
+              shutil.rmtree(p, ignore_errors=True)
+
+          with zipfile.ZipFile("deploy-package.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              for dirpath, _, filenames in os.walk(root):
+                  for fn in sorted(filenames):
+                      full = Path(dirpath) / fn
+                      rel = full.relative_to(root).as_posix()
+                      zf.write(full, rel)
+          print("Package size (bytes):", Path("deploy-package.zip").stat().st_size)
+          EOF
 
       - name: Cache Yandex Cloud CLI
         id: cache-yc
@@ -79,7 +114,8 @@ jobs:
             --format json > versions.json
 
           python3 - << 'EOF'
-          import json, subprocess, os
+          import json, os, subprocess, urllib.request
+          from pathlib import Path
 
           with open("versions.json", encoding="utf-8") as f:
               versions = json.load(f)
@@ -106,6 +142,40 @@ jobs:
           mem_mb = f"{max(128, mem_bytes // (1024 * 1024))}m"
           timeout = prev.get("execution_timeout") or "30s"
 
+          pkg_bucket = "prana-co2-config-logs"
+          mount_args = []
+          for m in (prev.get("mounts") or []):
+              if not isinstance(m, dict):
+                  continue
+              os_m = m.get("object_storage") or m.get("objectStorage")
+              if isinstance(os_m, dict) and os_m.get("bucket_id"):
+                  b_id = os_m["bucket_id"]
+                  pkg_bucket = b_id
+                  mount_point = m.get("mount_point") or m.get("mountPoint") or "s3"
+                  mode = str(m.get("mode", "READ_WRITE")).upper()
+                  mode_flag = "rw" if "WRITE" in mode or mode == "RW" else "ro"
+                  mount_args.extend([
+                      "--mount",
+                      f"type=object-storage,mount-point={mount_point},bucket={b_id},mode={mode_flag}",
+                  ])
+
+          obj_key = "deploy-packages/smart-ic-latest.zip"
+          iam_token = subprocess.check_output(["yc", "iam", "create-token"], text=True).strip()
+          pkg_bytes = Path("deploy-package.zip").read_bytes()
+          upload_url = f"https://storage.yandexcloud.net/{pkg_bucket}/{obj_key}"
+          req = urllib.request.Request(
+              upload_url,
+              data=pkg_bytes,
+              method="PUT",
+              headers={
+                  "X-YaCloud-SubjectToken": iam_token,
+                  "Content-Type": "application/zip",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=120) as resp:
+              if resp.status not in (200, 201, 204):
+                  raise RuntimeError(f"Failed to upload package: HTTP {resp.status}")
+
           cmd = [
               "yc", "serverless", "function", "version", "create",
               "--function-id", func_id,
@@ -114,27 +184,19 @@ jobs:
               "--memory", mem_mb,
               "--execution-timeout", timeout,
               "--service-account-id", sa_id,
-              "--source-path", "./src",
+              "--package-bucket-name", pkg_bucket,
+              "--package-object-name", obj_key,
           ]
 
           if isinstance(env_dict, dict) and env_dict:
               env_str = ",".join(f"{k}={v}" for k, v in env_dict.items())
               cmd.extend(["--environment", env_str])
 
-          for m in (prev.get("mounts") or []):
-              if not isinstance(m, dict):
-                  continue
-              os_m = m.get("object_storage") or m.get("objectStorage")
-              if isinstance(os_m, dict) and os_m.get("bucket_id"):
-                  mount_point = m.get("mount_point") or m.get("mountPoint") or "s3"
-                  mode = str(m.get("mode", "READ_WRITE")).upper()
-                  mode_flag = "rw" if "WRITE" in mode or mode == "RW" else "ro"
-                  cmd.extend([
-                      "--mount",
-                      f"type=object-storage,mount-point={mount_point},bucket={os_m['bucket_id']},mode={mode_flag}",
-                  ])
+          cmd.extend(mount_args)
 
-          subprocess.run(cmd, check=True)
+          res = subprocess.run(cmd, check=False)
+          if res.returncode != 0:
+              raise SystemExit(res.returncode)
           EOF
-          rm -f versions.json
-# BUILD_END: bld-20261210T1120Z-5e8a3d14 | .github/workflows/deploy.yml | cache Yandex Cloud CLI via actions/cache@v4
+          rm -rf versions.json deploy-package.zip build_src
+# BUILD_END: bld-20261212T1125Z-4f7c2a91 | .github/workflows/deploy.yml | preinstall requirements in GitHub Actions and deploy via Object Storage package

@@ -1,26 +1,15 @@
-# FILE_BUILD: bld-20261207T1200Z-a1c4e910 | .gitignore
-# Python
+# FILE_BUILD: bld-20261212T1125Z-4f7c2a91 | .gitignore
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
 .venv/
 venv/
-*.egg-info/
-
-# Local dumps & artifacts
-dumps/
-dist/
-*.zip
-
-# Secrets & local configs
 .env
-.env.*
 sa-key.json
-*credentials*.json
-
-# OS / IDE
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-# BUILD_END: bld-20261207T1200Z-a1c4e910 | .gitignore | initial repo ignore rules
+versions.json
+build_src/
+deploy-package.zip
+dumps/
+*.log
+# BUILD_END: bld-20261212T1125Z-4f7c2a91 | .gitignore | ignore dumps/ and build_src/ artifacts
