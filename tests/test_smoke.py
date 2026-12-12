@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | tests/test_smoke.py
+# FILE_BUILD: bld-20261212T1110Z-8e2f4b19 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1276,6 +1276,97 @@ class SmokeDualFailsafeTest(unittest.TestCase):
             self.assertIn("ic_no_temp_max_on_off", logs)
 
 
+
+    def test_pwa_ico_icon_and_install_ui(self) -> None:
+        import base64
+        m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
+        self.assertEqual(m_res["statusCode"], 200)
+        manifest = json.loads(m_res["body"])
+        self.assertEqual(manifest["icons"][0]["src"], "/settings?icon=ico")
+        self.assertEqual(manifest["icons"][0]["type"], "image/x-icon")
+
+        for icon_param in ("ico", "192"):
+            i_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"icon": icon_param}})
+            self.assertEqual(i_res["statusCode"], 200)
+            self.assertEqual(i_res["headers"]["Content-Type"], "image/x-icon")
+            self.assertTrue(i_res.get("isBase64Encoded"))
+            raw = base64.b64decode(i_res["body"])
+            self.assertTrue(raw.startswith(b"\x00\x00\x01\x00"))
+
+        page_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {}})
+        self.assertEqual(page_res["statusCode"], 200)
+        self.assertIn('id="pwaInstallBtn"', page_res["body"])
+        self.assertIn("beforeinstallprompt", page_res["body"])
+        self.assertIn('id="pwaIosHint"', page_res["body"])
+        self.assertIn('/settings?icon=ico', page_res["body"])
+
+    def test_retry_backoff_and_logging(self) -> None:
+        self.assertEqual(automation._compute_retry_backoff_minutes(1, 5, 60), 5)
+        self.assertEqual(automation._compute_retry_backoff_minutes(2, 5, 60), 10)
+        self.assertEqual(automation._compute_retry_backoff_minutes(3, 5, 60), 20)
+        self.assertEqual(automation._compute_retry_backoff_minutes(5, 5, 60), 60)
+
+        now_utc = datetime(2026, 12, 12, 2, 0, 0, tzinfo=timezone.utc)
+        dev = {
+            "user_id": "ic-u1",
+            "device_id": "dev-bed",
+            "device_name": "Спальня",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": False,
+            "vacation_mode": False,
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+        }
+        rule = {
+            "auto_enabled": True,
+            "predictive_enabled": True,
+            "hysteresis_c": 0.5,
+            "overshoot_margin_c": 2.0,
+            "temp_offset_winter_c": 0.0,
+            "min_hold_minutes": 20,
+            "startup_delay_minutes": 5,
+            "min_points": 5,
+            "smooth_points": 3,
+            "min_slope_c_h": 0.15,
+            "gradient_check_min_delta_c": 0.1,
+            "max_retry_count": 3,
+        }
+        logs = []
+        captured = []
+        with (
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": False, "code": 504, "msg": "timeout"}),
+            patch.object(automation, "upsert_ic_control_state", side_effect=lambda u, d, s, **kw: captured.append(dict(s)) or True),
+            patch.object(automation, "append_log", side_effect=lambda u, ev, det, level="info": logs.append((ev, det, level))),
+        ):
+            res_fail = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl={"fsm_state": "IDLE_OFF", "retry_count": 1, "last_reason": ""},
+                raw_temp_c=17.5,
+                now_utc=now_utc,
+                in_window=True,
+                remote_is_on=False,
+            )
+            self.assertEqual(res_fail["action"], "error")
+            self.assertEqual(captured[-1]["retry_count"], 2)
+            self.assertEqual(captured[-1]["hold_until"], "2026-12-12T02:10:00Z")
+            self.assertEqual(captured[-1]["last_reason"], "command_send_failed_backoff")
+            self.assertTrue(any(ev == "ic_retry_backoff_applied" and det["backoff_minutes"] == 10 and lvl == "warn" for ev, det, lvl in logs))
+
+            # Next tick 2 minutes later -> stays in backoff hold without sending
+            with patch.object(automation, "send_ir_ac_power", side_effect=AssertionError("Must wait during backoff")):
+                res_wait = automation.evaluate_and_apply_ic_control(
+                    dev=dev,
+                    rule=rule,
+                    ctrl=captured[-1],
+                    raw_temp_c=17.5,
+                    now_utc=now_utc + timedelta(minutes=2),
+                    in_window=True,
+                    remote_is_on=True,
+                )
+                self.assertEqual(res_wait["action"], "none")
+                self.assertEqual(res_wait["reason"], "command_send_failed_backoff")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261212T1040Z-3e8b5c14 | tests/test_smoke.py | add tests for hub staleness/offline warn logging and no-temp max_on_minutes failsafe
+# BUILD_END: bld-20261212T1110Z-8e2f4b19 | tests/test_smoke.py | test .ico PWA icon, install UI, and retry backoff with logging

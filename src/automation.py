@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/automation.py
+# FILE_BUILD: bld-20261212T1110Z-8e2f4b19 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -196,6 +196,13 @@ def _check_command_reaction(
 
 
 
+def _compute_retry_backoff_minutes(retry_attempt: int, base_minutes: int, max_minutes: int = 60) -> int:
+    attempt = max(1, int(retry_attempt))
+    base = max(1, int(base_minutes))
+    cap = max(base, int(max_minutes))
+    return min(cap, base * (2 ** (attempt - 1)))
+
+
 def _in_window_close_grace(now_local: datetime, window_end: str, grace_minutes: int) -> bool:
     end_norm = normalize_hhmm(window_end)
     if not end_norm or int(grace_minutes) <= 0:
@@ -316,6 +323,13 @@ def evaluate_and_apply_ic_control(
                 "t_eff": t_eff,
             }
 
+        cur_fail_retry = max(0, _safe_int(after.get("retry_count"), 0))
+        next_fail_retry = min(max(1, max_retry), cur_fail_retry + 1)
+        backoff_min = _compute_retry_backoff_minutes(next_fail_retry, base_minutes=min(5, min_hold_min), max_minutes=60)
+        hold_until_iso = _to_iso_or_none(now_utc + timedelta(minutes=backoff_min))
+        after["retry_count"] = next_fail_retry
+        after["hold_until"] = hold_until_iso
+        after["last_reason"] = "command_send_failed_backoff"
         append_log(
             uid,
             "ic_control_command_failed",
@@ -326,6 +340,22 @@ def evaluate_and_apply_ic_control(
                 "reason": reason,
                 "code": ir_res.get("code"),
                 "msg": ir_res.get("msg"),
+                "retry_count": next_fail_retry,
+                "backoff_minutes": backoff_min,
+                "hold_until": hold_until_iso,
+            },
+            level="warn",
+        )
+        append_log(
+            uid,
+            "ic_retry_backoff_applied",
+            {
+                "device_id": dev_id,
+                "device_name": dev_name,
+                "source": "command_failed",
+                "retry_count": next_fail_retry,
+                "backoff_minutes": backoff_min,
+                "hold_until": hold_until_iso,
             },
             level="warn",
         )
@@ -414,23 +444,46 @@ def evaluate_and_apply_ic_control(
             "t_eff": t_eff,
         }
 
+    hold_until_dt = _parse_utc_dt(after.get("hold_until"))
+    hold_active = hold_until_dt is not None and now_utc < hold_until_dt
+    prev_reason = str(before.get("last_reason") or "")
+    backoff_waiting = hold_active and (
+        prev_reason == "command_send_failed_backoff" or prev_reason.startswith("remote_status_mismatch_")
+    )
+
     # 3a. Сверка с фактическим состоянием виртуального пульта в Tuya (защита от потери команды облаком/хабом)
-    if (remote_is_on is not None) and (remote_is_on != assumed_is_on):
+    if (not backoff_waiting) and (remote_is_on is not None) and (remote_is_on != assumed_is_on):
         cur_retry = max(0, _safe_int(after.get("retry_count"), 0))
         if cur_retry < max_retry:
             next_retry = cur_retry + 1
             target_turn_on = assumed_is_on
             target_fsm = "ACTIVE_HOLD_ON" if target_turn_on else "HOLD_OFF"
             reason = "remote_status_mismatch_on" if target_turn_on else "remote_status_mismatch_off"
+            backoff_min = _compute_retry_backoff_minutes(next_retry, base_minutes=5, max_minutes=60)
             after["command_mismatch"] = True
             res = _send_and_commit(
                 target_turn_on,
                 target_fsm,
                 reason,
                 start_hold=True,
+                hold_minutes_override=backoff_min,
                 retry_count_override=next_retry,
                 preserve_mismatch=True,
             )
+            if res.get("ok") and next_retry >= 2:
+                append_log(
+                    uid,
+                    "ic_retry_backoff_applied",
+                    {
+                        "device_id": dev_id,
+                        "device_name": dev_name,
+                        "source": "remote_status_mismatch",
+                        "retry_count": next_retry,
+                        "backoff_minutes": backoff_min,
+                        "hold_until": after.get("hold_until"),
+                    },
+                    level="warn",
+                )
             append_log(
                 uid,
                 "ic_remote_status_mismatch",
@@ -449,9 +502,6 @@ def evaluate_and_apply_ic_control(
             res["remote_mismatch"] = True
             return res
         after["command_mismatch"] = True
-
-    hold_until_dt = _parse_utc_dt(after.get("hold_until"))
-    hold_active = hold_until_dt is not None and now_utc < hold_until_dt
 
     # 4. Проверка отсутствия реакции по завершении hold_until (один раз за цикл удержания) + активный retry
     mismatch_detected = False
@@ -492,14 +542,31 @@ def evaluate_and_apply_ic_control(
             target_turn_on = assumed_is_on
             target_fsm = "ACTIVE_HOLD_ON" if target_turn_on else "HOLD_OFF"
             reason = f"retry_{mismatch_reason_val}" if mismatch_reason_val else "retry_no_reaction"
+            base_hold = (min_hold_min + startup_delay_min) if target_turn_on else min_hold_min
+            backoff_min = _compute_retry_backoff_minutes(next_retry, base_minutes=base_hold, max_minutes=60)
             res = _send_and_commit(
                 target_turn_on,
                 target_fsm,
                 reason,
                 start_hold=True,
+                hold_minutes_override=backoff_min,
                 retry_count_override=next_retry,
                 preserve_mismatch=True,
             )
+            if res.get("ok") and next_retry >= 2:
+                append_log(
+                    uid,
+                    "ic_retry_backoff_applied",
+                    {
+                        "device_id": dev_id,
+                        "device_name": dev_name,
+                        "source": "command_no_reaction",
+                        "retry_count": next_retry,
+                        "backoff_minutes": backoff_min,
+                        "hold_until": after.get("hold_until"),
+                    },
+                    level="warn",
+                )
             append_log(
                 uid,
                 "ic_command_retry",
@@ -588,14 +655,14 @@ def evaluate_and_apply_ic_control(
             after["fsm_state"] = "ACTIVE_HOLD_ON"
         elif after["fsm_state"] != "CUTOFF_HOLD_OFF":
             after["fsm_state"] = "HOLD_OFF"
-        after["last_reason"] = "hold_active"
+        after["last_reason"] = "command_send_failed_backoff" if prev_reason == "command_send_failed_backoff" else "hold_active"
         _commit_ctrl_if_needed()
         return {
             "action": "none",
             "ok": True,
             "assumed_is_on": assumed_is_on,
             "fsm_state": after["fsm_state"],
-            "reason": "hold_active",
+            "reason": after["last_reason"],
             "t_eff": t_eff,
         }
 
@@ -876,4 +943,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/automation.py | add max_on_minutes failsafe when temperature reading is missing or stale
+# BUILD_END: bld-20261212T1110Z-8e2f4b19 | src/automation.py | add retry backoff with warn logging on failed commands and retries

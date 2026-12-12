@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0950Z-5c4d8a19 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261212T1110Z-8e2f4b19 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -9,6 +9,7 @@ import os
 import time
 import urllib.parse
 from datetime import date, datetime, time as dt_time, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -172,7 +173,9 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="smart-ic">
 <link rel="manifest" href="/settings?manifest=1">
-<link rel="icon" type="image/svg+xml" href="/settings?icon=192">
+<link rel="icon" type="image/x-icon" href="/settings?icon=ico">
+<link rel="shortcut icon" type="image/x-icon" href="/settings?icon=ico">
+<link rel="apple-touch-icon" href="/settings?icon=ico">
 <title>{html.escape(title)}</title>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
@@ -229,11 +232,47 @@ button:disabled{{opacity:0.48;cursor:not-allowed}}
 .toast.err{{background:#ffebe9;color:#a40e26;border-color:#ff8182}}
 .toast.hide{{opacity:0;transform:translateY(-8px);pointer-events:none}}
 .toast-close{{margin:0;padding:0 4px;width:auto;background:transparent;color:inherit;font-size:16px;line-height:1;font-weight:700;cursor:pointer;border:0;flex-shrink:0}}
+.pwa-bar{{display:none;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid #bfdbfe;border-radius:10px;background:#eff6ff;font-size:12.5px;color:#1e3a8a}}
+.pwa-bar.show{{display:flex}}
+.pwa-btn{{margin:0;width:auto;padding:6px 12px;font-size:12.5px;border-radius:7px;background:#1f6feb;color:#fff;flex-shrink:0}}
+.pwa-close{{margin:0;width:auto;padding:2px 6px;background:transparent;color:#1e3a8a;font-size:15px;line-height:1;border:0}}
 </style>
 </head>
-<body><div class="card">{body_html}</div>
+<body><div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить smart-ic как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
 <script>
 if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
+(function(){{
+  var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
+  if(isStandalone)return;
+  var wrap=document.getElementById('pwaInstallWrap');
+  var btn=document.getElementById('pwaInstallBtn');
+  var iosHint=document.getElementById('pwaIosHint');
+  var iosClose=document.getElementById('pwaIosClose');
+  var deferredPrompt=null;
+  window.addEventListener('beforeinstallprompt',function(e){{
+    e.preventDefault();
+    deferredPrompt=e;
+    if(wrap)wrap.classList.add('show');
+    if(iosHint)iosHint.classList.remove('show');
+  }});
+  if(btn){{
+    btn.addEventListener('click',function(){{
+      if(!deferredPrompt)return;
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(function(){{deferredPrompt=null;if(wrap)wrap.classList.remove('show');}}).catch(function(){{}});
+    }});
+  }}
+  var isIos=/iphone|ipad|ipod/i.test(navigator.userAgent||'');
+  var dismissed=false;
+  try{{dismissed=localStorage.getItem('smart_ic_pwa_ios_dismissed')==='1';}}catch(_e){{}}
+  if(isIos&&!dismissed&&iosHint){{iosHint.classList.add('show');}}
+  if(iosClose&&iosHint){{
+    iosClose.addEventListener('click',function(){{
+      iosHint.classList.remove('show');
+      try{{localStorage.setItem('smart_ic_pwa_ios_dismissed','1');}}catch(_e){{}}
+    }});
+  }}
+}})();
 document.querySelectorAll('.toast').forEach(function(t){{
   var closeBtn=t.querySelector('.toast-close');
   function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(t.parentNode)t.parentNode.style.display='none';}},320);}}
@@ -1273,6 +1312,13 @@ def _extract_uya_action_error(res: dict[str, Any] | None) -> tuple[bool, str]:
     return True, ""
 
 
+def _load_ico_bytes() -> bytes:
+    ico_path = Path(__file__).resolve().parent / "assets" / "smart-ic.ico"
+    if ico_path.is_file():
+        return ico_path.read_bytes()
+    return b""
+
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     q_params = _query_params(event)
     if q_params.get("manifest") == "1":
@@ -1284,26 +1330,43 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             "display": "standalone",
             "background_color": "#f7f8fa",
             "theme_color": "#1f6feb",
-            "icons": [{"src": "/settings?icon=192", "sizes": "192x192", "type": "image/svg+xml", "purpose": "any"}],
+            "icons": [
+                {
+                    "src": "/settings?icon=ico",
+                    "sizes": "16x16 32x32 48x48 64x64 128x128 192x192 256x256",
+                    "type": "image/x-icon",
+                    "purpose": "any",
+                }
+            ],
         }
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "application/manifest+json; charset=utf-8"},
             "body": json.dumps(manifest, ensure_ascii=False),
         }
-    if q_params.get("icon") == "192":
-        svg_icon = (
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">'
-            '<rect width="192" height="192" rx="40" fill="#1f6feb"/>'
-            '<text x="96" y="114" text-anchor="middle" font-family="sans-serif" font-size="68" font-weight="700" fill="#ffffff">IC</text>'
-            '</svg>'
-        )
-        return {"statusCode": 200, "headers": {"Content-Type": "image/svg+xml; charset=utf-8"}, "body": svg_icon}
+    if q_params.get("icon") in ("ico", "192", "512", "180"):
+        ico_bytes = _load_ico_bytes()
+        if not ico_bytes:
+            return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "icon_not_found"}
+        return {
+            "statusCode": 200,
+            "headers": {
+                "Content-Type": "image/x-icon",
+                "Cache-Control": "public, max-age=86400",
+            },
+            "body": base64.b64encode(ico_bytes).decode("ascii"),
+            "isBase64Encoded": True,
+        }
     if q_params.get("sw") == "1":
+        sw_js = (
+            "self.addEventListener('install', function(){self.skipWaiting();});"
+            "self.addEventListener('activate', function(e){e.waitUntil(self.clients.claim());});"
+            "self.addEventListener('fetch', function(){});"
+        )
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "application/javascript; charset=utf-8"},
-            "body": "self.addEventListener('fetch', function(){});",
+            "body": sw_js,
         }
 
     method = str(event.get("httpMethod") or "GET").upper()
@@ -1559,4 +1622,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261211T0950Z-5c4d8a19 | src/yandex_oauth.py | fixed top toast notifications with error diagnostics
+# BUILD_END: bld-20261212T1110Z-8e2f4b19 | src/yandex_oauth.py | serve .ico PWA icon and add PWA install UI in /settings
