@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0950Z-5c4d8a19 | tests/test_smoke.py
+# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -15,7 +15,8 @@ SRC_DIR = ROOT_DIR / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-import automation  # noqa: E402
+import automation
+import tuya_client  # noqa: E402
 import config  # noqa: E402
 import index  # noqa: E402
 import storage  # noqa: E402
@@ -996,6 +997,195 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertIn('class="toast ok" data-toast-kind="ok"', r_ok["body"])
             self.assertIn("Команда выполнена.", r_ok["body"])
 
+
+
+class SmokeDualFailsafeTest(unittest.TestCase):
+    def test_fetch_ir_ac_status_parses_string_power(self) -> None:
+        with patch.object(tuya_client, "tuya_request", return_value={"success": True, "result": {"power": "0", "temp": "26"}}):
+            res_off = tuya_client.fetch_ir_ac_status("hub-1", "rem-1", user_id="ic-u1")
+        self.assertTrue(res_off["ok"])
+        self.assertIs(res_off["is_on"], False)
+
+        with patch.object(tuya_client, "tuya_request", return_value={"success": True, "result": {"power": "1"}}):
+            res_on = tuya_client.fetch_ir_ac_status("hub-1", "rem-1", user_id="ic-u1")
+        self.assertTrue(res_on["ok"])
+        self.assertIs(res_on["is_on"], True)
+
+        with patch.object(tuya_client, "tuya_request", return_value={"success": False, "code": 500, "msg": "err"}):
+            res_err = tuya_client.fetch_ir_ac_status("hub-1", "rem-1", user_id="ic-u1")
+        self.assertFalse(res_err["ok"])
+        self.assertIsNone(res_err["is_on"])
+
+    def test_remote_status_mismatch_triggers_immediate_off_and_respects_retry_limit(self) -> None:
+        now_utc = datetime(2026, 12, 12, 1, 6, 0, tzinfo=timezone.utc)
+        dev = {
+            "user_id": "ic-u1",
+            "device_id": "dev-bed",
+            "device_name": "Спальня",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": False,
+            "vacation_mode": False,
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+        }
+        rule = {
+            "auto_enabled": True,
+            "predictive_enabled": True,
+            "hysteresis_c": 0.5,
+            "overshoot_margin_c": 2.0,
+            "temp_offset_winter_c": 0.4,
+            "min_hold_minutes": 20,
+            "startup_delay_minutes": 5,
+            "max_retry_count": 3,
+        }
+        ctrl_hold = {
+            "fsm_state": "HOLD_OFF",
+            "hold_until": "2026-12-12T01:25:00Z",
+            "hold_started_at": "2026-12-12T01:05:00Z",
+            "hold_start_temp_c": 18.8,
+            "retry_count": 0,
+            "command_mismatch": False,
+        }
+        captured = []
+        with (
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}) as mock_send,
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", side_effect=lambda u, d, s, **kw: captured.append(dict(s)) or True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            res = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl_hold,
+                raw_temp_c=18.5,
+                now_utc=now_utc,
+                in_window=True,
+                remote_is_on=True,
+            )
+            self.assertEqual(res["action"], "off")
+            self.assertTrue(res.get("remote_mismatch"))
+            self.assertEqual(res["reason"], "remote_status_mismatch_off")
+            self.assertEqual(mock_send.call_count, 1)
+            self.assertEqual(captured[-1]["retry_count"], 1)
+            self.assertTrue(captured[-1]["command_mismatch"])
+
+            # At retry limit (3) -> do not spam again during hold
+            ctrl_maxed = {**ctrl_hold, "retry_count": 3}
+            res_limit = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl_maxed,
+                raw_temp_c=18.5,
+                now_utc=now_utc,
+                in_window=True,
+                remote_is_on=True,
+            )
+            self.assertEqual(res_limit["action"], "none")
+            self.assertEqual(res_limit["reason"], "hold_active")
+            self.assertEqual(mock_send.call_count, 1)
+
+    def test_no_reaction_triggers_active_retry_and_unconfirmed_fallback(self) -> None:
+        now_utc = datetime(2026, 12, 12, 1, 25, 35, tzinfo=timezone.utc)
+        dev = {
+            "user_id": "ic-u1",
+            "device_id": "dev-bed",
+            "device_name": "Спальня",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": False,
+            "vacation_mode": False,
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+        }
+        rule = {
+            "auto_enabled": True,
+            "predictive_enabled": True,
+            "hysteresis_c": 0.5,
+            "overshoot_margin_c": 2.0,
+            "temp_offset_winter_c": 0.0,
+            "min_hold_minutes": 20,
+            "startup_delay_minutes": 5,
+            "min_points": 5,
+            "smooth_points": 3,
+            "min_slope_c_h": 0.15,
+            "gradient_check_min_delta_c": 0.1,
+            "max_retry_count": 3,
+        }
+        ctrl_expired = {
+            "fsm_state": "HOLD_OFF",
+            "hold_until": "2026-12-12T01:25:25Z",
+            "hold_started_at": "2026-12-12T01:05:25Z",
+            "hold_start_temp_c": 18.8,
+            "retry_count": 0,
+            "command_mismatch": False,
+        }
+        captured = []
+        with (
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}) as mock_send,
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", side_effect=lambda u, d, s, **kw: captured.append(dict(s)) or True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            # 1) Hold expired and T rose from 18.8 to 19.1 -> immediate active retry OFF
+            res_retry = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl_expired,
+                raw_temp_c=19.1,
+                now_utc=now_utc,
+                in_window=True,
+                remote_is_on=False,
+            )
+            self.assertEqual(res_retry["action"], "off")
+            self.assertTrue(res_retry.get("retry"))
+            self.assertEqual(res_retry["reason"], "retry_winter_off_still_rising")
+            self.assertEqual(mock_send.call_count, 1)
+            self.assertEqual(captured[-1]["retry_count"], 1)
+            self.assertTrue(captured[-1]["command_mismatch"])
+
+        # 2) Fallback when assumed_is_on=False, no hold, T >= high_thr (19.0) and rising slope
+        pts_rising = [
+            (now_utc - timedelta(minutes=25), 18.8),
+            (now_utc - timedelta(minutes=20), 18.9),
+            (now_utc - timedelta(minutes=15), 19.0),
+            (now_utc - timedelta(minutes=10), 19.1),
+            (now_utc - timedelta(minutes=5), 19.2),
+        ]
+        ctrl_idle = {"fsm_state": "IDLE_OFF", "retry_count": 3, "command_mismatch": True}
+        with (
+            patch.object(automation, "load_recent_ic_temp_points", return_value=pts_rising),
+            patch.object(automation, "send_ir_ac_power", return_value={"ok": True}) as mock_send2,
+            patch.object(automation, "update_ic_device_power", return_value=True),
+            patch.object(automation, "upsert_ic_control_state", return_value=True),
+            patch.object(automation, "append_log", return_value=None),
+        ):
+            res_fb = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl_idle,
+                raw_temp_c=19.3,
+                now_utc=now_utc,
+                in_window=True,
+                remote_is_on=False,
+            )
+            self.assertEqual(res_fb["action"], "off")
+            self.assertEqual(res_fb["reason"], "unconfirmed_still_active_off")
+            self.assertEqual(mock_send2.call_count, 1)
+
+            # 3) Emergency cutoff when assumed_is_on=False and T >= cutoff (21.0)
+            res_cut = automation.evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl_idle,
+                raw_temp_c=21.1,
+                now_utc=now_utc,
+                in_window=True,
+                remote_is_on=False,
+            )
+            self.assertEqual(res_cut["action"], "off")
+            self.assertTrue(res_cut.get("cutoff"))
+            self.assertEqual(res_cut["reason"], "emergency_cutoff_unconfirmed")
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0950Z-5c4d8a19 | tests/test_smoke.py | test fixed top toast notifications and error diagnostics
+# BUILD_END: bld-20261212T0935Z-7f3a9d21 | tests/test_smoke.py | add SmokeDualFailsafeTest for virtual remote polling, active retry, and unconfirmed fallback

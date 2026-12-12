@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261209T1252Z-9a4e1c07 | src/tuya_client.py
+# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -460,4 +460,62 @@ def send_ir_ac_power(
         level="info" if ok else "warn",
     )
     return {"ok": ok, "code": code, "msg": msg, "payload": body}
-# BUILD_END: bld-20261209T1252Z-9a4e1c07 | src/tuya_client.py | use single /command power=1 for IR AC turn on and keep scenes/command power=0 for turn off
+def _parse_ir_ac_power(raw_power: Any) -> bool | None:
+    if raw_power is None:
+        return None
+    if isinstance(raw_power, bool):
+        return raw_power
+    if isinstance(raw_power, (int, float)):
+        if not math.isfinite(float(raw_power)):
+            return None
+        if float(raw_power) == 1.0:
+            return True
+        if float(raw_power) == 0.0:
+            return False
+        return None
+    s = str(raw_power).strip().lower()
+    if s in ("1", "true", "on"):
+        return True
+    if s in ("0", "false", "off"):
+        return False
+    return None
+
+
+def fetch_ir_ac_status(
+    hub_id: str,
+    remote_id: str,
+    user_id: str = "system",
+    timeout: float = 2.5,
+) -> dict[str, Any]:
+    clean_hub = str(hub_id or "").strip()
+    clean_remote = str(remote_id or "").strip()
+    if not clean_hub or not clean_remote:
+        return {"ok": False, "is_on": None, "code": None, "msg": "missing_ir_ids"}
+
+    path = (
+        f"/v2.0/infrareds/{urllib.parse.quote(clean_hub)}"
+        f"/remotes/{urllib.parse.quote(clean_remote)}/ac/status"
+    )
+    resp = tuya_request(path, method="GET", timeout=timeout)
+    ok = bool(isinstance(resp, dict) and resp.get("success"))
+    code = resp.get("code") if isinstance(resp, dict) else None
+    msg = resp.get("msg") if isinstance(resp, dict) else None
+    res = resp.get("result") if isinstance(resp, dict) else None
+    is_on = _parse_ir_ac_power(res.get("power")) if ok and isinstance(res, dict) else None
+
+    append_log(
+        user_id,
+        "tuya_v2_ir_ac_status_raw",
+        {
+            "hub_id": clean_hub,
+            "remote_id": clean_remote,
+            "ok": ok,
+            "is_on": is_on,
+            "code": code,
+            "msg": msg,
+            "result": res if isinstance(res, dict) else None,
+        },
+        level="debug",
+    )
+    return {"ok": ok, "is_on": is_on, "code": code, "msg": msg}
+# BUILD_END: bld-20261212T0935Z-7f3a9d21 | src/tuya_client.py | add fetch_ir_ac_status for virtual IR AC remote status polling

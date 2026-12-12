@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/index.py
+# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | src/index.py
 import json
 import math
 import re
@@ -24,7 +24,7 @@ from storage import (
     load_last_ic_telemetry_point,
     update_ic_device_telemetry,
 )
-from tuya_client import fetch_tuya_hub_climate
+from tuya_client import fetch_ir_ac_status, fetch_tuya_hub_climate
 from yandex_oauth import (
     handle_oauth_authorize,
     handle_oauth_authorize_post,
@@ -267,6 +267,12 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             str(rule.get("window_start") or ""),
             str(rule.get("window_end") or ""),
         )
+        hub_id = str(dev.get("ir_hub_id") or "").strip()
+        remote_is_on: bool | None = None
+        if hub_id and bool(rule.get("auto_enabled", True)):
+            ac_status = fetch_ir_ac_status(hub_id, dev_id, user_id=uid)
+            if ac_status.get("ok") and ac_status.get("is_on") is not None:
+                remote_is_on = bool(ac_status.get("is_on"))
 
         ctrl_res = evaluate_and_apply_ic_control(
             dev=dev,
@@ -276,6 +282,7 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
             now_utc=now_utc,
             in_window=in_window,
             now_local=now_local,
+            remote_is_on=remote_is_on,
         )
         if ctrl_res.get("action") in ("on", "off") and ctrl_res.get("ok"):
             control_actions += 1
@@ -503,4 +510,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/index.py | pass now_local to evaluate_and_apply_ic_control
+# BUILD_END: bld-20261212T0935Z-7f3a9d21 | src/index.py | poll virtual IR AC remote status in cron and pass remote_is_on

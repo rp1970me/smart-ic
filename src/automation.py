@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0735Z-4a8e2c11 | src/automation.py
+# FILE_BUILD: bld-20261212T0935Z-7f3a9d21 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -219,6 +219,7 @@ def evaluate_and_apply_ic_control(
     now_utc: datetime,
     in_window: bool,
     now_local: datetime | None = None,
+    remote_is_on: bool | None = None,
 ) -> dict[str, Any]:
     uid = str(dev.get("user_id") or "").strip()
     dev_id = str(dev.get("device_id") or "").strip()
@@ -249,6 +250,7 @@ def evaluate_and_apply_ic_control(
     min_points = max(3, _safe_int(eff_rule.get("min_points"), 5))
     smooth_points = max(1, _safe_int(eff_rule.get("smooth_points"), 3))
     min_delta = max(0.0, _safe_float(eff_rule.get("gradient_check_min_delta_c"), 0.1))
+    max_retry = max(0, _safe_int(eff_rule.get("max_retry_count"), 3))
 
     target_temp = _safe_float(dev.get("target_temp_c"), 24.0)
     has_raw_temp = raw_temp_c is not None and not isinstance(raw_temp_c, bool) and math.isfinite(float(raw_temp_c))
@@ -268,6 +270,8 @@ def evaluate_and_apply_ic_control(
         reason: str,
         start_hold: bool,
         hold_minutes_override: int | None = None,
+        retry_count_override: int | None = None,
+        preserve_mismatch: bool = False,
     ) -> dict[str, Any]:
         ir_res = send_ir_ac_power(
             hub_id,
@@ -282,8 +286,9 @@ def evaluate_and_apply_ic_control(
             update_ic_device_power(uid, dev_id, assumed_is_on=turn_on, mark_command=True, wait_timeout=1.5)
             after["fsm_state"] = fsm_state
             after["last_reason"] = reason
-            after["command_mismatch"] = False
-            after["retry_count"] = 0
+            if not preserve_mismatch:
+                after["command_mismatch"] = False
+            after["retry_count"] = max(0, int(retry_count_override)) if retry_count_override is not None else 0
             now_iso = _to_iso_or_none(now_utc)
             if start_hold:
                 if hold_minutes_override is not None:
@@ -336,7 +341,7 @@ def evaluate_and_apply_ic_control(
 
     # 1. Высший приоритет: режим «Отпуск» (vacation_mode)
     if vacation_mode:
-        if assumed_is_on:
+        if assumed_is_on or (remote_is_on is True):
             return _send_and_commit(False, "VACATION", "vacation_forced_off", start_hold=False)
         after["fsm_state"] = "VACATION"
         after["hold_until"] = None
@@ -362,7 +367,8 @@ def evaluate_and_apply_ic_control(
             str(eff_rule.get("window_end") or ""),
             min_hold_min,
         )
-        if auto_enabled and assumed_is_on and before["fsm_state"] != "OUT_OF_WINDOW" and in_close_grace:
+        should_close_off = assumed_is_on or (remote_is_on is True) or bool(before.get("command_mismatch"))
+        if auto_enabled and should_close_off and before["fsm_state"] != "OUT_OF_WINDOW" and in_close_grace:
             res = _send_and_commit(False, "OUT_OF_WINDOW", "out_of_window_forced_off", start_hold=False)
             append_log(
                 uid,
@@ -408,17 +414,55 @@ def evaluate_and_apply_ic_control(
             "t_eff": t_eff,
         }
 
+    # 3a. Сверка с фактическим состоянием виртуального пульта в Tuya (защита от потери команды облаком/хабом)
+    if (remote_is_on is not None) and (remote_is_on != assumed_is_on):
+        cur_retry = max(0, _safe_int(after.get("retry_count"), 0))
+        if cur_retry < max_retry:
+            next_retry = cur_retry + 1
+            target_turn_on = assumed_is_on
+            target_fsm = "ACTIVE_HOLD_ON" if target_turn_on else "HOLD_OFF"
+            reason = "remote_status_mismatch_on" if target_turn_on else "remote_status_mismatch_off"
+            after["command_mismatch"] = True
+            res = _send_and_commit(
+                target_turn_on,
+                target_fsm,
+                reason,
+                start_hold=True,
+                retry_count_override=next_retry,
+                preserve_mismatch=True,
+            )
+            append_log(
+                uid,
+                "ic_remote_status_mismatch",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "assumed_is_on": assumed_is_on,
+                    "remote_is_on": remote_is_on,
+                    "retry_count": next_retry,
+                    "max_retry_count": max_retry,
+                    "t_eff": t_eff,
+                    "ok": res.get("ok"),
+                },
+                level="warn",
+            )
+            res["remote_mismatch"] = True
+            return res
+        after["command_mismatch"] = True
+
     hold_until_dt = _parse_utc_dt(after.get("hold_until"))
     hold_active = hold_until_dt is not None and now_utc < hold_until_dt
 
-    # 4. Проверка отсутствия реакции по завершении hold_until (один раз за цикл удержания)
+    # 4. Проверка отсутствия реакции по завершении hold_until (один раз за цикл удержания) + активный retry
+    mismatch_detected = False
+    mismatch_reason_val: str | None = None
     if (not hold_active) and (t_eff is not None) and after.get("hold_started_at") is not None:
         raw_start_t = after.get("hold_start_temp_c")
         if raw_start_t is not None and not isinstance(raw_start_t, bool):
             try:
                 start_t_val = float(raw_start_t)
                 if math.isfinite(start_t_val):
-                    mismatch, _, _ = _check_command_reaction(
+                    mismatch, mismatch_reason_val, _ = _check_command_reaction(
                         uid=uid,
                         dev_id=dev_id,
                         dev_name=dev_name,
@@ -431,11 +475,49 @@ def evaluate_and_apply_ic_control(
                         hold_until=after.get("hold_until"),
                     )
                     after["command_mismatch"] = mismatch
+                    if mismatch:
+                        mismatch_detected = True
+                    else:
+                        after["retry_count"] = 0
             except (TypeError, ValueError):
                 pass
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
         after["hold_until"] = None
+
+    if mismatch_detected:
+        cur_retry = max(0, _safe_int(after.get("retry_count"), 0))
+        if cur_retry < max_retry:
+            next_retry = cur_retry + 1
+            target_turn_on = assumed_is_on
+            target_fsm = "ACTIVE_HOLD_ON" if target_turn_on else "HOLD_OFF"
+            reason = f"retry_{mismatch_reason_val}" if mismatch_reason_val else "retry_no_reaction"
+            res = _send_and_commit(
+                target_turn_on,
+                target_fsm,
+                reason,
+                start_hold=True,
+                retry_count_override=next_retry,
+                preserve_mismatch=True,
+            )
+            append_log(
+                uid,
+                "ic_command_retry",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "season_mode": season_mode,
+                    "assumed_is_on": assumed_is_on,
+                    "t_eff": t_eff,
+                    "retry_count": next_retry,
+                    "max_retry_count": max_retry,
+                    "reason": mismatch_reason_val,
+                    "ok": res.get("ok"),
+                },
+                level="warn",
+            )
+            res["retry"] = True
+            return res
 
     if t_eff is None:
         _commit_ctrl_if_needed()
@@ -448,33 +530,34 @@ def evaluate_and_apply_ic_control(
             "t_eff": None,
         }
 
-    # 5. Односторонний аварийный cut-off (прерывает даже активный hold_on)
-    if assumed_is_on:
-        if season_mode == "summer":
-            cutoff_thr = round(target_temp - hyst - margin, 2)
-            cutoff_hit = t_eff <= cutoff_thr
-        else:
-            cutoff_thr = round(target_temp + hyst + margin, 2)
-            cutoff_hit = t_eff >= cutoff_thr
+    # 5. Односторонний аварийный cut-off (прерывает даже активный hold_on; при assumed_is_on=False страхует после hold)
+    if season_mode == "summer":
+        cutoff_thr = round(target_temp - hyst - margin, 2)
+        cutoff_hit = t_eff <= cutoff_thr
+    else:
+        cutoff_thr = round(target_temp + hyst + margin, 2)
+        cutoff_hit = t_eff >= cutoff_thr
 
-        if cutoff_hit:
-            res = _send_and_commit(False, "CUTOFF_HOLD_OFF", "emergency_cutoff", start_hold=True)
-            append_log(
-                uid,
-                "ic_emergency_cutoff",
-                {
-                    "device_id": dev_id,
-                    "device_name": dev_name,
-                    "season_mode": season_mode,
-                    "t_eff": t_eff,
-                    "target_temp_c": target_temp,
-                    "cutoff_threshold_c": cutoff_thr,
-                    "ok": res.get("ok"),
-                },
-                level="warn",
-            )
-            res["cutoff"] = True
-            return res
+    if cutoff_hit and (assumed_is_on or (not hold_active)):
+        cutoff_reason = "emergency_cutoff" if assumed_is_on else "emergency_cutoff_unconfirmed"
+        res = _send_and_commit(False, "CUTOFF_HOLD_OFF", cutoff_reason, start_hold=True)
+        append_log(
+            uid,
+            "ic_emergency_cutoff",
+            {
+                "device_id": dev_id,
+                "device_name": dev_name,
+                "season_mode": season_mode,
+                "assumed_is_on": assumed_is_on,
+                "t_eff": t_eff,
+                "target_temp_c": target_temp,
+                "cutoff_threshold_c": cutoff_thr,
+                "ok": res.get("ok"),
+            },
+            level="warn",
+        )
+        res["cutoff"] = True
+        return res
 
     # 6. Охранный интервал hold
     if hold_active:
@@ -501,12 +584,18 @@ def evaluate_and_apply_ic_control(
         if elapsed >= 0.0:
             phase_elapsed_min = elapsed
 
+    low_thr = round(target_temp - hyst, 2)
+    high_thr = round(target_temp + hyst, 2)
+
     slope_c_h: float | None = None
     r2_val: float | None = None
     n_pts = 0
     t_pred: float | None = None
 
-    if predictive_enabled or (assumed_is_on and plateau_check_min > 0):
+    need_unconfirmed_check = (not assumed_is_on) and (
+        (t_eff <= low_thr) if season_mode == "summer" else (t_eff >= high_thr)
+    )
+    if predictive_enabled or (assumed_is_on and plateau_check_min > 0) or need_unconfirmed_check:
         pts = load_recent_ic_temp_points(
             uid,
             dev_id,
@@ -524,9 +613,6 @@ def evaluate_and_apply_ic_control(
             after["last_slope_c_h"] = round(slope_c_h, 4)
             after["last_r2"] = round(r2_val, 4) if r2_val is not None else None
             after["last_predicted_temp_c"] = t_pred
-
-    low_thr = round(target_temp - hyst, 2)
-    high_thr = round(target_temp + hyst, 2)
 
     # 7a. Детектор теплового плато (защита от 100% ON при недостижимом пороге)
     if (
@@ -731,6 +817,36 @@ def evaluate_and_apply_ic_control(
             )
             return res
 
+    # 7f. Страховка при assumed_is_on == False: если температура за порогом и тренд подтверждает работу блока
+    if (
+        (not assumed_is_on)
+        and (slope_c_h is not None)
+        and (n_pts >= min_points)
+    ):
+        still_active_hit = False
+        if season_mode == "summer":
+            still_active_hit = t_eff <= low_thr and slope_c_h <= -min_slope_c_h
+        else:
+            still_active_hit = t_eff >= high_thr and slope_c_h >= min_slope_c_h
+
+        if still_active_hit:
+            res = _send_and_commit(False, "HOLD_OFF", "unconfirmed_still_active_off", start_hold=True)
+            append_log(
+                uid,
+                "ic_unconfirmed_forced_off",
+                {
+                    "device_id": dev_id,
+                    "device_name": dev_name,
+                    "season_mode": season_mode,
+                    "t_eff": t_eff,
+                    "slope_c_h": round(slope_c_h, 3),
+                    "n_points": n_pts,
+                    "ok": res.get("ok"),
+                },
+                level="warn",
+            )
+            return res
+
     # Внутри коридора или уже в нужном состоянии
     after["fsm_state"] = "ACTIVE_ON" if assumed_is_on else "IDLE_OFF"
     after["last_reason"] = "in_deadband"
@@ -743,4 +859,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261211T0735Z-4a8e2c11 | src/automation.py | gate max_on_minutes by corridor and passive outside window with min_hold_minutes close grace
+# BUILD_END: bld-20261212T0935Z-7f3a9d21 | src/automation.py | add remote ac status mismatch check, active command retry, and unconfirmed active fallback
