@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1110Z-8e2f4b19 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1282,16 +1282,22 @@ class SmokeDualFailsafeTest(unittest.TestCase):
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
         self.assertEqual(m_res["statusCode"], 200)
         manifest = json.loads(m_res["body"])
-        self.assertEqual(manifest["icons"][0]["src"], "/settings?icon=ico")
-        self.assertEqual(manifest["icons"][0]["type"], "image/x-icon")
+        self.assertEqual(manifest["icons"][0]["src"], "/settings?icon=192")
+        self.assertEqual(manifest["icons"][0]["type"], "image/png")
+        self.assertEqual(manifest["icons"][1]["src"], "/settings?icon=512")
+        self.assertEqual(manifest["icons"][1]["type"], "image/png")
 
-        for icon_param in ("ico", "192"):
+        ico_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"icon": "ico"}})
+        self.assertEqual(ico_res["statusCode"], 200)
+        self.assertEqual(ico_res["headers"]["Content-Type"], "image/x-icon")
+        self.assertTrue(base64.b64decode(ico_res["body"]).startswith(b"\x00\x00\x01\x00"))
+
+        for icon_param in ("192", "512"):
             i_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"icon": icon_param}})
             self.assertEqual(i_res["statusCode"], 200)
-            self.assertEqual(i_res["headers"]["Content-Type"], "image/x-icon")
+            self.assertEqual(i_res["headers"]["Content-Type"], "image/png")
             self.assertTrue(i_res.get("isBase64Encoded"))
-            raw = base64.b64decode(i_res["body"])
-            self.assertTrue(raw.startswith(b"\x00\x00\x01\x00"))
+            self.assertTrue(base64.b64decode(i_res["body"]).startswith(b"\x89PNG"))
 
         page_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {}})
         self.assertEqual(page_res["statusCode"], 200)
@@ -1367,6 +1373,87 @@ class SmokeDualFailsafeTest(unittest.TestCase):
                 self.assertEqual(res_wait["action"], "none")
                 self.assertEqual(res_wait["reason"], "command_send_failed_backoff")
 
+class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
+    def test_window_override_force_in_and_force_out_lifecycle(self):
+        tz = timezone(timedelta(hours=1))
+        now_local = datetime(2026, 12, 13, 20, 15, tzinfo=tz)
+        now_utc = now_local.astimezone(timezone.utc)
+
+        end_utc = storage.compute_next_window_boundary_utc(now_local, "21:00", "10:00", "end")
+        self.assertIsNotNone(end_utc)
+        self.assertEqual(end_utc.astimezone(tz).hour, 10)
+        self.assertEqual(end_utc.astimezone(tz).day, 14)
+
+        info_in = storage.resolve_effective_window(
+            now_local,
+            "21:00",
+            "10:00",
+            {"window_override_mode": "force_in", "window_override_until": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            now_utc=now_utc,
+        )
+        self.assertTrue(info_in["in_window"])
+        self.assertTrue(info_in["override_active"])
+        self.assertFalse(info_in["override_expired"])
+
+        at_end_local = datetime(2026, 12, 14, 10, 0, tzinfo=tz)
+        info_exp = storage.resolve_effective_window(
+            at_end_local,
+            "21:00",
+            "10:00",
+            {"window_override_mode": "force_in", "window_override_until": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            now_utc=at_end_local.astimezone(timezone.utc),
+        )
+        self.assertFalse(info_exp["in_window"])
+        self.assertTrue(info_exp["override_expired"])
+
+        morning_local = datetime(2026, 12, 13, 8, 30, tzinfo=tz)
+        start_utc = storage.compute_next_window_boundary_utc(morning_local, "21:00", "10:00", "start")
+        self.assertIsNotNone(start_utc)
+        self.assertEqual(start_utc.astimezone(tz).hour, 21)
+        info_out = storage.resolve_effective_window(
+            morning_local,
+            "21:00",
+            "10:00",
+            {"window_override_mode": "force_out", "window_override_until": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            now_utc=morning_local.astimezone(timezone.utc),
+        )
+        self.assertFalse(info_out["in_window"])
+        self.assertTrue(info_out["override_active"])
+        self.assertIsNone(storage.compute_next_window_boundary_utc(now_local, "", "", "end"))
+
+    def test_room_profiles_schema_and_apply(self):
+        schema_text = (Path(__file__).resolve().parents[1] / "db" / "schema.yql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE ic_room_profiles", schema_text)
+        self.assertIn("window_override_mode Utf8", schema_text)
+
+        sample_prof = [{
+            "user_id": "ic-u1",
+            "profile_id": "bedroom",
+            "profile_name": "Спальня",
+            "description": "Таргет 18.5",
+            "target_temp_c": 18.5,
+            "window_start": "21:00",
+            "window_end": "10:00",
+            "hysteresis_c": 0.5,
+        }]
+        saved_rules = {}
+        saved_devs = {}
+
+        def _fake_upsert_rule(uid, dev_id, rule, wait_timeout=1.5):
+            saved_rules[(uid, dev_id)] = dict(rule)
+            return True
+
+        def _fake_upsert_dev(uid, dev, wait_timeout=1.5):
+            saved_devs[(uid, dev["device_id"])] = dict(dev)
+            return True
+
+        with unittest.mock.patch.object(storage, "load_ic_room_profiles", return_value=sample_prof),              unittest.mock.patch.object(storage, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 20.0}]),              unittest.mock.patch.object(storage, "load_ic_regulation_rules", return_value={}),              unittest.mock.patch.object(storage, "upsert_ic_regulation_rule", side_effect=_fake_upsert_rule),              unittest.mock.patch.object(storage, "upsert_ic_device", side_effect=_fake_upsert_dev),              unittest.mock.patch.object(storage, "append_log"):
+            ok, label = storage.apply_ic_room_profile("ic-u1", "d1", "bedroom")
+        self.assertTrue(ok)
+        self.assertEqual(label, "Спальня")
+        self.assertEqual(saved_rules[("ic-u1", "d1")]["window_start"], "21:00")
+        self.assertEqual(saved_devs[("ic-u1", "d1")]["target_temp_c"], 18.5)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261212T1110Z-8e2f4b19 | tests/test_smoke.py | test .ico PWA icon, install UI, and retry backoff with logging
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py | add smoke tests for window override, PNG icons, and room profiles

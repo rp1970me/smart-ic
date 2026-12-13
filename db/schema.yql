@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261210T1055Z-c4e91a20 | db/schema.yql
+-- FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | db/schema.yql
 -- YDB DDL schema for smart-ic and shared base_secrets
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 
@@ -69,6 +69,8 @@ CREATE TABLE ic_control_state (
     retry_count Int32,
     command_mismatch Bool,
     window_reset_at Timestamp,
+    window_override_mode Utf8,
+    window_override_until Timestamp,
     last_slope_c_h Double,
     last_r2 Double,
     last_predicted_temp_c Double,
@@ -96,4 +98,38 @@ CREATE TABLE ic_telemetry_points (
 WITH (
     TTL = Interval("PT0S") ON expires_at
 );
--- BUILD_END: bld-20261210T1055Z-c4e91a20 | db/schema.yql | add startup_delay_minutes, max_on_minutes, max_off_minutes and plateau columns to ic_regulation_rules
+CREATE TABLE ic_room_profiles (
+    user_id Utf8 NOT NULL,
+    profile_id Utf8 NOT NULL,
+    profile_name Utf8,
+    description Utf8,
+    target_temp_c Double,
+    auto_enabled Bool,
+    predictive_enabled Bool,
+    hysteresis_c Double,
+    overshoot_margin_c Double,
+    temp_offset_c Double,
+    temp_offset_winter_c Double,
+    temp_offset_summer_c Double,
+    window_start Utf8,
+    window_end Utf8,
+    min_hold_minutes Int32,
+    startup_delay_minutes Int32,
+    max_on_minutes Int32,
+    max_off_minutes Int32,
+    plateau_check_minutes Int32,
+    plateau_slope_c_h Double,
+    plateau_rest_minutes Int32,
+    ols_window_minutes Int32,
+    look_ahead_minutes Int32,
+    min_r2 Double,
+    min_slope_c_h Double,
+    min_points Int32,
+    smooth_points Int32,
+    gradient_check_min_delta_c Double,
+    max_retry_count Int32,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id, profile_id)
+);
+
+-- BUILD_END: bld-20261213T1010Z-8a3c9e14 | db/schema.yql | add window_override columns to ic_control_state and ic_room_profiles table

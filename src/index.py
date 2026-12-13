@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/index.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/index.py
 import json
 import math
 import re
@@ -17,6 +17,7 @@ from storage import (
     append_log,
     ensure_base_secrets,
     evaluate_regulation_window,
+    resolve_effective_window,
     get_active_tz,
     load_all_ic_control_states,
     load_all_ic_devices,
@@ -262,14 +263,18 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
                     updated += 1
 
         rule = rules.get((uid, dev_id)) or {}
-        in_window, window_start_utc = evaluate_regulation_window(
+        ctrl_state = control_states.get((uid, dev_id)) or {}
+        win_info = resolve_effective_window(
             now_local,
             str(rule.get("window_start") or ""),
             str(rule.get("window_end") or ""),
+            ctrl_state,
+            now_utc=now_utc,
         )
+        in_window = bool(win_info["in_window"])
         hub_id = str(dev.get("ir_hub_id") or "").strip()
         remote_is_on: bool | None = None
-        if hub_id and bool(rule.get("auto_enabled", True)):
+        if hub_id and in_window and bool(rule.get("auto_enabled", True)):
             ac_status = fetch_ir_ac_status(hub_id, dev_id, user_id=uid)
             if ac_status.get("ok") and ac_status.get("is_on") is not None:
                 remote_is_on = bool(ac_status.get("is_on"))
@@ -277,12 +282,13 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         ctrl_res = evaluate_and_apply_ic_control(
             dev=dev,
             rule=rule,
-            ctrl=control_states.get((uid, dev_id)),
+            ctrl=ctrl_state,
             raw_temp_c=new_temp,
             now_utc=now_utc,
             in_window=in_window,
             now_local=now_local,
             remote_is_on=remote_is_on,
+            clear_window_override=bool(win_info.get("override_expired")),
         )
         if ctrl_res.get("action") in ("on", "off") and ctrl_res.get("ok"):
             control_actions += 1
@@ -510,4 +516,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/index.py | pass now_utc to fetch_tuya_hub_climate for sensor freshness check
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/index.py | use resolve_effective_window with early cycle start/stop override

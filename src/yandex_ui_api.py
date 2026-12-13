@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1055Z-c4e91a20 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/yandex_ui_api.py
 from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
@@ -6,6 +6,7 @@ from typing import Any
 from storage import (
     append_log,
     evaluate_regulation_window,
+    resolve_effective_window,
     get_active_tz,
     load_ic_devices,
     load_ic_regulation_rules,
@@ -418,11 +419,15 @@ def handle_action(
                 rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
             rule = rules_cache.get(internal_id) or {}
             now_local = now_utc.astimezone(get_active_tz())
-            in_window, _ = evaluate_regulation_window(
+            cur_ctrl = load_ic_control_state(user_id, internal_id, wait_timeout=1.5)
+            win_info = resolve_effective_window(
                 now_local,
                 str(rule.get("window_start") or ""),
                 str(rule.get("window_end") or ""),
+                cur_ctrl,
+                now_utc=now_utc,
             )
+            in_window = bool(win_info["in_window"])
             auto_enabled = bool(rule.get("auto_enabled", True))
             if not in_window or not auto_enabled:
                 pause_resume_info = {
@@ -580,4 +585,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261210T1055Z-c4e91a20 | src/yandex_ui_api.py | apply startup_delay_minutes and window_reset_at on manual ON and vacation exit
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/yandex_ui_api.py | respect window_override on vacation exit

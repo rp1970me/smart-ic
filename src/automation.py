@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1110Z-8e2f4b19 | src/automation.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -111,6 +111,8 @@ def _build_ctrl_snapshot(ctrl: dict[str, Any] | None) -> dict[str, Any]:
         "retry_count": _safe_int(src.get("retry_count"), 0),
         "command_mismatch": bool(src.get("command_mismatch", False)),
         "window_reset_at": src.get("window_reset_at"),
+        "window_override_mode": src.get("window_override_mode"),
+        "window_override_until": src.get("window_override_until"),
         "last_slope_c_h": src.get("last_slope_c_h"),
         "last_r2": src.get("last_r2"),
         "last_predicted_temp_c": src.get("last_predicted_temp_c"),
@@ -126,6 +128,8 @@ def _ctrl_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
         "retry_count",
         "command_mismatch",
         "window_reset_at",
+        "window_override_mode",
+        "window_override_until",
         "last_reason",
     ):
         if before.get(key) != after.get(key):
@@ -227,6 +231,7 @@ def evaluate_and_apply_ic_control(
     in_window: bool,
     now_local: datetime | None = None,
     remote_is_on: bool | None = None,
+    clear_window_override: bool = False,
 ) -> dict[str, Any]:
     uid = str(dev.get("user_id") or "").strip()
     dev_id = str(dev.get("device_id") or "").strip()
@@ -265,6 +270,9 @@ def evaluate_and_apply_ic_control(
 
     before = _build_ctrl_snapshot(ctrl)
     after = dict(before)
+    if clear_window_override:
+        after["window_override_mode"] = None
+        after["window_override_until"] = None
     had_existing_ctrl = bool(ctrl)
 
     def _commit_ctrl_if_needed() -> None:
@@ -943,4 +951,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261212T1110Z-8e2f4b19 | src/automation.py | add retry backoff with warn logging on failed commands and retries
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/automation.py | preserve and expire window_override fields in ic_control_state

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1204Z-8d3f1a62 | src/storage.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/storage.py
 import hashlib
 import json
 import math
@@ -274,6 +274,25 @@ def ensure_ic_regulation_columns(wait_timeout: float = 2.0) -> bool:
                         {"column": col, "error": str(exc)},
                         level="warn",
                     )
+        ctrl_cols = (
+            ("window_override_mode", "Utf8"),
+            ("window_override_until", "Timestamp"),
+        )
+        for col, col_type in ctrl_cols:
+            try:
+                _ydb_scheme_exec(
+                    f"ALTER TABLE ic_control_state ADD COLUMN {col} {col_type};",
+                    wait_timeout=wait_timeout,
+                )
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "already exists" not in msg and "duplicate" not in msg:
+                    append_log(
+                        "system",
+                        "ydb_alter_ic_ctrl_warn",
+                        {"column": col, "error": str(exc)},
+                        level="warn",
+                    )
         _REGULATION_COLUMNS_READY = True
         return True
 
@@ -371,6 +390,74 @@ def evaluate_regulation_window(
         )
         return True, start_local.astimezone(timezone.utc)
     return False, None
+
+
+def compute_next_window_boundary_utc(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    target_boundary: str,
+) -> datetime | None:
+    start_hm = _parse_hhmm_minutes(window_start)
+    end_hm = _parse_hhmm_minutes(window_end)
+    if start_hm is None or end_hm is None:
+        return None
+    if start_hm == end_hm:
+        return None
+    hm = end_hm if target_boundary == "end" else start_hm
+    cand = now_local.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+    if cand <= now_local:
+        cand = cand + timedelta(days=1)
+    return cand.astimezone(timezone.utc)
+
+
+def resolve_effective_window(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    ctrl_state: dict[str, Any] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    base_in, base_start_utc = evaluate_regulation_window(now_local, window_start, window_end)
+    start_hm = _parse_hhmm_minutes(window_start)
+    end_hm = _parse_hhmm_minutes(window_end)
+    has_window = start_hm is not None and end_hm is not None and start_hm != end_hm
+
+    st = ctrl_state if isinstance(ctrl_state, dict) else {}
+    mode = str(st.get("window_override_mode") or "").strip().lower()
+    until_raw = st.get("window_override_until")
+    until_dt = None
+    if until_raw:
+        try:
+            until_dt = datetime.fromisoformat(str(until_raw).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            until_dt = None
+    cur_utc = now_utc if now_utc is not None else now_local.astimezone(timezone.utc)
+
+    override_active = False
+    override_expired = False
+    eff_in = base_in
+    if has_window and mode in ("force_in", "force_out") and until_dt is not None:
+        if cur_utc < until_dt:
+            override_active = True
+            eff_in = (mode == "force_in")
+        else:
+            override_expired = True
+    elif (not has_window) and (mode or until_raw):
+        override_expired = True
+
+    return {
+        "in_window": eff_in,
+        "base_in_window": base_in,
+        "window_start_utc": base_start_utc,
+        "has_window": has_window,
+        "override_mode": mode if override_active else "",
+        "override_until": _to_utc_iso(until_dt) if (override_active and until_dt is not None) else None,
+        "override_active": override_active,
+        "override_expired": override_expired,
+    }
 
 
 def hash_password(password: str) -> str:
@@ -862,6 +949,7 @@ def _row_to_ic_control_state(r: dict[str, Any], default_uid: str = "") -> dict[s
     hold_until_raw = r.get("hold_until")
     hold_started_raw = r.get("hold_started_at")
     window_reset_raw = r.get("window_reset_at")
+    override_until_raw = r.get("window_override_until")
     updated_raw = r.get("updated_at")
     return {
         "user_id": str(r.get("user_id") or default_uid),
@@ -873,6 +961,8 @@ def _row_to_ic_control_state(r: dict[str, Any], default_uid: str = "") -> dict[s
         "retry_count": _param_int(r.get("retry_count"), 0),
         "command_mismatch": bool(r.get("command_mismatch", False)),
         "window_reset_at": _to_utc_iso(window_reset_raw) if window_reset_raw is not None else None,
+        "window_override_mode": str(r.get("window_override_mode") or "") or None,
+        "window_override_until": _to_utc_iso(override_until_raw) if override_until_raw is not None else None,
         "last_slope_c_h": r.get("last_slope_c_h"),
         "last_r2": r.get("last_r2"),
         "last_predicted_temp_c": r.get("last_predicted_temp_c"),
@@ -890,12 +980,14 @@ def load_ic_control_state(
     dev_id = str(device_id or "").strip()
     if not uid or not dev_id:
         return {}
+    ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     try:
         q = """
         DECLARE $uid AS Utf8;
         DECLARE $dev_id AS Utf8;
         SELECT user_id, device_id, fsm_state, hold_until, hold_started_at,
                hold_start_temp_c, retry_count, command_mismatch, window_reset_at,
+               window_override_mode, window_override_until,
                last_slope_c_h, last_r2, last_predicted_temp_c, last_reason, updated_at
         FROM ic_control_state
         WHERE user_id = $uid AND device_id = $dev_id;
@@ -909,10 +1001,12 @@ def load_ic_control_state(
 
 
 def load_all_ic_control_states(wait_timeout: float = 1.5) -> dict[tuple[str, str], dict[str, Any]]:
+    ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     try:
         q = """
         SELECT user_id, device_id, fsm_state, hold_until, hold_started_at,
                hold_start_temp_c, retry_count, command_mismatch, window_reset_at,
+               window_override_mode, window_override_until,
                last_slope_c_h, last_r2, last_predicted_temp_c, last_reason, updated_at
         FROM ic_control_state;
         """
@@ -941,6 +1035,7 @@ def upsert_ic_control_state(
     if not uid or not dev_id:
         return False
     now_utc = _to_utc_iso()
+    ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     try:
         q = """
         DECLARE $uid AS Utf8;
@@ -952,6 +1047,8 @@ def upsert_ic_control_state(
         DECLARE $retry_count AS Int32;
         DECLARE $command_mismatch AS Bool;
         DECLARE $window_reset_at AS Utf8?;
+        DECLARE $window_override_mode AS Utf8?;
+        DECLARE $window_override_until AS Utf8?;
         DECLARE $last_slope_c_h AS Double?;
         DECLARE $last_r2 AS Double?;
         DECLARE $last_predicted_temp_c AS Double?;
@@ -960,6 +1057,7 @@ def upsert_ic_control_state(
         UPSERT INTO ic_control_state (
             user_id, device_id, fsm_state, hold_until, hold_started_at,
             hold_start_temp_c, retry_count, command_mismatch, window_reset_at,
+            window_override_mode, window_override_until,
             last_slope_c_h, last_r2, last_predicted_temp_c, last_reason, updated_at
         ) VALUES (
             $uid,
@@ -971,6 +1069,8 @@ def upsert_ic_control_state(
             $retry_count,
             $command_mismatch,
             CAST($window_reset_at AS Timestamp),
+            $window_override_mode,
+            CAST($window_override_until AS Timestamp),
             $last_slope_c_h,
             $last_r2,
             $last_predicted_temp_c,
@@ -978,6 +1078,8 @@ def upsert_ic_control_state(
             CAST($now_ts AS Timestamp)
         );
         """
+        ov_mode = str(state.get("window_override_mode") or "").strip().lower() or None
+        ov_until = _to_utc_iso(state.get("window_override_until")) if state.get("window_override_until") else None
         params = {
             "$uid": uid,
             "$dev_id": dev_id,
@@ -988,6 +1090,8 @@ def upsert_ic_control_state(
             "$retry_count": _param_int(state.get("retry_count"), 0),
             "$command_mismatch": _param_bool(state.get("command_mismatch"), False),
             "$window_reset_at": _to_utc_iso(state.get("window_reset_at")) if state.get("window_reset_at") else None,
+            "$window_override_mode": ov_mode,
+            "$window_override_until": ov_until,
             "$last_slope_c_h": _opt_double(state.get("last_slope_c_h")),
             "$last_r2": _opt_double(state.get("last_r2")),
             "$last_predicted_temp_c": _opt_double(state.get("last_predicted_temp_c")),
@@ -1535,4 +1639,122 @@ def load_ic_telemetry_range(
     except Exception as exc:
         append_log(uid, "ydb_ic_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return out
-# BUILD_END: bld-20261210T1204Z-8d3f1a62 | src/storage.py | fix load_ic_telemetry_range columns to match ic_telemetry_points schema
+def _row_to_ic_room_profile(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
+    return {
+        "user_id": str(r.get("user_id") or default_uid),
+        "profile_id": str(r.get("profile_id") or ""),
+        "profile_name": str(r.get("profile_name") or r.get("profile_id") or ""),
+        "description": str(r.get("description") or ""),
+        "target_temp_c": _opt_double(r.get("target_temp_c")),
+        "auto_enabled": bool(r.get("auto_enabled", True)),
+        "predictive_enabled": bool(r.get("predictive_enabled", True)),
+        "hysteresis_c": _opt_double(r.get("hysteresis_c")),
+        "overshoot_margin_c": _opt_double(r.get("overshoot_margin_c")),
+        "temp_offset_c": _opt_double(r.get("temp_offset_c")),
+        "temp_offset_winter_c": _opt_double(r.get("temp_offset_winter_c")),
+        "temp_offset_summer_c": _opt_double(r.get("temp_offset_summer_c")),
+        "window_start": normalize_hhmm(r.get("window_start")),
+        "window_end": normalize_hhmm(r.get("window_end")),
+        "min_hold_minutes": r.get("min_hold_minutes"),
+        "startup_delay_minutes": r.get("startup_delay_minutes"),
+        "max_on_minutes": r.get("max_on_minutes"),
+        "max_off_minutes": r.get("max_off_minutes"),
+        "plateau_check_minutes": r.get("plateau_check_minutes"),
+        "plateau_slope_c_h": _opt_double(r.get("plateau_slope_c_h")),
+        "plateau_rest_minutes": r.get("plateau_rest_minutes"),
+        "ols_window_minutes": r.get("ols_window_minutes"),
+        "look_ahead_minutes": r.get("look_ahead_minutes"),
+        "min_r2": _opt_double(r.get("min_r2")),
+        "min_slope_c_h": _opt_double(r.get("min_slope_c_h")),
+        "min_points": r.get("min_points"),
+        "smooth_points": r.get("smooth_points"),
+        "gradient_check_min_delta_c": _opt_double(r.get("gradient_check_min_delta_c")),
+        "max_retry_count": r.get("max_retry_count"),
+        "updated_at": _to_utc_iso(r.get("updated_at")) if r.get("updated_at") is not None else None,
+    }
+
+
+def load_ic_room_profiles(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, Any]]:
+    uid = str(user_id or "").strip()
+    if not uid:
+        return []
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        SELECT user_id, profile_id, profile_name, description, target_temp_c,
+               auto_enabled, predictive_enabled, hysteresis_c, overshoot_margin_c,
+               temp_offset_c, temp_offset_winter_c, temp_offset_summer_c,
+               window_start, window_end, min_hold_minutes, startup_delay_minutes,
+               max_on_minutes, max_off_minutes, plateau_check_minutes,
+               plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes,
+               look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
+               gradient_check_min_delta_c, max_retry_count, updated_at
+        FROM ic_room_profiles
+        WHERE user_id = $uid
+        ORDER BY profile_name;
+        """
+        res = _ydb_exec(q, params={"$uid": uid}, wait_timeout=wait_timeout, read_only=True)
+        if not res or not res[0].rows:
+            return []
+        return [_row_to_ic_room_profile(r, default_uid=uid) for r in res[0].rows]
+    except Exception as exc:
+        append_log(uid, "ydb_load_ic_room_profiles_error", {"error": str(exc)}, level="warn")
+        return []
+
+
+def apply_ic_room_profile(
+    user_id: str,
+    device_id: str,
+    profile_id: str,
+    wait_timeout: float = 1.5,
+) -> tuple[bool, str]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    pid = str(profile_id or "").strip()
+    if not uid or not dev_id or not pid:
+        return False, "invalid_params"
+    profiles = load_ic_room_profiles(uid, wait_timeout=wait_timeout)
+    prof = next((p for p in profiles if p.get("profile_id") == pid), None)
+    if not prof:
+        return False, "profile_not_found"
+    devs = load_ic_devices(uid, wait_timeout=wait_timeout)
+    dev = next((d for d in devs if d.get("device_id") == dev_id), None)
+    if not dev:
+        return False, "device_not_found"
+    rules = load_ic_regulation_rules(uid, wait_timeout=wait_timeout)
+    rule = dict(rules.get(dev_id) or default_ic_regulation_rule(uid, dev_id, str(dev.get("device_name") or dev_id)))
+
+    copy_fields = (
+        "auto_enabled", "predictive_enabled", "hysteresis_c", "overshoot_margin_c",
+        "temp_offset_c", "temp_offset_winter_c", "temp_offset_summer_c",
+        "window_start", "window_end", "min_hold_minutes", "startup_delay_minutes",
+        "max_on_minutes", "max_off_minutes", "plateau_check_minutes",
+        "plateau_slope_c_h", "plateau_rest_minutes", "ols_window_minutes",
+        "look_ahead_minutes", "min_r2", "min_slope_c_h", "min_points",
+        "smooth_points", "gradient_check_min_delta_c", "max_retry_count",
+    )
+    for k in copy_fields:
+        if prof.get(k) is not None:
+            rule[k] = prof[k]
+    rule_ok = upsert_ic_regulation_rule(uid, dev_id, rule, wait_timeout=wait_timeout)
+    dev_ok = True
+    if prof.get("target_temp_c") is not None:
+        dev_copy = dict(dev)
+        dev_copy["target_temp_c"] = float(prof["target_temp_c"])
+        dev_ok = upsert_ic_device(uid, dev_copy, wait_timeout=wait_timeout)
+    ok = bool(rule_ok and dev_ok)
+    append_log(
+        uid,
+        "ic_room_profile_applied",
+        {
+            "device_id": dev_id,
+            "profile_id": pid,
+            "profile_name": prof.get("profile_name"),
+            "target_temp_c": prof.get("target_temp_c"),
+            "ok": ok,
+        },
+        level="info" if ok else "warn",
+    )
+    return ok, str(prof.get("profile_name") or pid)
+
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/storage.py | window_override helpers, ic_control_state override columns, and ic_room_profiles support

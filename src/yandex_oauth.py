@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1110Z-8e2f4b19 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from config import DEFAULT_USER_ID, SECRET_KEY, SUPPORTED_TIMEZONES
+from tuya_client import send_ir_ac_power
 from storage import (
     append_log,
     default_ic_regulation_rule,
@@ -26,7 +27,11 @@ from storage import (
     load_ic_regulation_rules,
     load_ic_telemetry_bounds,
     load_ic_telemetry_range,
+    apply_ic_room_profile,
+    compute_next_window_boundary_utc,
+    load_ic_room_profiles,
     normalize_hhmm,
+    resolve_effective_window,
     resolve_seasonal_temp_offset,
     set_secret,
     sync_ic_devices,
@@ -175,7 +180,7 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <link rel="manifest" href="/settings?manifest=1">
 <link rel="icon" type="image/x-icon" href="/settings?icon=ico">
 <link rel="shortcut icon" type="image/x-icon" href="/settings?icon=ico">
-<link rel="apple-touch-icon" href="/settings?icon=ico">
+<link rel="apple-touch-icon" href="/settings?icon=192">
 <title>{html.escape(title)}</title>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
@@ -748,13 +753,32 @@ def _render_control_tab(
     raw_h = _fmt_num(dev.get("humidity_pct"), "%", digits=0)
     fsm_state = str(ctrl.get("fsm_state") or "—")
 
+    now_utc = datetime.now(timezone.utc)
+    now_local = now_utc.astimezone(get_active_tz())
+    win_info = resolve_effective_window(now_local, win_start, win_end, ctrl, now_utc=now_utc)
+    eff_in_window = bool(win_info.get("in_window"))
+    has_window = bool(win_info.get("has_window"))
+    ov_mode = str(win_info.get("override_mode") or "")
+    ov_until_iso = win_info.get("override_until")
+    ov_badge = ""
+    if win_info.get("override_active") and ov_until_iso:
+        try:
+            ov_local = datetime.fromisoformat(str(ov_until_iso).replace("Z", "+00:00")).astimezone(get_active_tz())
+            ov_hhmm = ov_local.strftime("%H:%M")
+        except Exception:
+            ov_hhmm = str(ov_until_iso)
+        if ov_mode == "force_in":
+            ov_badge = f' <span class="badge on">Досрочный старт до {html.escape(ov_hhmm)}</span>'
+        elif ov_mode == "force_out":
+            ov_badge = f' <span class="badge vac">Досрочный стоп до {html.escape(ov_hhmm)}</span>'
+
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
     auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge vac">Пауза</span>'
     vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
 
     status_html = (
         f'<div class="hub">'
-        f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}</div>'
+        f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}{ov_badge}</div>'
         f'<div class="meta">Датчик: <code>{html.escape(raw_t)} / {html.escape(raw_h)}</code> | FSM: <code>{html.escape(fsm_state)}</code></div>'
         f'</div>'
     )
@@ -790,6 +814,13 @@ def _render_control_tab(
 </form>
 </div>"""
 
+    cycle_btn_html = ""
+    if has_window:
+        if eff_in_window:
+            cycle_btn_html = '<button type="submit" name="mode_cmd" value="cycle_stop" class="btn-neutral" style="margin-top:8px">Завершить цикл сейчас</button>'
+        else:
+            cycle_btn_html = '<button type="submit" name="mode_cmd" value="cycle_start" class="btn-neutral" style="margin-top:8px">Начать цикл сейчас</button>'
+
     modes_html = f"""<div class="hub">
 <h2 style="margin-top:0">Режимы автоматики</h2>
 <form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
@@ -799,10 +830,35 @@ def _render_control_tab(
   <button type="submit" name="mode_cmd" value="{'resume' if is_paused else 'pause'}" class="btn-neutral{' is-active' if is_paused else ''}">Пауза авто (Pause)</button>
   <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
 </div>
+{cycle_btn_html}
 </form>
 </div>"""
 
-    params_html = f"""<div class="hub">
+    profiles = load_ic_room_profiles(str(dev.get("user_id") or ""), wait_timeout=1.5)
+    profiles_html = ""
+    if profiles:
+        opts_html = "".join(
+            f'<option value="{html.escape(str(p.get("profile_id") or ""))}">{html.escape(str(p.get("profile_name") or p.get("profile_id") or ""))}</option>'
+            for p in profiles
+        )
+        desc_map = {str(p.get("profile_id") or ""): str(p.get("description") or "") for p in profiles}
+        first_desc = str(profiles[0].get("description") or "")
+        desc_json = html.escape(json.dumps(desc_map, ensure_ascii=False))
+        profiles_html = f"""<div class="hub">
+<h2 style="margin-top:0">Профиль комнаты (БД)</h2>
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<input type="hidden" name="action" value="control_apply_profile">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<label for="ctrl_room_profile">Выберите профиль</label>
+<select id="ctrl_room_profile" name="profile_id" data-descriptions="{desc_json}" onchange="var m=JSON.parse(this.getAttribute('data-descriptions')||'{{}}');var el=document.getElementById('ctrl_profile_desc');if(el)el.textContent=m[this.value]||'';">
+{opts_html}
+</select>
+<div id="ctrl_profile_desc" class="meta" style="margin-top:6px">{html.escape(first_desc)}</div>
+<button type="submit" class="btn-neutral" style="margin-top:8px">Применить профиль</button>
+</form>
+</div>"""
+
+    params_html = f"""{profiles_html}<div class="hub">
 <h2 style="margin-top:0">Параметры контура регулирования</h2>
 <form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
 <input type="hidden" name="action" value="control_params">
@@ -1332,11 +1388,17 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             "theme_color": "#1f6feb",
             "icons": [
                 {
-                    "src": "/settings?icon=ico",
-                    "sizes": "16x16 32x32 48x48 64x64 128x128 192x192 256x256",
-                    "type": "image/x-icon",
+                    "src": "/settings?icon=192",
+                    "sizes": "192x192",
+                    "type": "image/png",
                     "purpose": "any",
-                }
+                },
+                {
+                    "src": "/settings?icon=512",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "any",
+                },
             ],
         }
         return {
@@ -1344,17 +1406,32 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             "headers": {"Content-Type": "application/manifest+json; charset=utf-8"},
             "body": json.dumps(manifest, ensure_ascii=False),
         }
-    if q_params.get("icon") in ("ico", "192", "512", "180"):
-        ico_bytes = _load_ico_bytes()
-        if not ico_bytes:
+    icon_q = q_params.get("icon")
+    if icon_q in ("ico", "192", "512", "180"):
+        if icon_q == "ico":
+            ico_bytes = _load_ico_bytes()
+            if not ico_bytes:
+                return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "icon_not_found"}
+            return {
+                "statusCode": 200,
+                "headers": {
+                    "Content-Type": "image/x-icon",
+                    "Cache-Control": "public, max-age=86400",
+                },
+                "body": base64.b64encode(ico_bytes).decode("ascii"),
+                "isBase64Encoded": True,
+            }
+        png_name = "smart-ic-512.png" if icon_q == "512" else "smart-ic-192.png"
+        png_path = Path(__file__).resolve().parent / "assets" / png_name
+        if not png_path.is_file():
             return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "icon_not_found"}
         return {
             "statusCode": 200,
             "headers": {
-                "Content-Type": "image/x-icon",
+                "Content-Type": "image/png",
                 "Cache-Control": "public, max-age=86400",
             },
-            "body": base64.b64encode(ico_bytes).decode("ascii"),
+            "body": base64.b64encode(png_path.read_bytes()).decode("ascii"),
             "isBase64Encoded": True,
         }
     if q_params.get("sw") == "1":
@@ -1458,7 +1535,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             notice = _toast_html("err", f"Привязки сохранены ({saved_count}), но возникла ошибка:{tz_err}")
         else:
             notice = _toast_html("ok", f"Привязки сохранены (устройств: {saved_count}, удалено: {deleted_count}).{tz_msg}")
-    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params"):
+    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params", "control_apply_profile"):
         post_tab = "control"
         devs_now = load_ic_devices(user_id, wait_timeout=1.5)
         target_dev = next((d for d in devs_now if str(d.get("device_id") or "").strip() == req_dev_id), None)
@@ -1510,8 +1587,77 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                     notice = _toast_html("err", f"Ошибка переключения режима «Отпуск»: {vac_diag}.")
                 else:
                     notice = _toast_html("ok", "Режим «Отпуск» включён." if mode_cmd == "vac_on" else "Режим «Отпуск» выключен.")
+            elif mode_cmd in ("cycle_start", "cycle_stop"):
+                rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+                cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
+                win_s = normalize_hhmm(cur_rule.get("window_start"))
+                win_e = normalize_hhmm(cur_rule.get("window_end"))
+                now_utc = datetime.now(timezone.utc)
+                now_local = now_utc.astimezone(get_active_tz())
+                target_boundary = "end" if mode_cmd == "cycle_start" else "start"
+                until_dt = compute_next_window_boundary_utc(now_local, win_s, win_e, target_boundary)
+                if until_dt is None:
+                    notice = _toast_html("err", "Для круглосуточного режима (24/7) границы окна не заданы.")
+                else:
+                    until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    until_hhmm = until_dt.astimezone(get_active_tz()).strftime("%H:%M")
+                    cur_ctrl = load_ic_control_state(user_id, req_dev_id, wait_timeout=1.5)
+                    if mode_cmd == "cycle_start":
+                        new_ctrl = dict(cur_ctrl)
+                        new_ctrl.update({
+                            "fsm_state": "ACTIVE_ON" if bool(target_dev.get("assumed_is_on", False)) else "IDLE_OFF",
+                            "hold_until": None,
+                            "window_reset_at": now_iso,
+                            "window_override_mode": "force_in",
+                            "window_override_until": until_iso,
+                            "last_reason": "manual_cycle_start",
+                        })
+                        saved_ok = upsert_ic_control_state(user_id, req_dev_id, new_ctrl, wait_timeout=1.5)
+                        append_log(user_id, "ic_window_override", {"device_id": req_dev_id, "mode": "force_in", "until": until_iso, "ok": saved_ok})
+                        if saved_ok:
+                            notice = _toast_html("ok", f"Цикл запущен досрочно (до {until_hhmm}).")
+                        else:
+                            notice = _toast_html("err", "Ошибка: не удалось сохранить состояние цикла в YDB.")
+                    else:
+                        off_ok = True
+                        if bool(target_dev.get("assumed_is_on", False)):
+                            hub_id = str(target_dev.get("ir_hub_id") or "").strip()
+                            season_raw = str(target_dev.get("season_mode") or "winter").strip().lower()
+                            season_mode = "summer" if season_raw in ("summer", "cool") else "winter"
+                            ir_res = send_ir_ac_power(hub_id, req_dev_id, turn_on=False, season_mode=season_mode, user_id=user_id, timeout=2.0)
+                            off_ok = bool(ir_res.get("ok"))
+                            if off_ok:
+                                target_dev["assumed_is_on"] = False
+                                upsert_ic_device(user_id, target_dev, wait_timeout=1.5)
+                        new_ctrl = dict(cur_ctrl)
+                        new_ctrl.update({
+                            "fsm_state": "OUT_OF_WINDOW",
+                            "hold_until": None,
+                            "hold_started_at": None,
+                            "hold_start_temp_c": None,
+                            "window_reset_at": None,
+                            "window_override_mode": "force_out",
+                            "window_override_until": until_iso,
+                            "last_reason": "manual_cycle_stop",
+                        })
+                        saved_ok = upsert_ic_control_state(user_id, req_dev_id, new_ctrl, wait_timeout=1.5)
+                        append_log(user_id, "ic_window_override", {"device_id": req_dev_id, "mode": "force_out", "until": until_iso, "off_ok": off_ok, "ok": saved_ok})
+                        if saved_ok and off_ok:
+                            notice = _toast_html("ok", f"Цикл завершён досрочно (до {until_hhmm}).")
+                        elif saved_ok:
+                            notice = _toast_html("err", f"Цикл завершён (до {until_hhmm}), но команда OFF не прошла.")
+                        else:
+                            notice = _toast_html("err", "Ошибка: не удалось сохранить завершение цикла в YDB.")
             else:
                 notice = _toast_html("err", f"Неизвестная команда режима: {mode_cmd or '—'}.")
+        elif post_action == "control_apply_profile":
+            profile_id = str(form.get("profile_id") or "").strip()
+            ok, prof_label = apply_ic_room_profile(user_id, req_dev_id, profile_id, wait_timeout=1.5)
+            if ok:
+                notice = _toast_html("ok", f"Профиль «{prof_label}» применён.")
+            else:
+                notice = _toast_html("err", f"Не удалось применить профиль ({prof_label}).")
         elif post_action == "control_params":
             rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
             cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
@@ -1622,4 +1768,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261212T1110Z-8e2f4b19 | src/yandex_oauth.py | serve .ico PWA icon and add PWA install UI in /settings
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/yandex_oauth.py | add early cycle start/stop, room profiles UI, and PNG PWA icons
