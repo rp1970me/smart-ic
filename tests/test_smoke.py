@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1437,6 +1437,7 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertIn("season_mode Utf8", schema_text)
         self.assertIn("created_at Timestamp", schema_text)
         self.assertIn("window_override_mode Utf8", schema_text)
+        self.assertIn("profile_id Utf8", schema_text)
 
         sample_prof = [{
             "user_id": "ic-u1",
@@ -1471,13 +1472,14 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(label, "Спальня")
         self.assertEqual(saved_rules[("ic-u1", "d1")]["window_start"], "21:00")
+        self.assertEqual(saved_rules[("ic-u1", "d1")]["profile_id"], "bedroom")
         self.assertEqual(saved_devs[("ic-u1", "d1")]["target_temp_c"], 18.5)
         self.assertEqual(saved_devs[("ic-u1", "d1")]["season_mode"], "summer")
 
-        captured = {}
+        captured_calls = []
 
         def _fake_ydb_exec(q, params=None, wait_timeout=1.5, read_only=False):
-            captured["params"] = dict(params or {})
+            captured_calls.append((q, dict(params or {})))
             return []
 
         with unittest.mock.patch.object(storage, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 18.5, "season_mode": "winter"}]), \
@@ -1488,8 +1490,10 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertTrue(ok_s)
         self.assertEqual(lbl_s, "Мой профиль")
         self.assertTrue(len(pid_s) >= 32)
-        self.assertEqual(captured["params"]["$season_mode"], "winter")
-        self.assertIn("Таргет: 18.5°C", captured["params"]["$desc"])
+        self.assertEqual(len(captured_calls), 2)
+        self.assertEqual(captured_calls[0][1]["$season_mode"], "winter")
+        self.assertIn("Таргет: 18.5°C", captured_calls[0][1]["$desc"])
+        self.assertEqual(captured_calls[1][1]["$profile_id"], pid_s)
 
         headers = {"Cookie": f"smart_ic_settings_auth={yandex_oauth.pack_token({'user_id': 'ic-u1', 'ts': 9999999999})}"}
         with unittest.mock.patch.object(yandex_oauth, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 18.5, "season_mode": "winter"}]), \
@@ -1508,7 +1512,23 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertIn("profile_save", prof_res["body"])
         self.assertIn("Лето (охлаждение)", prof_res["body"])
         self.assertIn("2026-12-13", prof_res["body"])
+        self.assertIn('<option value="" selected>— Не выбран —</option>', prof_res["body"])
+
+        dev_linked = {"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 18.5, "season_mode": "summer"}
+        rule_linked = {"device_id": "d1", "profile_id": "bedroom", "window_start": "21:00", "window_end": "10:00", "hysteresis_c": 0.5}
+        self.assertTrue(storage.is_rule_matching_profile(dev_linked, rule_linked, sample_prof[0]))
+        dev_modified = dict(dev_linked, target_temp_c=19.0)
+        self.assertFalse(storage.is_rule_matching_profile(dev_modified, rule_linked, sample_prof[0]))
+
+        with unittest.mock.patch.object(yandex_oauth, "load_ic_devices", return_value=[dev_modified]), \
+             unittest.mock.patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"d1": rule_linked}), \
+             unittest.mock.patch.object(yandex_oauth, "load_ic_control_state", return_value={}), \
+             unittest.mock.patch.object(yandex_oauth, "load_ic_room_profiles", return_value=sample_prof):
+            prof_linked_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "profiles"}})
+        self.assertEqual(prof_linked_res["statusCode"], 200)
+        self.assertIn('<option value="bedroom" selected>Спальня</option>', prof_linked_res["body"])
+        self.assertIn("Настройки изменены вручную", prof_linked_res["body"])
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1040Z-9e4a1c28 | tests/test_smoke.py | test profiles tab with regulation params, save_ic_room_profile uuid, created_at and season_mode
+# BUILD_END: bld-20261213T1050Z-7b2f4e81 | tests/test_smoke.py | test profile_id link in ic_regulation_rules, auto-select and manual diff badge

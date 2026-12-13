@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | db/schema.yql
+-- FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | db/schema.yql
 -- YDB DDL schema for smart-ic and shared base_secrets
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 
@@ -32,6 +32,7 @@ CREATE TABLE ic_regulation_rules (
     user_id Utf8 NOT NULL,
     device_id Utf8 NOT NULL,
     device_name Utf8,
+    profile_id Utf8,
     auto_enabled Bool,
     predictive_enabled Bool,
     hysteresis_c Double,
@@ -135,4 +136,4 @@ CREATE TABLE ic_room_profiles (
     PRIMARY KEY (user_id, profile_id)
 );
 
--- BUILD_END: bld-20261213T1040Z-9e4a1c28 | db/schema.yql | add season_mode and created_at to ic_room_profiles
+-- BUILD_END: bld-20261213T1050Z-7b2f4e81 | db/schema.yql | add profile_id link column to ic_regulation_rules

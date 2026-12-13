@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -29,6 +29,7 @@ from storage import (
     load_ic_telemetry_range,
     apply_ic_room_profile,
     compute_next_window_boundary_utc,
+    is_rule_matching_profile,
     load_ic_room_profiles,
     save_ic_room_profile,
     normalize_hhmm,
@@ -850,17 +851,23 @@ def _render_profiles_tab(
         return _render_no_devices_notice()
 
     selector_html = _render_device_selector_form("profiles", ordered, dev_id)
+    rule = rules_by_id.get(dev_id) or default_ic_regulation_rule(user_id, dev_id, str(dev.get("device_name") or dev_id))
+    cur_profile_id = str(rule.get("profile_id") or "").strip()
     profiles = load_ic_room_profiles(user_id, wait_timeout=1.5)
     dev_q = urllib.parse.quote(dev_id)
 
     if profiles:
-        opts_html = "".join(
-            f'<option value="{html.escape(str(p.get("profile_id") or ""))}">{html.escape(str(p.get("profile_name") or p.get("profile_id") or ""))}</option>'
-            for p in profiles
-        )
-        prof_meta: dict[str, dict[str, str]] = {}
+        matched_prof = next((p for p in profiles if str(p.get("profile_id") or "") == cur_profile_id), None)
+        is_modified = bool(matched_prof and not is_rule_matching_profile(dev, rule, matched_prof))
+        opts_list = [f'<option value="" {"selected" if not matched_prof else ""}>— Не выбран —</option>']
+        prof_meta: dict[str, dict[str, str]] = {
+            "": {"desc": "", "season": "—", "created": "—"},
+        }
         for p in profiles:
             pid = str(p.get("profile_id") or "")
+            pname = str(p.get("profile_name") or pid)
+            sel = "selected" if matched_prof and pid == cur_profile_id else ""
+            opts_list.append(f'<option value="{html.escape(pid)}" {sel}>{html.escape(pname)}</option>')
             p_season = str(p.get("season_mode") or "winter").strip().lower()
             s_lbl = "Лето (охлаждение)" if p_season == "summer" else "Зима (обогрев)"
             c_lbl = _fmt_local_ts(p.get("created_at") or p.get("updated_at"), active_tz)
@@ -869,21 +876,29 @@ def _render_profiles_tab(
                 "season": s_lbl,
                 "created": c_lbl,
             }
-        first_pid = str(profiles[0].get("profile_id") or "")
-        first_info = prof_meta.get(first_pid, {"desc": "", "season": "Зима (обогрев)", "created": "—"})
+        opts_html = "".join(opts_list)
+        active_pid = cur_profile_id if matched_prof else ""
+        first_info = prof_meta.get(active_pid, {"desc": "", "season": "—", "created": "—"})
         meta_json = html.escape(json.dumps(prof_meta, ensure_ascii=False))
+        diff_badge = (
+            '<div style="margin-top:6px"><span class="badge vac">Настройки изменены вручную</span></div>'
+            if is_modified
+            else ""
+        )
+        apply_disabled = "disabled" if not matched_prof else ""
         apply_html = f"""<div class="hub">
 <h2 style="margin-top:0">Применить профиль комнаты</h2>
 <form method="post" action="/settings?tab=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_apply_profile">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <label for="ctrl_room_profile">Выберите профиль из БД</label>
-<select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="var m=JSON.parse(this.getAttribute('data-profiles')||'{{}}');var x=m[this.value]||{{}};var d=document.getElementById('ctrl_profile_desc');if(d)d.textContent=x.desc||'';var s=document.getElementById('ctrl_profile_season');if(s)s.textContent=x.season||'—';var c=document.getElementById('ctrl_profile_created');if(c)c.textContent=x.created||'—';">
+<select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="var m=JSON.parse(this.getAttribute('data-profiles')||'{{}}');var x=m[this.value]||{{}};var d=document.getElementById('ctrl_profile_desc');if(d)d.textContent=x.desc||'';var s=document.getElementById('ctrl_profile_season');if(s)s.textContent=x.season||'—';var c=document.getElementById('ctrl_profile_created');if(c)c.textContent=x.created||'—';var b=document.getElementById('ctrl_profile_apply_btn');if(b)b.disabled=!this.value;">
 {opts_html}
 </select>
+{diff_badge}
 <div class="meta" style="margin-top:8px">Сезонный режим: <strong id="ctrl_profile_season">{html.escape(first_info["season"])}</strong> | Создан: <strong id="ctrl_profile_created">{html.escape(first_info["created"])}</strong></div>
 <div id="ctrl_profile_desc" class="meta" style="margin-top:4px">{html.escape(first_info["desc"])}</div>
-<button type="submit" class="btn-neutral" style="margin-top:8px">Применить профиль</button>
+<button id="ctrl_profile_apply_btn" type="submit" class="btn-neutral" style="margin-top:8px" {apply_disabled}>Применить профиль</button>
 </form>
 </div>"""
     else:
@@ -905,7 +920,6 @@ def _render_profiles_tab(
 </form>
 </div>"""
 
-    rule = rules_by_id.get(dev_id) or default_ic_regulation_rule(user_id, dev_id, str(dev.get("device_name") or dev_id))
     season = str(dev.get("season_mode") or "winter").strip().lower()
     target_t = _parse_target_temp(dev.get("target_temp_c"), 24.0)
     win_start = normalize_hhmm(rule.get("window_start"))
@@ -1008,6 +1022,7 @@ def _render_device_params_tables(
         ("assumed_is_on", _fmt_bool(dev.get("assumed_is_on", False)), "Текущее предполагаемое состояние питания", False),
         ("temperature_c / humidity_pct", sensor_str, "Последние показания датчика (без поправки)", False),
         ("Контур и калибровка (ic_regulation_rules)", "", "", True),
+        ("profile_id", str(rule.get("profile_id") or "—"), "Привязанный профиль комнаты (ic_room_profiles)", False),
         ("auto_enabled", _fmt_bool(rule.get("auto_enabled", True)), "Включено ли автоматическое регулирование", False),
         ("hysteresis_c", _fmt_num(rule.get("hysteresis_c", 1.0), " °C", digits=2), "Полуширина коридора комфорта (T_target ± hysteresis)", False),
         ("overshoot_margin_c", _fmt_num(rule.get("overshoot_margin_c", 2.0), " °C", digits=2), "Запас до жёсткого аварийного отключения (cut-off)", False),
@@ -1844,4 +1859,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261213T1040Z-9e4a1c28 | src/yandex_oauth.py | move regulation params and profiles to dedicated profiles tab
+# BUILD_END: bld-20261213T1050Z-7b2f4e81 | src/yandex_oauth.py | auto-select linked profile in profiles tab and show manual modification badge

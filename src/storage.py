@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | src/storage.py
+# FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | src/storage.py
 import hashlib
 import json
 import math
@@ -617,6 +617,7 @@ def default_ic_regulation_rule(user_id: str, device_id: str, device_name: str = 
         "user_id": str(user_id or "").strip(),
         "device_id": str(device_id or "").strip(),
         "device_name": str(device_name or device_id or "").strip(),
+        "profile_id": "",
         "auto_enabled": True,
         "predictive_enabled": True,
         "hysteresis_c": 1.0,
@@ -654,6 +655,7 @@ def _row_to_ic_regulation_rule(r: dict[str, Any], default_uid: str = "") -> dict
         "user_id": str(r.get("user_id") or default_uid),
         "device_id": str(r.get("device_id") or ""),
         "device_name": str(r.get("device_name") or ""),
+        "profile_id": str(r.get("profile_id") or "").strip(),
         "auto_enabled": bool(r.get("auto_enabled", True)),
         "predictive_enabled": bool(r.get("predictive_enabled", True)),
         "hysteresis_c": r.get("hysteresis_c") if r.get("hysteresis_c") is not None else 1.0,
@@ -730,7 +732,7 @@ def load_ic_regulation_rules(user_id: str, wait_timeout: float = 1.5) -> dict[st
     try:
         q = """
         DECLARE $uid AS Utf8;
-        SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
+        SELECT user_id, device_id, device_name, profile_id, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
                temp_offset_winter_c, temp_offset_summer_c,
                window_start, window_end, min_hold_minutes,
@@ -760,7 +762,7 @@ def load_all_ic_regulation_rules(wait_timeout: float = 1.5) -> dict[tuple[str, s
     ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     try:
         q = """
-        SELECT user_id, device_id, device_name, auto_enabled, predictive_enabled,
+        SELECT user_id, device_id, device_name, profile_id, auto_enabled, predictive_enabled,
                hysteresis_c, overshoot_margin_c, temp_offset_c,
                temp_offset_winter_c, temp_offset_summer_c,
                window_start, window_end, min_hold_minutes,
@@ -804,6 +806,7 @@ def upsert_ic_regulation_rule(
         DECLARE $uid AS Utf8;
         DECLARE $dev_id AS Utf8;
         DECLARE $dev_name AS Utf8;
+        DECLARE $profile_id AS Utf8;
         DECLARE $auto_enabled AS Bool;
         DECLARE $predictive_enabled AS Bool;
         DECLARE $hysteresis_c AS Double?;
@@ -830,7 +833,7 @@ def upsert_ic_regulation_rule(
         DECLARE $max_retry_count AS Int32;
         DECLARE $now_ts AS Utf8;
         UPSERT INTO ic_regulation_rules (
-            user_id, device_id, device_name, auto_enabled, predictive_enabled,
+            user_id, device_id, device_name, profile_id, auto_enabled, predictive_enabled,
             hysteresis_c, overshoot_margin_c, temp_offset_c,
             temp_offset_winter_c, temp_offset_summer_c,
             window_start, window_end, min_hold_minutes,
@@ -840,7 +843,7 @@ def upsert_ic_regulation_rule(
             look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
             gradient_check_min_delta_c, max_retry_count, updated_at
         ) VALUES (
-            $uid, $dev_id, $dev_name, $auto_enabled, $predictive_enabled,
+            $uid, $dev_id, $dev_name, $profile_id, $auto_enabled, $predictive_enabled,
             $hysteresis_c, $overshoot_margin_c, $temp_offset_c,
             $temp_offset_winter_c, $temp_offset_summer_c,
             $window_start, $window_end, $min_hold_minutes,
@@ -855,6 +858,7 @@ def upsert_ic_regulation_rule(
             "$uid": uid,
             "$dev_id": dev_id,
             "$dev_name": str(rule.get("device_name") or dev_id),
+            "$profile_id": str(rule.get("profile_id") or "").strip(),
             "$auto_enabled": _param_bool(rule.get("auto_enabled"), True),
             "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
             "$hysteresis_c": _opt_double(rule.get("hysteresis_c", 1.0)),
@@ -1747,6 +1751,7 @@ def apply_ic_room_profile(
     for k in copy_fields:
         if prof.get(k) is not None:
             rule[k] = prof[k]
+    rule["profile_id"] = pid
     rule_ok = upsert_ic_regulation_rule(uid, dev_id, rule, wait_timeout=wait_timeout)
     dev_ok = True
     dev_copy = dict(dev)
@@ -1906,6 +1911,8 @@ def save_ic_room_profile(
             "$updated_at": now_utc,
         }
         _ydb_exec(q, params=params, wait_timeout=wait_timeout)
+        rule["profile_id"] = pid
+        upsert_ic_regulation_rule(uid, dev_id, rule, wait_timeout=wait_timeout)
         append_log(
             uid,
             "ic_room_profile_saved",
@@ -1923,4 +1930,65 @@ def save_ic_room_profile(
         append_log(uid, "ydb_save_ic_room_profile_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
         return False, str(exc), ""
 
-# BUILD_END: bld-20261213T1040Z-9e4a1c28 | src/storage.py | add save_ic_room_profile with uuid, created_at and season_mode
+
+def is_rule_matching_profile(
+    dev: dict[str, Any] | None,
+    rule: dict[str, Any] | None,
+    prof: dict[str, Any] | None,
+) -> bool:
+    if not isinstance(prof, dict) or not prof:
+        return False
+    d = dev if isinstance(dev, dict) else {}
+    r = rule if isinstance(rule, dict) else {}
+
+    p_target = _opt_double(prof.get("target_temp_c"))
+    if p_target is not None:
+        d_target = _opt_double(d.get("target_temp_c"))
+        if d_target is None or abs(d_target - p_target) > 1e-3:
+            return False
+
+    p_season = str(prof.get("season_mode") or "").strip().lower()
+    if p_season in ("winter", "summer"):
+        d_season_raw = str(d.get("season_mode") or "winter").strip().lower()
+        d_season = "summer" if d_season_raw in ("summer", "cool") else "winter"
+        if d_season != p_season:
+            return False
+
+    bool_fields = ("auto_enabled", "predictive_enabled")
+    for k in bool_fields:
+        if prof.get(k) is not None and bool(r.get(k, True)) != bool(prof[k]):
+            return False
+
+    str_fields = ("window_start", "window_end")
+    for k in str_fields:
+        if prof.get(k) is not None and normalize_hhmm(r.get(k)) != normalize_hhmm(prof.get(k)):
+            return False
+
+    float_fields = (
+        "hysteresis_c", "overshoot_margin_c", "temp_offset_c",
+        "temp_offset_winter_c", "temp_offset_summer_c",
+        "plateau_slope_c_h", "min_r2", "min_slope_c_h", "gradient_check_min_delta_c",
+    )
+    for k in float_fields:
+        pv = _opt_double(prof.get(k))
+        if pv is not None:
+            rv = _opt_double(r.get(k))
+            if rv is None or abs(rv - pv) > 1e-3:
+                return False
+
+    int_fields = (
+        "min_hold_minutes", "startup_delay_minutes", "max_on_minutes", "max_off_minutes",
+        "plateau_check_minutes", "plateau_rest_minutes", "ols_window_minutes",
+        "look_ahead_minutes", "min_points", "smooth_points", "max_retry_count",
+    )
+    for k in int_fields:
+        if prof.get(k) is not None:
+            try:
+                if int(r.get(k) if r.get(k) is not None else -999999) != int(prof[k]):
+                    return False
+            except (TypeError, ValueError):
+                return False
+
+    return True
+
+# BUILD_END: bld-20261213T1050Z-7b2f4e81 | src/storage.py | link ic_regulation_rules.profile_id to ic_room_profiles and add is_rule_matching_profile
