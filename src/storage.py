@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | src/storage.py
+# FILE_BUILD: bld-20261213T1105Z-3c8a1f42 | src/storage.py
 import hashlib
 import json
 import math
@@ -1911,8 +1911,6 @@ def save_ic_room_profile(
             "$updated_at": now_utc,
         }
         _ydb_exec(q, params=params, wait_timeout=wait_timeout)
-        rule["profile_id"] = pid
-        upsert_ic_regulation_rule(uid, dev_id, rule, wait_timeout=wait_timeout)
         append_log(
             uid,
             "ic_room_profile_saved",
@@ -1991,4 +1989,4 @@ def is_rule_matching_profile(
 
     return True
 
-# BUILD_END: bld-20261213T1050Z-7b2f4e81 | src/storage.py | link ic_regulation_rules.profile_id to ic_room_profiles and add is_rule_matching_profile
+# BUILD_END: bld-20261213T1105Z-3c8a1f42 | src/storage.py | do not switch device profile_id on save_ic_room_profile

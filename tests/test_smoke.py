@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1105Z-3c8a1f42 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1490,10 +1490,10 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertTrue(ok_s)
         self.assertEqual(lbl_s, "Мой профиль")
         self.assertTrue(len(pid_s) >= 32)
-        self.assertEqual(len(captured_calls), 2)
+        self.assertEqual(len(captured_calls), 1)
         self.assertEqual(captured_calls[0][1]["$season_mode"], "winter")
         self.assertIn("Таргет: 18.5°C", captured_calls[0][1]["$desc"])
-        self.assertEqual(captured_calls[1][1]["$profile_id"], pid_s)
+        self.assertIn("UPSERT INTO ic_room_profiles", captured_calls[0][0])
 
         headers = {"Cookie": f"smart_ic_settings_auth={yandex_oauth.pack_token({'user_id': 'ic-u1', 'ts': 9999999999})}"}
         with unittest.mock.patch.object(yandex_oauth, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 18.5, "season_mode": "winter"}]), \
@@ -1531,4 +1531,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1050Z-7b2f4e81 | tests/test_smoke.py | test profile_id link in ic_regulation_rules, auto-select and manual diff badge
+# BUILD_END: bld-20261213T1105Z-3c8a1f42 | tests/test_smoke.py | verify save_ic_room_profile does not mutate device profile_id
