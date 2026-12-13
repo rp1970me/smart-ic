@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | db/schema.yql
+-- FILE_BUILD: bld-20261213T1755Z-4a9c2e17 | db/schema.yql
 -- YDB DDL schema for smart-ic and shared base_secrets
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 
@@ -19,7 +19,6 @@ CREATE TABLE ic_devices (
     assumed_is_on Bool,
     season_mode Utf8,
     target_temp_c Double,
-    season_mode Utf8,
     vacation_mode Bool,
     temperature_c Double,
     humidity_pct Double,
@@ -136,4 +135,4 @@ CREATE TABLE ic_room_profiles (
     PRIMARY KEY (user_id, profile_id)
 );
 
--- BUILD_END: bld-20261213T1050Z-7b2f4e81 | db/schema.yql | add profile_id link column to ic_regulation_rules
+-- BUILD_END: bld-20261213T1755Z-4a9c2e17 | db/schema.yql | remove duplicate season_mode column in ic_devices

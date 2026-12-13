@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/index.py
+# FILE_BUILD: bld-20261213T1755Z-4a9c2e17 | src/index.py
 import json
 import math
 import re
@@ -237,119 +237,124 @@ def _run_cron_telemetry_poll() -> dict[str, Any]:
         if not uid or not dev_id or not sensor_id:
             continue
 
-        if sensor_id not in hub_cache:
-            hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid, now_utc=now_utc)
+        try:
+            if sensor_id not in hub_cache:
+                hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid, now_utc=now_utc)
 
-        reading = hub_cache[sensor_id]
-        temp_c = reading.get("temperature_c")
-        hum_pct = reading.get("humidity_pct")
-        has_temp = temp_c is not None and math.isfinite(float(temp_c))
-        has_hum = hum_pct is not None and math.isfinite(float(hum_pct))
+            reading = hub_cache[sensor_id]
+            temp_c = reading.get("temperature_c")
+            hum_pct = reading.get("humidity_pct")
+            has_temp = temp_c is not None and math.isfinite(float(temp_c))
+            has_hum = hum_pct is not None and math.isfinite(float(hum_pct))
 
-        new_temp = float(temp_c) if has_temp else None
-        new_hum = float(hum_pct) if has_hum else None
+            new_temp = float(temp_c) if has_temp else None
+            new_hum = float(hum_pct) if has_hum else None
 
-        if has_temp or has_hum:
-            temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
-            hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
-            if temp_changed or hum_changed:
-                if update_ic_device_telemetry(
-                    uid,
-                    dev_id,
-                    new_temp if temp_changed else None,
-                    new_hum if hum_changed else None,
-                    wait_timeout=1.5,
-                ):
-                    updated += 1
+            if has_temp or has_hum:
+                temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
+                hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
+                if temp_changed or hum_changed:
+                    if update_ic_device_telemetry(
+                        uid,
+                        dev_id,
+                        new_temp if temp_changed else None,
+                        new_hum if hum_changed else None,
+                        wait_timeout=1.5,
+                    ):
+                        updated += 1
 
-        rule = rules.get((uid, dev_id)) or {}
-        ctrl_state = control_states.get((uid, dev_id)) or {}
-        win_info = resolve_effective_window(
-            now_local,
-            str(rule.get("window_start") or ""),
-            str(rule.get("window_end") or ""),
-            ctrl_state,
-            now_utc=now_utc,
-        )
-        in_window = bool(win_info["in_window"])
-        hub_id = str(dev.get("ir_hub_id") or "").strip()
-        remote_is_on: bool | None = None
-        if hub_id and in_window and bool(rule.get("auto_enabled", True)):
-            ac_status = fetch_ir_ac_status(hub_id, dev_id, user_id=uid)
-            if ac_status.get("ok") and ac_status.get("is_on") is not None:
-                remote_is_on = bool(ac_status.get("is_on"))
-
-        ctrl_res = evaluate_and_apply_ic_control(
-            dev=dev,
-            rule=rule,
-            ctrl=ctrl_state,
-            raw_temp_c=new_temp,
-            now_utc=now_utc,
-            in_window=in_window,
-            now_local=now_local,
-            remote_is_on=remote_is_on,
-            clear_window_override=bool(win_info.get("override_expired")),
-        )
-        if ctrl_res.get("action") in ("on", "off") and ctrl_res.get("ok"):
-            control_actions += 1
-        if ctrl_res.get("cutoff"):
-            cutoffs += 1
-
-        if bool(dev.get("vacation_mode", False)):
-            points_skipped += 1
-            points_skipped_vacation += 1
-            continue
-
-        if not in_window:
-            points_skipped += 1
-            points_skipped_window += 1
-            continue
-
-        if not bool(rule.get("auto_enabled", True)):
-            points_skipped += 1
-            points_skipped_auto += 1
-            continue
-
-        if not has_temp and not has_hum:
-            points_skipped += 1
-            continue
-
-        assumed_is_on = bool(ctrl_res.get("assumed_is_on", dev.get("assumed_is_on", False)))
-        fsm_state = str(ctrl_res.get("fsm_state") or "POLL")
-        t_eff = ctrl_res.get("t_eff") if ctrl_res.get("t_eff") is not None else new_temp
-        season_mode = str(dev.get("season_mode") or "winter")
-
-        last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
-        should_write, write_reason = _should_write_telemetry_point(
-            last_pt,
-            t_eff,
-            new_hum,
-            assumed_is_on,
-            season_mode,
-            now_utc,
-            window_start_utc=window_start_utc,
-        )
-        if should_write:
-            ok_pt = append_ic_telemetry_point(
-                uid,
-                {
-                    "device_id": dev_id,
-                    "device_name": str(dev.get("device_name") or dev_id),
-                    "ts": now_utc,
-                    "raw_temp_c": new_temp,
-                    "temperature_c": t_eff,
-                    "humidity_pct": new_hum,
-                    "assumed_is_on": assumed_is_on,
-                    "fsm_state": fsm_state,
-                    "season_mode": season_mode,
-                    "status": write_reason,
-                },
-                wait_timeout=1.5,
+            rule = rules.get((uid, dev_id)) or {}
+            ctrl_state = control_states.get((uid, dev_id)) or {}
+            win_info = resolve_effective_window(
+                now_local,
+                str(rule.get("window_start") or ""),
+                str(rule.get("window_end") or ""),
+                ctrl_state,
+                now_utc=now_utc,
             )
-            if ok_pt:
-                points_written += 1
-        else:
+            in_window = bool(win_info["in_window"])
+            window_start_utc = win_info.get("window_start_utc")
+            hub_id = str(dev.get("ir_hub_id") or "").strip()
+            remote_is_on: bool | None = None
+            if hub_id and in_window and bool(rule.get("auto_enabled", True)):
+                ac_status = fetch_ir_ac_status(hub_id, dev_id, user_id=uid)
+                if ac_status.get("ok") and ac_status.get("is_on") is not None:
+                    remote_is_on = bool(ac_status.get("is_on"))
+
+            ctrl_res = evaluate_and_apply_ic_control(
+                dev=dev,
+                rule=rule,
+                ctrl=ctrl_state,
+                raw_temp_c=new_temp,
+                now_utc=now_utc,
+                in_window=in_window,
+                now_local=now_local,
+                remote_is_on=remote_is_on,
+                clear_window_override=bool(win_info.get("override_expired")),
+            )
+            if ctrl_res.get("action") in ("on", "off") and ctrl_res.get("ok"):
+                control_actions += 1
+            if ctrl_res.get("cutoff"):
+                cutoffs += 1
+
+            if bool(dev.get("vacation_mode", False)):
+                points_skipped += 1
+                points_skipped_vacation += 1
+                continue
+
+            if not in_window:
+                points_skipped += 1
+                points_skipped_window += 1
+                continue
+
+            if not bool(rule.get("auto_enabled", True)):
+                points_skipped += 1
+                points_skipped_auto += 1
+                continue
+
+            if not has_temp and not has_hum:
+                points_skipped += 1
+                continue
+
+            assumed_is_on = bool(ctrl_res.get("assumed_is_on", dev.get("assumed_is_on", False)))
+            fsm_state = str(ctrl_res.get("fsm_state") or "POLL")
+            t_eff = ctrl_res.get("t_eff") if ctrl_res.get("t_eff") is not None else new_temp
+            season_mode = str(dev.get("season_mode") or "winter")
+
+            last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
+            should_write, write_reason = _should_write_telemetry_point(
+                last_pt,
+                t_eff,
+                new_hum,
+                assumed_is_on,
+                season_mode,
+                now_utc,
+                window_start_utc=window_start_utc,
+            )
+            if should_write:
+                ok_pt = append_ic_telemetry_point(
+                    uid,
+                    {
+                        "device_id": dev_id,
+                        "device_name": str(dev.get("device_name") or dev_id),
+                        "ts": now_utc,
+                        "raw_temp_c": new_temp,
+                        "temperature_c": t_eff,
+                        "humidity_pct": new_hum,
+                        "assumed_is_on": assumed_is_on,
+                        "fsm_state": fsm_state,
+                        "season_mode": season_mode,
+                        "status": write_reason,
+                    },
+                    wait_timeout=1.5,
+                )
+                if ok_pt:
+                    points_written += 1
+            else:
+                points_skipped += 1
+        except Exception as exc:
             points_skipped += 1
+            append_log(uid, "cron_device_poll_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
 
     summary = {
         "ok": True,
@@ -516,4 +521,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/index.py | use resolve_effective_window with early cycle start/stop override
+# BUILD_END: bld-20261213T1755Z-4a9c2e17 | src/index.py | fix window_start_utc in _run_cron_telemetry_poll and isolate per-device errors

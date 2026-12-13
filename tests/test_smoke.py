@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1105Z-3c8a1f42 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1755Z-4a9c2e17 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -257,6 +257,74 @@ class SmokeAutomationAndTimezoneTest(unittest.TestCase):
             self.assertIn("points_written", res)
             self.assertGreaterEqual(len(call_order), 2)
             self.assertEqual(call_order[0], "ensure_base_secrets")
+
+    def test_cron_telemetry_poll_writes_point_and_isolates_device_error(self) -> None:
+        devs = [
+            {
+                "user_id": "ic-u1",
+                "device_id": "dev-err",
+                "device_name": "Гостиная",
+                "ir_hub_id": "hub-1",
+                "sensor_id": "hub-1",
+                "assumed_is_on": True,
+                "vacation_mode": False,
+                "season_mode": "winter",
+                "target_temp_c": 20.0,
+            },
+            {
+                "user_id": "ic-u1",
+                "device_id": "dev-ok",
+                "device_name": "Спальня",
+                "ir_hub_id": "hub-2",
+                "sensor_id": "hub-2",
+                "assumed_is_on": False,
+                "vacation_mode": False,
+                "season_mode": "winter",
+                "target_temp_c": 18.5,
+            },
+        ]
+        rules = {
+            ("ic-u1", "dev-err"): {"auto_enabled": True, "window_start": "", "window_end": ""},
+            ("ic-u1", "dev-ok"): {"auto_enabled": True, "window_start": "", "window_end": ""},
+        }
+        written_pts = []
+        logged_errors = []
+
+        def fake_eval(dev, **kwargs):
+            if dev["device_id"] == "dev-err":
+                raise RuntimeError("boom")
+            return {"action": "none", "ok": True, "assumed_is_on": False, "fsm_state": "IDLE_OFF", "t_eff": 18.6}
+
+        def fake_append_pt(uid, row, wait_timeout=1.5):
+            written_pts.append((uid, row))
+            return True
+
+        def fake_log(uid, event, details=None, level="info"):
+            if event == "cron_device_poll_error":
+                logged_errors.append((uid, details))
+
+        with (
+            patch.object(index, "ensure_base_secrets", return_value={}),
+            patch.object(index, "load_all_ic_devices", return_value=devs),
+            patch.object(index, "load_all_ic_regulation_rules", return_value=rules),
+            patch.object(index, "load_all_ic_control_states", return_value={}),
+            patch.object(index, "fetch_tuya_hub_climate", return_value={"ok": True, "temperature_c": 18.6, "humidity_pct": 40.0}),
+            patch.object(index, "fetch_ir_ac_status", return_value={"ok": True, "is_on": False}),
+            patch.object(index, "update_ic_device_telemetry", return_value=True),
+            patch.object(index, "evaluate_and_apply_ic_control", side_effect=fake_eval),
+            patch.object(index, "load_last_ic_telemetry_point", return_value=None),
+            patch.object(index, "append_ic_telemetry_point", side_effect=fake_append_pt),
+            patch.object(index, "append_log", side_effect=fake_log),
+        ):
+            res = index._run_cron_telemetry_poll()
+
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["points_written"], 1)
+        self.assertEqual(len(written_pts), 1)
+        self.assertEqual(written_pts[0][1]["device_id"], "dev-ok")
+        self.assertEqual(written_pts[0][1]["temperature_c"], 18.6)
+        self.assertEqual(len(logged_errors), 1)
+        self.assertEqual(logged_errors[0][1]["device_id"], "dev-err")
 
     def test_relay_control_window_and_hysteresis(self) -> None:
         dev = {
@@ -1531,4 +1599,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1105Z-3c8a1f42 | tests/test_smoke.py | verify save_ic_room_profile does not mutate device profile_id
+# BUILD_END: bld-20261213T1755Z-4a9c2e17 | tests/test_smoke.py | add cron telemetry poll smoke test with valid temp and device error isolation
