@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | db/schema.yql
+-- FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | db/schema.yql
 -- YDB DDL schema for smart-ic and shared base_secrets
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 
@@ -19,6 +19,7 @@ CREATE TABLE ic_devices (
     assumed_is_on Bool,
     season_mode Utf8,
     target_temp_c Double,
+    season_mode Utf8,
     vacation_mode Bool,
     temperature_c Double,
     humidity_pct Double,
@@ -104,6 +105,7 @@ CREATE TABLE ic_room_profiles (
     profile_name Utf8,
     description Utf8,
     target_temp_c Double,
+    season_mode Utf8,
     auto_enabled Bool,
     predictive_enabled Bool,
     hysteresis_c Double,
@@ -128,8 +130,9 @@ CREATE TABLE ic_room_profiles (
     smooth_points Int32,
     gradient_check_min_delta_c Double,
     max_retry_count Int32,
+    created_at Timestamp,
     updated_at Timestamp,
     PRIMARY KEY (user_id, profile_id)
 );
 
--- BUILD_END: bld-20261213T1010Z-8a3c9e14 | db/schema.yql | add window_override columns to ic_control_state and ic_room_profiles table
+-- BUILD_END: bld-20261213T1040Z-9e4a1c28 | db/schema.yql | add season_mode and created_at to ic_room_profiles

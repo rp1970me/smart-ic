@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -524,11 +524,11 @@ class SmokeSettingsTest(unittest.TestCase):
             self.assertEqual(settings_res["statusCode"], 200)
             self.assertNotIn("offset_winter_0", settings_res["body"])
 
-            # Control tab has step=0.1 offsets & regulation params
+            # Profiles tab has step=0.1 offsets & regulation params
             ctrl_res = yandex_oauth.handle_settings({
                 "httpMethod": "GET",
                 "headers": headers,
-                "queryStringParameters": {"tab": "control", "device_id": "dev-bed-1"},
+                "queryStringParameters": {"tab": "profiles", "device_id": "dev-bed-1"},
             })
             self.assertEqual(ctrl_res["statusCode"], 200)
             self.assertIn('name="offset_winter" min="-10" max="10" step="0.1" value="0.4"', ctrl_res["body"])
@@ -954,7 +954,17 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertIn('<button type="submit" disabled>Применить режим и температуру</button>', body)
             self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
             self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
-            self.assertIn('<button type="submit">Сохранить параметры контура</button>', body)
+            self.assertNotIn('<button type="submit">Сохранить параметры контура</button>', body)
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "load_ic_room_profiles", return_value=[]),
+        ):
+            prof_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "profiles"}})
+            self.assertEqual(prof_res["statusCode"], 200)
+            self.assertIn('<button type="submit">Сохранить параметры контура</button>', prof_res["body"])
 
     def test_top_toast_notifications_and_error_diagnostics(self) -> None:
         cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
@@ -1424,6 +1434,8 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
     def test_room_profiles_schema_and_apply(self):
         schema_text = (Path(__file__).resolve().parents[1] / "db" / "schema.yql").read_text(encoding="utf-8")
         self.assertIn("CREATE TABLE ic_room_profiles", schema_text)
+        self.assertIn("season_mode Utf8", schema_text)
+        self.assertIn("created_at Timestamp", schema_text)
         self.assertIn("window_override_mode Utf8", schema_text)
 
         sample_prof = [{
@@ -1432,6 +1444,8 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
             "profile_name": "Спальня",
             "description": "Таргет 18.5",
             "target_temp_c": 18.5,
+            "season_mode": "summer",
+            "created_at": "2026-12-13T09:00:00Z",
             "window_start": "21:00",
             "window_end": "10:00",
             "hysteresis_c": 0.5,
@@ -1447,13 +1461,54 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
             saved_devs[(uid, dev["device_id"])] = dict(dev)
             return True
 
-        with unittest.mock.patch.object(storage, "load_ic_room_profiles", return_value=sample_prof),              unittest.mock.patch.object(storage, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 20.0}]),              unittest.mock.patch.object(storage, "load_ic_regulation_rules", return_value={}),              unittest.mock.patch.object(storage, "upsert_ic_regulation_rule", side_effect=_fake_upsert_rule),              unittest.mock.patch.object(storage, "upsert_ic_device", side_effect=_fake_upsert_dev),              unittest.mock.patch.object(storage, "append_log"):
+        with unittest.mock.patch.object(storage, "load_ic_room_profiles", return_value=sample_prof), \
+             unittest.mock.patch.object(storage, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 20.0, "season_mode": "winter"}]), \
+             unittest.mock.patch.object(storage, "load_ic_regulation_rules", return_value={}), \
+             unittest.mock.patch.object(storage, "upsert_ic_regulation_rule", side_effect=_fake_upsert_rule), \
+             unittest.mock.patch.object(storage, "upsert_ic_device", side_effect=_fake_upsert_dev), \
+             unittest.mock.patch.object(storage, "append_log"):
             ok, label = storage.apply_ic_room_profile("ic-u1", "d1", "bedroom")
         self.assertTrue(ok)
         self.assertEqual(label, "Спальня")
         self.assertEqual(saved_rules[("ic-u1", "d1")]["window_start"], "21:00")
         self.assertEqual(saved_devs[("ic-u1", "d1")]["target_temp_c"], 18.5)
+        self.assertEqual(saved_devs[("ic-u1", "d1")]["season_mode"], "summer")
+
+        captured = {}
+
+        def _fake_ydb_exec(q, params=None, wait_timeout=1.5, read_only=False):
+            captured["params"] = dict(params or {})
+            return []
+
+        with unittest.mock.patch.object(storage, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 18.5, "season_mode": "winter"}]), \
+             unittest.mock.patch.object(storage, "load_ic_regulation_rules", return_value={"d1": {"window_start": "21:00", "window_end": "10:00", "hysteresis_c": 0.5}}), \
+             unittest.mock.patch.object(storage, "_ydb_exec", side_effect=_fake_ydb_exec), \
+             unittest.mock.patch.object(storage, "append_log"):
+            ok_s, lbl_s, pid_s = storage.save_ic_room_profile("ic-u1", "d1", "Мой профиль", "")
+        self.assertTrue(ok_s)
+        self.assertEqual(lbl_s, "Мой профиль")
+        self.assertTrue(len(pid_s) >= 32)
+        self.assertEqual(captured["params"]["$season_mode"], "winter")
+        self.assertIn("Таргет: 18.5°C", captured["params"]["$desc"])
+
+        headers = {"Cookie": f"smart_ic_settings_auth={yandex_oauth.pack_token({'user_id': 'ic-u1', 'ts': 9999999999})}"}
+        with unittest.mock.patch.object(yandex_oauth, "load_ic_devices", return_value=[{"user_id": "ic-u1", "device_id": "d1", "device_name": "Спальня", "target_temp_c": 18.5, "season_mode": "winter"}]), \
+             unittest.mock.patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={}), \
+             unittest.mock.patch.object(yandex_oauth, "load_ic_control_state", return_value={}), \
+             unittest.mock.patch.object(yandex_oauth, "load_ic_room_profiles", return_value=sample_prof):
+            ctrl_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            prof_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "profiles"}})
+        self.assertEqual(ctrl_res["statusCode"], 200)
+        self.assertNotIn("control_apply_profile", ctrl_res["body"])
+        self.assertNotIn("control_params", ctrl_res["body"])
+        self.assertIn("tab=profiles", ctrl_res["body"])
+        self.assertEqual(prof_res["statusCode"], 200)
+        self.assertIn("control_apply_profile", prof_res["body"])
+        self.assertIn("control_params", prof_res["body"])
+        self.assertIn("profile_save", prof_res["body"])
+        self.assertIn("Лето (охлаждение)", prof_res["body"])
+        self.assertIn("2026-12-13", prof_res["body"])
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py | add smoke tests for window override, PNG icons, and room profiles
+# BUILD_END: bld-20261213T1040Z-9e4a1c28 | tests/test_smoke.py | test profiles tab with regulation params, save_ic_room_profile uuid, created_at and season_mode

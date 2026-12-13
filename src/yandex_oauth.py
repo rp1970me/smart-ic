@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -30,6 +30,7 @@ from storage import (
     apply_ic_room_profile,
     compute_next_window_boundary_utc,
     load_ic_room_profiles,
+    save_ic_room_profile,
     normalize_hhmm,
     resolve_effective_window,
     resolve_seasonal_temp_offset,
@@ -834,33 +835,93 @@ def _render_control_tab(
 </form>
 </div>"""
 
-    profiles = load_ic_room_profiles(str(dev.get("user_id") or ""), wait_timeout=1.5)
-    profiles_html = ""
+    return selector_html + status_html + cmd_html + modes_html
+
+
+def _render_profiles_tab(
+    devices: list[dict[str, Any]],
+    rules_by_id: dict[str, dict[str, Any]],
+    user_id: str,
+    req_dev_id: str,
+    active_tz: ZoneInfo,
+) -> str:
+    ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
+    if not dev:
+        return _render_no_devices_notice()
+
+    selector_html = _render_device_selector_form("profiles", ordered, dev_id)
+    profiles = load_ic_room_profiles(user_id, wait_timeout=1.5)
+    dev_q = urllib.parse.quote(dev_id)
+
     if profiles:
         opts_html = "".join(
             f'<option value="{html.escape(str(p.get("profile_id") or ""))}">{html.escape(str(p.get("profile_name") or p.get("profile_id") or ""))}</option>'
             for p in profiles
         )
-        desc_map = {str(p.get("profile_id") or ""): str(p.get("description") or "") for p in profiles}
-        first_desc = str(profiles[0].get("description") or "")
-        desc_json = html.escape(json.dumps(desc_map, ensure_ascii=False))
-        profiles_html = f"""<div class="hub">
-<h2 style="margin-top:0">Профиль комнаты (БД)</h2>
-<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+        prof_meta: dict[str, dict[str, str]] = {}
+        for p in profiles:
+            pid = str(p.get("profile_id") or "")
+            p_season = str(p.get("season_mode") or "winter").strip().lower()
+            s_lbl = "Лето (охлаждение)" if p_season == "summer" else "Зима (обогрев)"
+            c_lbl = _fmt_local_ts(p.get("created_at") or p.get("updated_at"), active_tz)
+            prof_meta[pid] = {
+                "desc": str(p.get("description") or ""),
+                "season": s_lbl,
+                "created": c_lbl,
+            }
+        first_pid = str(profiles[0].get("profile_id") or "")
+        first_info = prof_meta.get(first_pid, {"desc": "", "season": "Зима (обогрев)", "created": "—"})
+        meta_json = html.escape(json.dumps(prof_meta, ensure_ascii=False))
+        apply_html = f"""<div class="hub">
+<h2 style="margin-top:0">Применить профиль комнаты</h2>
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_apply_profile">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
-<label for="ctrl_room_profile">Выберите профиль</label>
-<select id="ctrl_room_profile" name="profile_id" data-descriptions="{desc_json}" onchange="var m=JSON.parse(this.getAttribute('data-descriptions')||'{{}}');var el=document.getElementById('ctrl_profile_desc');if(el)el.textContent=m[this.value]||'';">
+<label for="ctrl_room_profile">Выберите профиль из БД</label>
+<select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="var m=JSON.parse(this.getAttribute('data-profiles')||'{{}}');var x=m[this.value]||{{}};var d=document.getElementById('ctrl_profile_desc');if(d)d.textContent=x.desc||'';var s=document.getElementById('ctrl_profile_season');if(s)s.textContent=x.season||'—';var c=document.getElementById('ctrl_profile_created');if(c)c.textContent=x.created||'—';">
 {opts_html}
 </select>
-<div id="ctrl_profile_desc" class="meta" style="margin-top:6px">{html.escape(first_desc)}</div>
+<div class="meta" style="margin-top:8px">Сезонный режим: <strong id="ctrl_profile_season">{html.escape(first_info["season"])}</strong> | Создан: <strong id="ctrl_profile_created">{html.escape(first_info["created"])}</strong></div>
+<div id="ctrl_profile_desc" class="meta" style="margin-top:4px">{html.escape(first_info["desc"])}</div>
 <button type="submit" class="btn-neutral" style="margin-top:8px">Применить профиль</button>
 </form>
 </div>"""
+    else:
+        apply_html = '<div class="hub"><h2 style="margin-top:0">Применить профиль комнаты</h2><div class="meta">Сохранённых профилей в БД пока нет.</div></div>'
 
-    params_html = f"""{profiles_html}<div class="hub">
+    cur_season = "Лето (охлаждение)" if str(dev.get("season_mode") or "winter").strip().lower() == "summer" else "Зима (обогрев)"
+    cur_target = _parse_target_temp(dev.get("target_temp_c"), 24.0)
+    save_html = f"""<div class="hub">
+<h2 style="margin-top:0">Сохранить текущие настройки как профиль</h2>
+<div class="meta">Будут сохранены все текущие правила контура выбранного устройства, целевая температура (<code>{cur_target} °C</code>) и сезонный режим (<code>{html.escape(cur_season)}</code>).</div>
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+<input type="hidden" name="action" value="profile_save">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<label for="prof_new_name">Название профиля</label>
+<input id="prof_new_name" type="text" name="profile_name" required maxlength="80" placeholder="Например: Гостиная (зима)">
+<label for="prof_new_desc">Описание</label>
+<input id="prof_new_desc" type="text" name="description" maxlength="400" placeholder="Необязательно — если оставить пустым, заполнится сводкой параметров">
+<button type="submit" style="margin-top:10px">Сохранить профиль</button>
+</form>
+</div>"""
+
+    rule = rules_by_id.get(dev_id) or default_ic_regulation_rule(user_id, dev_id, str(dev.get("device_name") or dev_id))
+    season = str(dev.get("season_mode") or "winter").strip().lower()
+    target_t = _parse_target_temp(dev.get("target_temp_c"), 24.0)
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    off_winter = _parse_temp_offset(rule.get("temp_offset_winter_c"), 0.0)
+    off_summer = _parse_temp_offset(rule.get("temp_offset_summer_c"), 0.0)
+    try:
+        hyst = round(float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0), 2)
+        if not math.isfinite(hyst) or hyst <= 0:
+            hyst = 1.0
+    except Exception:
+        hyst = 1.0
+
+    params_html = f"""<div class="hub">
 <h2 style="margin-top:0">Параметры контура регулирования</h2>
-<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_params">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="row">
@@ -905,7 +966,7 @@ def _render_control_tab(
 </form>
 </div>"""
 
-    return selector_html + status_html + cmd_html + modes_html + params_html
+    return selector_html + apply_html + params_html + save_html
 
 
 def _render_device_params_tables(
@@ -1535,8 +1596,8 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             notice = _toast_html("err", f"Привязки сохранены ({saved_count}), но возникла ошибка:{tz_err}")
         else:
             notice = _toast_html("ok", f"Привязки сохранены (устройств: {saved_count}, удалено: {deleted_count}).{tz_msg}")
-    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params", "control_apply_profile"):
-        post_tab = "control"
+    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params", "control_apply_profile", "profile_save"):
+        post_tab = "profiles" if post_action in ("control_apply_profile", "profile_save", "control_params") else "control"
         devs_now = load_ic_devices(user_id, wait_timeout=1.5)
         target_dev = next((d for d in devs_now if str(d.get("device_id") or "").strip() == req_dev_id), None)
         if not target_dev:
@@ -1658,6 +1719,14 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                 notice = _toast_html("ok", f"Профиль «{prof_label}» применён.")
             else:
                 notice = _toast_html("err", f"Не удалось применить профиль ({prof_label}).")
+        elif post_action == "profile_save":
+            prof_name = str(form.get("profile_name") or "").strip()
+            prof_desc = str(form.get("description") or "").strip()
+            ok, prof_label, _ = save_ic_room_profile(user_id, req_dev_id, prof_name, prof_desc, wait_timeout=1.5)
+            if ok:
+                notice = _toast_html("ok", f"Профиль «{prof_label}» сохранён в БД.")
+            else:
+                notice = _toast_html("err", f"Не удалось сохранить профиль ({prof_label}).")
         elif post_action == "control_params":
             rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
             cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
@@ -1696,7 +1765,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                     notice = _toast_html("ok", "Параметры контура сохранены.")
 
     raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
-    active_tab = raw_tab if raw_tab in ("control", "params", "history", "settings") else "settings"
+    active_tab = raw_tab if raw_tab in ("control", "params", "profiles", "history", "settings") else "settings"
 
     active_tz_name = get_active_tz_name()
     active_tz = get_active_tz()
@@ -1710,6 +1779,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         '<div class="tabs">'
         f'<a class="tab {"active" if active_tab == "control" else ""}" href="/settings?tab=control{dev_suffix}">Управление</a>'
         f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params{dev_suffix}">Параметры</a>'
+        f'<a class="tab {"active" if active_tab == "profiles" else ""}" href="/settings?tab=profiles{dev_suffix}">Профили</a>'
         f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history{dev_suffix}">История</a>'
         f'<a class="tab {"active" if active_tab == "settings" else ""}" href="/settings">Настройки</a>'
         '</div>'
@@ -1731,6 +1801,12 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             _, _, active_dev_id = _select_active_device(existing, req_dev_id)
             ctrl_by_id = {active_dev_id: load_ic_control_state(user_id, active_dev_id, wait_timeout=1.5)} if active_dev_id else {}
             main_html = _render_device_params_tables(existing, rules_by_id, ctrl_by_id, active_tz, req_dev_id=req_dev_id)
+    elif active_tab == "profiles":
+        if not existing:
+            main_html = _render_no_devices_notice()
+        else:
+            rules_by_id = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+            main_html = _render_profiles_tab(existing, rules_by_id, user_id, req_dev_id, active_tz)
     elif active_tab == "history":
         if not existing:
             main_html = _render_no_devices_notice()
@@ -1768,4 +1844,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/yandex_oauth.py | add early cycle start/stop, room profiles UI, and PNG PWA icons
+# BUILD_END: bld-20261213T1040Z-9e4a1c28 | src/yandex_oauth.py | move regulation params and profiles to dedicated profiles tab

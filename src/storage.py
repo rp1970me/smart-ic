@@ -1,9 +1,10 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/storage.py
+# FILE_BUILD: bld-20261213T1040Z-9e4a1c28 | src/storage.py
 import hashlib
 import json
 import math
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
@@ -1646,6 +1647,11 @@ def _row_to_ic_room_profile(r: dict[str, Any], default_uid: str = "") -> dict[st
         "profile_name": str(r.get("profile_name") or r.get("profile_id") or ""),
         "description": str(r.get("description") or ""),
         "target_temp_c": _opt_double(r.get("target_temp_c")),
+        "season_mode": (
+            "summer"
+            if str(r.get("season_mode") or "winter").strip().lower() in ("summer", "cool")
+            else "winter"
+        ),
         "auto_enabled": bool(r.get("auto_enabled", True)),
         "predictive_enabled": bool(r.get("predictive_enabled", True)),
         "hysteresis_c": _opt_double(r.get("hysteresis_c")),
@@ -1670,6 +1676,11 @@ def _row_to_ic_room_profile(r: dict[str, Any], default_uid: str = "") -> dict[st
         "smooth_points": r.get("smooth_points"),
         "gradient_check_min_delta_c": _opt_double(r.get("gradient_check_min_delta_c")),
         "max_retry_count": r.get("max_retry_count"),
+        "created_at": (
+            _to_utc_iso(r.get("created_at"))
+            if r.get("created_at") is not None
+            else (_to_utc_iso(r.get("updated_at")) if r.get("updated_at") is not None else None)
+        ),
         "updated_at": _to_utc_iso(r.get("updated_at")) if r.get("updated_at") is not None else None,
     }
 
@@ -1681,14 +1692,14 @@ def load_ic_room_profiles(user_id: str, wait_timeout: float = 1.5) -> list[dict[
     try:
         q = """
         DECLARE $uid AS Utf8;
-        SELECT user_id, profile_id, profile_name, description, target_temp_c,
+        SELECT user_id, profile_id, profile_name, description, target_temp_c, season_mode,
                auto_enabled, predictive_enabled, hysteresis_c, overshoot_margin_c,
                temp_offset_c, temp_offset_winter_c, temp_offset_summer_c,
                window_start, window_end, min_hold_minutes, startup_delay_minutes,
                max_on_minutes, max_off_minutes, plateau_check_minutes,
                plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes,
                look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
-               gradient_check_min_delta_c, max_retry_count, updated_at
+               gradient_check_min_delta_c, max_retry_count, created_at, updated_at
         FROM ic_room_profiles
         WHERE user_id = $uid
         ORDER BY profile_name;
@@ -1738,9 +1749,16 @@ def apply_ic_room_profile(
             rule[k] = prof[k]
     rule_ok = upsert_ic_regulation_rule(uid, dev_id, rule, wait_timeout=wait_timeout)
     dev_ok = True
+    dev_copy = dict(dev)
+    dev_changed = False
     if prof.get("target_temp_c") is not None:
-        dev_copy = dict(dev)
         dev_copy["target_temp_c"] = float(prof["target_temp_c"])
+        dev_changed = True
+    prof_season = str(prof.get("season_mode") or "").strip().lower()
+    if prof_season in ("winter", "summer"):
+        dev_copy["season_mode"] = prof_season
+        dev_changed = True
+    if dev_changed:
         dev_ok = upsert_ic_device(uid, dev_copy, wait_timeout=wait_timeout)
     ok = bool(rule_ok and dev_ok)
     append_log(
@@ -1751,10 +1769,158 @@ def apply_ic_room_profile(
             "profile_id": pid,
             "profile_name": prof.get("profile_name"),
             "target_temp_c": prof.get("target_temp_c"),
+            "season_mode": prof_season or None,
             "ok": ok,
         },
         level="info" if ok else "warn",
     )
     return ok, str(prof.get("profile_name") or pid)
 
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/storage.py | window_override helpers, ic_control_state override columns, and ic_room_profiles support
+
+def save_ic_room_profile(
+    user_id: str,
+    device_id: str,
+    profile_name: str,
+    description: str = "",
+    wait_timeout: float = 1.5,
+) -> tuple[bool, str, str]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    name = str(profile_name or "").strip()
+    if not uid or not dev_id:
+        return False, "invalid_params", ""
+    if not name:
+        return False, "empty_profile_name", ""
+    devs = load_ic_devices(uid, wait_timeout=wait_timeout)
+    dev = next((d for d in devs if d.get("device_id") == dev_id), None)
+    if not dev:
+        return False, "device_not_found", ""
+    rules = load_ic_regulation_rules(uid, wait_timeout=wait_timeout)
+    rule = dict(rules.get(dev_id) or default_ic_regulation_rule(uid, dev_id, str(dev.get("device_name") or dev_id)))
+
+    season_raw = str(dev.get("season_mode") or "winter").strip().lower()
+    season_mode = "summer" if season_raw in ("summer", "cool") else "winter"
+    target_temp = _opt_double(dev.get("target_temp_c"))
+    if target_temp is None:
+        target_temp = 24.0
+    win_s = normalize_hhmm(rule.get("window_start"))
+    win_e = normalize_hhmm(rule.get("window_end"))
+    win_label = f"{win_s}–{win_e}" if (win_s and win_e) else "24/7"
+    hyst_val = _opt_double(rule.get("hysteresis_c"))
+    if hyst_val is None:
+        hyst_val = 1.0
+    desc = str(description or "").strip()
+    if not desc:
+        season_ru = "лето" if season_mode == "summer" else "зима"
+        desc = f"Таргет: {target_temp:.1f}°C | Режим: {season_ru} | Окно: {win_label} | Гистерезис: {hyst_val:.1f}°C"
+
+    pid = str(uuid.uuid4())
+    now_utc = _to_utc_iso()
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $pid AS Utf8;
+        DECLARE $pname AS Utf8;
+        DECLARE $desc AS Utf8;
+        DECLARE $target_temp_c AS Double;
+        DECLARE $season_mode AS Utf8;
+        DECLARE $auto_enabled AS Bool;
+        DECLARE $predictive_enabled AS Bool;
+        DECLARE $hysteresis_c AS Double;
+        DECLARE $overshoot_margin_c AS Double;
+        DECLARE $temp_offset_c AS Double;
+        DECLARE $temp_offset_winter_c AS Double;
+        DECLARE $temp_offset_summer_c AS Double;
+        DECLARE $window_start AS Utf8;
+        DECLARE $window_end AS Utf8;
+        DECLARE $min_hold_minutes AS Int32;
+        DECLARE $startup_delay_minutes AS Int32;
+        DECLARE $max_on_minutes AS Int32;
+        DECLARE $max_off_minutes AS Int32;
+        DECLARE $plateau_check_minutes AS Int32;
+        DECLARE $plateau_slope_c_h AS Double;
+        DECLARE $plateau_rest_minutes AS Int32;
+        DECLARE $ols_window_minutes AS Int32;
+        DECLARE $look_ahead_minutes AS Int32;
+        DECLARE $min_r2 AS Double;
+        DECLARE $min_slope_c_h AS Double;
+        DECLARE $min_points AS Int32;
+        DECLARE $smooth_points AS Int32;
+        DECLARE $gradient_check_min_delta_c AS Double;
+        DECLARE $max_retry_count AS Int32;
+        DECLARE $created_at AS Utf8;
+        DECLARE $updated_at AS Utf8;
+        UPSERT INTO ic_room_profiles (
+            user_id, profile_id, profile_name, description, target_temp_c, season_mode,
+            auto_enabled, predictive_enabled, hysteresis_c, overshoot_margin_c,
+            temp_offset_c, temp_offset_winter_c, temp_offset_summer_c,
+            window_start, window_end, min_hold_minutes, startup_delay_minutes,
+            max_on_minutes, max_off_minutes, plateau_check_minutes,
+            plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes,
+            look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
+            gradient_check_min_delta_c, max_retry_count, created_at, updated_at
+        ) VALUES (
+            $uid, $pid, $pname, $desc, $target_temp_c, $season_mode,
+            $auto_enabled, $predictive_enabled, $hysteresis_c, $overshoot_margin_c,
+            $temp_offset_c, $temp_offset_winter_c, $temp_offset_summer_c,
+            $window_start, $window_end, $min_hold_minutes, $startup_delay_minutes,
+            $max_on_minutes, $max_off_minutes, $plateau_check_minutes,
+            $plateau_slope_c_h, $plateau_rest_minutes, $ols_window_minutes,
+            $look_ahead_minutes, $min_r2, $min_slope_c_h, $min_points, $smooth_points,
+            $gradient_check_min_delta_c, $max_retry_count,
+            CAST($created_at AS Timestamp), CAST($updated_at AS Timestamp)
+        );
+        """
+        params = {
+            "$uid": uid,
+            "$pid": pid,
+            "$pname": name,
+            "$desc": desc,
+            "$target_temp_c": float(target_temp),
+            "$season_mode": season_mode,
+            "$auto_enabled": _param_bool(rule.get("auto_enabled"), True),
+            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
+            "$hysteresis_c": float(hyst_val),
+            "$overshoot_margin_c": float(_opt_double(rule.get("overshoot_margin_c")) or 2.0),
+            "$temp_offset_c": float(_opt_double(rule.get("temp_offset_c")) or 0.0),
+            "$temp_offset_winter_c": float(_opt_double(rule.get("temp_offset_winter_c")) or 0.0),
+            "$temp_offset_summer_c": float(_opt_double(rule.get("temp_offset_summer_c")) or 0.0),
+            "$window_start": win_s,
+            "$window_end": win_e,
+            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), 15),
+            "$startup_delay_minutes": _param_int(rule.get("startup_delay_minutes"), 5),
+            "$max_on_minutes": _param_int(rule.get("max_on_minutes"), 0),
+            "$max_off_minutes": _param_int(rule.get("max_off_minutes"), 0),
+            "$plateau_check_minutes": _param_int(rule.get("plateau_check_minutes"), 0),
+            "$plateau_slope_c_h": float(_opt_double(rule.get("plateau_slope_c_h")) or 0.08),
+            "$plateau_rest_minutes": _param_int(rule.get("plateau_rest_minutes"), 35),
+            "$ols_window_minutes": _param_int(rule.get("ols_window_minutes"), 30),
+            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), 15),
+            "$min_r2": float(_opt_double(rule.get("min_r2")) or 0.6),
+            "$min_slope_c_h": float(_opt_double(rule.get("min_slope_c_h")) or 0.2),
+            "$min_points": _param_int(rule.get("min_points"), 5),
+            "$smooth_points": _param_int(rule.get("smooth_points"), 3),
+            "$gradient_check_min_delta_c": float(_opt_double(rule.get("gradient_check_min_delta_c")) or 0.1),
+            "$max_retry_count": _param_int(rule.get("max_retry_count"), 3),
+            "$created_at": now_utc,
+            "$updated_at": now_utc,
+        }
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
+        append_log(
+            uid,
+            "ic_room_profile_saved",
+            {
+                "device_id": dev_id,
+                "profile_id": pid,
+                "profile_name": name,
+                "target_temp_c": target_temp,
+                "season_mode": season_mode,
+            },
+            level="info",
+        )
+        return True, name, pid
+    except Exception as exc:
+        append_log(uid, "ydb_save_ic_room_profile_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False, str(exc), ""
+
+# BUILD_END: bld-20261213T1040Z-9e4a1c28 | src/storage.py | add save_ic_room_profile with uuid, created_at and season_mode
