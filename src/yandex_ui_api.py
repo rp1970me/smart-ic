@@ -1,13 +1,13 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261213T1930Z-4d75fb6f | src/yandex_ui_api.py
 from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
 from storage import (
     append_log,
-    evaluate_regulation_window,
     resolve_effective_window,
     get_active_tz,
+    load_ic_control_state,
     load_ic_devices,
     load_ic_regulation_rules,
     resolve_seasonal_temp_offset,
@@ -585,4 +585,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/yandex_ui_api.py | respect window_override on vacation exit
+# BUILD_END: bld-20261213T1930Z-4d75fb6f | src/yandex_ui_api.py | import load_ic_control_state for vacation exit and drop unused import

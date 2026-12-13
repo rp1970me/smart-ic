@@ -1,7 +1,6 @@
-# FILE_BUILD: bld-20261213T1755Z-4a9c2e17 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1930Z-289503f3 | tests/test_smoke.py
 import ast
 import json
-import os
 import re
 import sys
 import unittest
@@ -1089,7 +1088,10 @@ class SmokeDualFailsafeTest(unittest.TestCase):
         self.assertTrue(res_on["ok"])
         self.assertIs(res_on["is_on"], True)
 
-        with patch.object(tuya_client, "tuya_request", return_value={"success": False, "code": 500, "msg": "err"}):
+        with (
+            patch.object(tuya_client, "tuya_request", return_value={"success": False, "code": 500, "msg": "err"}),
+            patch.object(tuya_client, "append_log"),
+        ):
             res_err = tuya_client.fetch_ir_ac_status("hub-1", "rem-1", user_id="ic-u1")
         self.assertFalse(res_err["ok"])
         self.assertIsNone(res_err["is_on"])
@@ -1597,6 +1599,63 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertIn('<option value="bedroom" selected>Спальня</option>', prof_linked_res["body"])
         self.assertIn("Настройки изменены вручную", prof_linked_res["body"])
 
+    def test_settings_cycle_start_stop_and_vacation_exit(self) -> None:
+        headers = {"Cookie": f"smart_ic_settings_auth={yandex_oauth.pack_token({'user_id': 'ic-u1', 'ts': 9999999999})}"}
+        dev = {
+            "user_id": "ic-u1",
+            "device_id": "d1",
+            "device_name": "Спальня",
+            "ir_hub_id": "hub-1",
+            "assumed_is_on": False,
+            "vacation_mode": True,
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+        }
+        rule = {"device_id": "d1", "window_start": "21:00", "window_end": "10:00", "auto_enabled": True}
+        saved_states = []
+        with (
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[dev]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"d1": rule}),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
+            patch.object(yandex_oauth, "upsert_ic_control_state", side_effect=lambda u, d, s, **kw: saved_states.append(dict(s)) or True),
+            patch.object(yandex_oauth, "append_log"),
+        ):
+            r_start = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_modes&device_id=d1&mode_cmd=cycle_start",
+            })
+            self.assertEqual(r_start["statusCode"], 200)
+            self.assertIn("Цикл запущен досрочно", r_start["body"])
+            self.assertEqual(saved_states[-1]["window_override_mode"], "force_in")
+
+            r_stop = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_modes&device_id=d1&mode_cmd=cycle_stop",
+            })
+            self.assertEqual(r_stop["statusCode"], 200)
+            self.assertIn("Цикл завершён досрочно", r_stop["body"])
+            self.assertEqual(saved_states[-1]["window_override_mode"], "force_out")
+
+        with (
+            patch.object(yandex_ui_api, "load_ic_devices", return_value=[dev]),
+            patch.object(yandex_ui_api, "load_ic_regulation_rules", return_value={"d1": rule}),
+            patch.object(yandex_ui_api, "load_ic_control_state", return_value={}),
+            patch.object(yandex_ui_api, "upsert_ic_control_state", return_value=True),
+            patch.object(yandex_ui_api, "upsert_ic_device", return_value=True),
+            patch.object(yandex_ui_api, "fetch_tuya_hub_climate", return_value={"temperature_c": 18.0, "humidity_pct": 40}),
+            patch.object(yandex_ui_api, "append_log"),
+        ):
+            vac_res = yandex_ui_api.handle_action(
+                user_id="ic-u1",
+                request_id="req-vac-exit",
+                payload={"payload": {"devices": [{"id": "ic:d1", "capabilities": [{"type": "devices.capabilities.toggle", "state": {"instance": "pause", "value": False}}]}]}},
+            )
+            self.assertEqual(vac_res["payload"]["devices"][0]["capabilities"][0]["state"]["action_result"]["status"], "DONE")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1755Z-4a9c2e17 | tests/test_smoke.py | add cron telemetry poll smoke test with valid temp and device error isolation
+# BUILD_END: bld-20261213T1930Z-289503f3 | tests/test_smoke.py | add cycle_start/cycle_stop and vacation_exit smoke test and silence warn log

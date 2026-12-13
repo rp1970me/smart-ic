@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1050Z-7b2f4e81 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261213T1930Z-3d7ff9e0 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -37,6 +37,7 @@ from storage import (
     resolve_seasonal_temp_offset,
     set_secret,
     sync_ic_devices,
+    upsert_ic_control_state,
     upsert_ic_device,
     upsert_ic_regulation_rule,
 )
@@ -1859,4 +1860,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261213T1050Z-7b2f4e81 | src/yandex_oauth.py | auto-select linked profile in profiles tab and show manual modification badge
+# BUILD_END: bld-20261213T1930Z-3d7ff9e0 | src/yandex_oauth.py | import upsert_ic_control_state for cycle_start and cycle_stop

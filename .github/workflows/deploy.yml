@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1125Z-4f7c2a91 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261213T1930Z-0d0b55f5 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
@@ -20,6 +20,150 @@ jobs:
 
       - name: Validate Python syntax
         run: python3 -m py_compile src/*.py
+
+      - name: Check undefined names and unused imports
+        run: |
+          python3 - << 'EOF'
+          import ast, builtins, pathlib
+
+          BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__"}
+          errors = []
+          warnings = []
+
+          def check_file(path: pathlib.Path) -> None:
+              tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+              mod_defs = set(BUILTINS)
+              imported = {}
+              for node in tree.body:
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                      mod_defs.add(node.name)
+                  elif isinstance(node, ast.Import):
+                      for a in node.names:
+                          nm = a.asname or a.name.split(".")[0]
+                          mod_defs.add(nm)
+                          imported[nm] = node.lineno
+                  elif isinstance(node, ast.ImportFrom):
+                      for a in node.names:
+                          if a.name != "*":
+                              nm = a.asname or a.name
+                              mod_defs.add(nm)
+                              imported[nm] = node.lineno
+                  elif isinstance(node, ast.Assign):
+                      for t in node.targets:
+                          for sub in ast.walk(t):
+                              if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                                  mod_defs.add(sub.id)
+                  elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                      mod_defs.add(node.target.id)
+
+              used_names = set()
+
+              def collect_locals(stmts):
+                  res = set()
+                  for s in stmts:
+                      if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                          res.add(s.name)
+                      elif isinstance(s, ast.Import):
+                          for a in s.names:
+                              res.add(a.asname or a.name.split(".")[0])
+                      elif isinstance(s, ast.ImportFrom):
+                          for a in s.names:
+                              if a.name != "*":
+                                  res.add(a.asname or a.name)
+                      elif isinstance(s, ast.Assign):
+                          for t in s.targets:
+                              for sub in ast.walk(t):
+                                  if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                                      res.add(sub.id)
+                      elif isinstance(s, (ast.AnnAssign, ast.AugAssign)) and isinstance(s.target, ast.Name):
+                          res.add(s.target.id)
+                      elif isinstance(s, (ast.For, ast.AsyncFor)):
+                          for sub in ast.walk(s.target):
+                              if isinstance(sub, ast.Name):
+                                  res.add(sub.id)
+                          res |= collect_locals(s.body + s.orelse)
+                      elif isinstance(s, ast.With):
+                          for item in s.items:
+                              if item.optional_vars:
+                                  for sub in ast.walk(item.optional_vars):
+                                      if isinstance(sub, ast.Name):
+                                          res.add(sub.id)
+                          res |= collect_locals(s.body)
+                      elif isinstance(s, ast.Try):
+                          res |= collect_locals(s.body + s.orelse + s.finalbody)
+                          for h in s.handlers:
+                              if h.name:
+                                  res.add(h.name)
+                              res |= collect_locals(h.body)
+                      elif isinstance(s, (ast.If, ast.While)):
+                          res |= collect_locals(s.body + s.orelse)
+                  return res
+
+              def walk_scope(stmts, bound):
+                  local = set(bound) | collect_locals(stmts)
+                  class Visitor(ast.NodeVisitor):
+                      def __init__(self, scope):
+                          self.scope = scope
+                      def visit_FunctionDef(self, fn):
+                          args = {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
+                          if fn.args.vararg: args.add(fn.args.vararg.arg)
+                          if fn.args.kwarg: args.add(fn.args.kwarg.arg)
+                          for d in fn.decorator_list: self.visit(d)
+                          if fn.returns: self.visit(fn.returns)
+                          for d in fn.args.defaults + [x for x in fn.args.kw_defaults if x]: self.visit(d)
+                          walk_scope(fn.body, self.scope | args)
+                      visit_AsyncFunctionDef = visit_FunctionDef
+                      def visit_ClassDef(self, cls):
+                          for b in cls.bases + cls.keywords: self.visit(b)
+                          walk_scope(cls.body, self.scope)
+                      def visit_Lambda(self, lam):
+                          args = {a.arg for a in lam.args.posonlyargs + lam.args.args + lam.args.kwonlyargs}
+                          if lam.args.vararg: args.add(lam.args.vararg.arg)
+                          if lam.args.kwarg: args.add(lam.args.kwarg.arg)
+                          Visitor(self.scope | args).visit(lam.body)
+                      def visit_ListComp(self, node):
+                          s = set(self.scope)
+                          for gen in node.generators:
+                              Visitor(s).visit(gen.iter)
+                              for sub in ast.walk(gen.target):
+                                  if isinstance(sub, ast.Name): s.add(sub.id)
+                              for ifc in gen.ifs:
+                                  Visitor(s).visit(ifc)
+                          Visitor(s).visit(node.elt)
+                      visit_SetComp = visit_ListComp
+                      visit_GeneratorExp = visit_ListComp
+                      def visit_DictComp(self, node):
+                          s = set(self.scope)
+                          for gen in node.generators:
+                              Visitor(s).visit(gen.iter)
+                              for sub in ast.walk(gen.target):
+                                  if isinstance(sub, ast.Name): s.add(sub.id)
+                              for ifc in gen.ifs:
+                                  Visitor(s).visit(ifc)
+                          Visitor(s).visit(node.key)
+                          Visitor(s).visit(node.value)
+                      def visit_Name(self, n):
+                          if isinstance(n.ctx, ast.Load):
+                              used_names.add(n.id)
+                              if n.id not in self.scope:
+                                  errors.append(f"UNDEFINED {path.as_posix()}:{n.lineno}: {n.id}")
+                  v = Visitor(local)
+                  for stmt in stmts:
+                      v.visit(stmt)
+
+              walk_scope(tree.body, mod_defs)
+              for nm, ln in imported.items():
+                  if nm not in used_names:
+                      warnings.append(f"WARN UNUSED IMPORT {path.as_posix()}:{ln}: {nm}")
+
+          for p in sorted(pathlib.Path("src").glob("*.py")):
+              check_file(p)
+          for w in warnings:
+              print(w)
+          if errors:
+              raise SystemExit("\n".join(errors))
+          print(f"AST static check passed (0 undefined names, {len(warnings)} unused import warnings)")
+          EOF
 
       - name: Check deployment secrets
         id: check_secrets
@@ -199,4 +343,4 @@ jobs:
               raise SystemExit(res.returncode)
           EOF
           rm -rf versions.json deploy-package.zip build_src
-# BUILD_END: bld-20261212T1125Z-4f7c2a91 | .github/workflows/deploy.yml | preinstall requirements in GitHub Actions and deploy via Object Storage package
+# BUILD_END: bld-20261213T1930Z-0d0b55f5 | .github/workflows/deploy.yml | add AST check for undefined names and unused imports

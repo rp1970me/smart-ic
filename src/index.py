@@ -1,8 +1,8 @@
-# FILE_BUILD: bld-20261213T1755Z-4a9c2e17 | src/index.py
+# FILE_BUILD: bld-20261213T1930Z-a07a87a7 | src/index.py
 import json
 import math
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from automation import evaluate_and_apply_ic_control
@@ -16,7 +16,6 @@ from storage import (
     append_ic_telemetry_point,
     append_log,
     ensure_base_secrets,
-    evaluate_regulation_window,
     resolve_effective_window,
     get_active_tz,
     load_all_ic_control_states,
@@ -521,4 +520,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261213T1755Z-4a9c2e17 | src/index.py | fix window_start_utc in _run_cron_telemetry_poll and isolate per-device errors
+# BUILD_END: bld-20261213T1930Z-a07a87a7 | src/index.py | remove unused timedelta and evaluate_regulation_window imports
