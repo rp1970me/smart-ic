@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/tuya_client.py
+# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -261,46 +261,7 @@ def _parse_tuya_prop_time_sec(raw_time: Any) -> float | None:
     return t_val / 1000.0 if t_val > 1e11 else t_val
 
 
-def fetch_tuya_hub_climate(
-    hub_id: str,
-    user_id: str = "system",
-    timeout: float = 4.0,
-    now_utc: datetime | None = None,
-    max_age_sec: int = SENSOR_MAX_AGE_SEC,
-) -> dict[str, Any]:
-    clean_id = str(hub_id or "").strip()
-    if not clean_id:
-        return {"temperature_c": None, "humidity_pct": None, "ok": False, "is_online": None, "is_stale": False}
-
-    resp = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(clean_id)}/shadow/properties", method="GET", timeout=timeout)
-    props = _extract_properties_list(resp)
-    ok = bool(isinstance(resp, dict) and resp.get("success"))
-    resp_code = resp.get("code") if isinstance(resp, dict) else None
-    resp_msg = resp.get("msg") if isinstance(resp, dict) else None
-
-    append_log(
-        user_id,
-        "tuya_v2_hub_properties_raw",
-        {
-            "hub_id": clean_id,
-            "success": ok,
-            "code": resp_code,
-            "msg": resp_msg,
-            "count": len(props),
-            "properties": props,
-        },
-        level="debug",
-    )
-
-    if not ok:
-        append_log(
-            user_id,
-            "tuya_v2_hub_properties_error",
-            {"hub_id": clean_id, "code": resp_code, "msg": resp_msg},
-            level="warn",
-        )
-        return {"temperature_c": None, "humidity_pct": None, "ok": False, "is_online": None, "is_stale": False}
-
+def _parse_hub_climate_properties(props: list[dict[str, Any]]) -> tuple[float | None, float | None, float | None]:
     temp_val: float | None = None
     hum_val: float | None = None
     temp_time_sec: float | None = None
@@ -324,29 +285,51 @@ def fetch_tuya_hub_climate(
         is_exact_temp = code in ("temp_current", "va_temperature", "temperature")
         if is_exact_temp or ("temp" in code and temp_val is None):
             scaled = num / 10.0 if abs(num) > 80.0 else num
-            if math.isfinite(scaled) and -50.0 <= scaled <= 80.0:
-                if is_exact_temp or not temp_exact:
-                    temp_val = round(scaled, 2)
-                    temp_time_sec = _parse_tuya_prop_time_sec(item.get("time"))
-                    if is_exact_temp:
-                        temp_exact = True
+            if math.isfinite(scaled) and -50.0 <= scaled <= 80.0 and (is_exact_temp or not temp_exact):
+                temp_val = round(scaled, 2)
+                temp_time_sec = _parse_tuya_prop_time_sec(item.get("time"))
+                if is_exact_temp:
+                    temp_exact = True
             continue
 
         is_exact_hum = code in ("humidity_value", "va_humidity", "humidity")
         if is_exact_hum or (("humidity" in code or "hum" in code) and hum_val is None):
             scaled = num / 10.0 if num > 100.0 else num
-            if math.isfinite(scaled) and 0.0 <= scaled <= 100.0:
-                if is_exact_hum or not hum_exact:
-                    hum_val = round(scaled, 2)
-                    if is_exact_hum:
-                        hum_exact = True
+            if math.isfinite(scaled) and 0.0 <= scaled <= 100.0 and (is_exact_hum or not hum_exact):
+                hum_val = round(scaled, 2)
+                if is_exact_hum:
+                    hum_exact = True
 
+    return temp_val, hum_val, temp_time_sec
+
+
+def fetch_tuya_hub_climate(
+    hub_id: str,
+    user_id: str = "system",
+    timeout: float = 4.0,
+    now_utc: datetime | None = None,
+    max_age_sec: int = SENSOR_MAX_AGE_SEC,
+) -> dict[str, Any]:
+    clean_id = str(hub_id or "").strip()
+    if not clean_id:
+        return {"temperature_c": None, "humidity_pct": None, "ok": False, "is_online": None, "is_stale": False}
+
+    resp = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(clean_id)}/shadow/properties", method="GET", timeout=timeout)
+    props = _extract_properties_list(resp)
+    ok = bool(isinstance(resp, dict) and resp.get("success"))
+    resp_code = resp.get("code") if isinstance(resp, dict) else None
+    resp_msg = resp.get("msg") if isinstance(resp, dict) else None
+
+    append_log(user_id, "tuya_v2_hub_properties_raw", {"hub_id": clean_id, "success": ok, "code": resp_code, "msg": resp_msg, "count": len(props), "properties": props}, level="debug")
+    if not ok:
+        append_log(user_id, "tuya_v2_hub_properties_error", {"hub_id": clean_id, "code": resp_code, "msg": resp_msg}, level="warn")
+        return {"temperature_c": None, "humidity_pct": None, "ok": False, "is_online": None, "is_stale": False}
+
+    temp_val, hum_val, temp_time_sec = _parse_hub_climate_properties(props)
     now_ts = now_utc.astimezone(timezone.utc).timestamp() if now_utc is not None else time.time()
-    sensor_age_sec: float | None = None
-    if temp_time_sec is not None:
-        sensor_age_sec = max(0.0, round(now_ts - temp_time_sec, 1))
-
+    sensor_age_sec = max(0.0, round(now_ts - temp_time_sec, 1)) if temp_time_sec is not None else None
     eff_max_age = max(0, int(max_age_sec))
+
     is_online: bool | None = None
     if (temp_val is not None or hum_val is not None) and (
         sensor_age_sec is None or (eff_max_age > 0 and sensor_age_sec > max(60, eff_max_age // 2))
@@ -356,56 +339,14 @@ def fetch_tuya_hub_climate(
             is_online = bool(detail.get("is_online"))
 
     if is_online is False:
-        append_log(
-            user_id,
-            "tuya_hub_offline",
-            {
-                "hub_id": clean_id,
-                "is_online": False,
-                "sensor_age_sec": sensor_age_sec,
-                "raw_temp_c": temp_val,
-            },
-            level="warn",
-        )
-        return {
-            "temperature_c": None,
-            "humidity_pct": None,
-            "ok": False,
-            "is_online": False,
-            "is_stale": True,
-            "sensor_age_sec": sensor_age_sec,
-        }
+        append_log(user_id, "tuya_hub_offline", {"hub_id": clean_id, "is_online": False, "sensor_age_sec": sensor_age_sec, "raw_temp_c": temp_val}, level="warn")
+        return {"temperature_c": None, "humidity_pct": None, "ok": False, "is_online": False, "is_stale": True, "sensor_age_sec": sensor_age_sec}
 
     if sensor_age_sec is not None and eff_max_age > 0 and sensor_age_sec > eff_max_age:
-        append_log(
-            user_id,
-            "tuya_hub_sensor_stale",
-            {
-                "hub_id": clean_id,
-                "sensor_age_sec": sensor_age_sec,
-                "max_age_sec": eff_max_age,
-                "is_online": is_online,
-                "raw_temp_c": temp_val,
-            },
-            level="warn",
-        )
-        return {
-            "temperature_c": None,
-            "humidity_pct": None,
-            "ok": False,
-            "is_online": is_online,
-            "is_stale": True,
-            "sensor_age_sec": sensor_age_sec,
-        }
+        append_log(user_id, "tuya_hub_sensor_stale", {"hub_id": clean_id, "sensor_age_sec": sensor_age_sec, "max_age_sec": eff_max_age, "is_online": is_online, "raw_temp_c": temp_val}, level="warn")
+        return {"temperature_c": None, "humidity_pct": None, "ok": False, "is_online": is_online, "is_stale": True, "sensor_age_sec": sensor_age_sec}
 
-    return {
-        "temperature_c": temp_val,
-        "humidity_pct": hum_val,
-        "ok": True,
-        "is_online": is_online,
-        "is_stale": False,
-        "sensor_age_sec": sensor_age_sec,
-    }
+    return {"temperature_c": temp_val, "humidity_pct": hum_val, "ok": True, "is_online": is_online, "is_stale": False, "sensor_age_sec": sensor_age_sec}
 
 
 def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
@@ -624,4 +565,4 @@ def fetch_ir_ac_status(
             level="warn",
         )
     return {"ok": ok, "is_on": is_on, "code": code, "msg": msg}
-# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/tuya_client.py | add hub online/staleness checks and warn logging for Tuya read errors
+# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/tuya_client.py | decompose fetch_tuya_hub_climate property parsing

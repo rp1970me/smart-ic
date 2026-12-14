@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0735Z-c1d08cf8 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1691,6 +1691,62 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertIn("целевая температура", bad_res["body"])
         mock_up_rule.assert_not_called()
 
+    def test_settings_endpoint_and_all_tabs_availability(self) -> None:
+        gw_txt = (SRC_DIR / "smart-ic-api-gw.yaml").read_text(encoding="utf-8")
+        self.assertIn("/settings:", gw_txt)
+
+        res_login = index.handler({"httpMethod": "GET", "path": "/settings"})
+        self.assertEqual(res_login["statusCode"], 200)
+        self.assertIn("text/html", res_login["headers"]["Content-Type"])
+        self.assertIn("Настройки smart-ic", res_login["body"])
+
+        res_manifest = index.handler({
+            "httpMethod": "GET",
+            "path": "/settings",
+            "queryStringParameters": {"manifest": "1"},
+        })
+        self.assertEqual(res_manifest["statusCode"], 200)
+        self.assertIn("application/manifest+json", res_manifest["headers"]["Content-Type"])
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-avail", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devs = [{
+            "user_id": "ic-avail",
+            "device_id": "dev-1",
+            "device_name": "Спальня",
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+            "assumed_is_on": False,
+            "vacation_mode": False,
+        }]
+        rules = {"dev-1": storage.default_ic_regulation_rule("ic-avail", "dev-1", "Спальня")}
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value=rules),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={"fsm_state": "IDLE_OFF"}),
+            patch.object(yandex_oauth, "load_ic_room_profiles", return_value=[]),
+            patch.object(yandex_oauth, "load_ic_telemetry_bounds", return_value=(None, None)),
+            patch.object(yandex_oauth, "load_ic_telemetry_range", return_value=[]),
+            patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", return_value=[]),
+        ):
+            for tab, marker in (
+                ("settings", "Сохранить настройки"),
+                ("control", "Оперативные команды (УДЯ)"),
+                ("profiles", "Параметры контура регулирования"),
+                ("params", "Профиль устройства (ic_devices)"),
+                ("history", "Интервал (окно)"),
+            ):
+                res = index.handler({
+                    "httpMethod": "GET",
+                    "path": "/settings",
+                    "headers": headers,
+                    "queryStringParameters": {"tab": tab},
+                })
+                self.assertEqual(res["statusCode"], 200, f"tab={tab} failed")
+                self.assertIn(marker, res["body"], f"tab={tab} missing marker")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T0735Z-c1d08cf8 | tests/test_smoke.py | add hygiene warn logging and form validation tests
+# BUILD_END: bld-20261214T0855Z-rel2ic01 | tests/test_smoke.py | add /settings and all-tabs availability smoke test
