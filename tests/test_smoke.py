@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1747,6 +1747,34 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
                 self.assertEqual(res["statusCode"], 200, f"tab={tab} failed")
                 self.assertIn(marker, res["body"], f"tab={tab} missing marker")
 
+    def test_control_telemetry_ts_and_dump_state_profiles(self) -> None:
+        dump_txt = (ROOT_DIR / "dump-state.ps1").read_text(encoding="utf-8")
+        self.assertIn("ic_room_profiles", dump_txt)
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-ctrl-ts", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devs = [{
+            "user_id": "ic-ctrl-ts",
+            "device_id": "dev-1",
+            "device_name": "Спальня",
+            "season_mode": "winter",
+            "target_temp_c": 18.5,
+            "vacation_mode": False,
+            "assumed_is_on": True,
+            "temperature_c": 18.3,
+            "humidity_pct": 45.0,
+            "updated_at": "2026-12-14T09:20:22Z",
+        }]
+        with (
+            patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"dev-1": storage.default_ic_regulation_rule("ic-ctrl-ts", "dev-1", "Спальня")}),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={"fsm_state": "ACTIVE_ON"}),
+        ):
+            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}, "body": ""})
+        self.assertEqual(res["statusCode"], 200)
+        self.assertIn("Телеметрия: <code>14.12 10:20</code>", res["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | tests/test_smoke.py | add /settings and all-tabs availability smoke test
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | tests/test_smoke.py | add smart-ic control telemetry timestamp and dump-state profiles test

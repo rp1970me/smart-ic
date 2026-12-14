@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/tuya_client.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -261,6 +261,21 @@ def _parse_tuya_prop_time_sec(raw_time: Any) -> float | None:
     return t_val / 1000.0 if t_val > 1e11 else t_val
 
 
+def _extract_scaled_climate_prop(code: str, num: float) -> tuple[str, float, bool] | None:
+    is_exact_temp = code in ("temp_current", "va_temperature", "temperature")
+    if is_exact_temp or "temp" in code:
+        scaled = num / 10.0 if abs(num) > 80.0 else num
+        if math.isfinite(scaled) and -50.0 <= scaled <= 80.0:
+            return "temp", round(scaled, 2), is_exact_temp
+        return None
+    is_exact_hum = code in ("humidity_value", "va_humidity", "humidity")
+    if is_exact_hum or "humidity" in code or "hum" in code:
+        scaled = num / 10.0 if num > 100.0 else num
+        if math.isfinite(scaled) and 0.0 <= scaled <= 100.0:
+            return "hum", round(scaled, 2), is_exact_hum
+    return None
+
+
 def _parse_hub_climate_properties(props: list[dict[str, Any]]) -> tuple[float | None, float | None, float | None]:
     temp_val: float | None = None
     hum_val: float | None = None
@@ -282,23 +297,19 @@ def _parse_hub_climate_properties(props: list[dict[str, Any]]) -> tuple[float | 
         if not math.isfinite(num):
             continue
 
-        is_exact_temp = code in ("temp_current", "va_temperature", "temperature")
-        if is_exact_temp or ("temp" in code and temp_val is None):
-            scaled = num / 10.0 if abs(num) > 80.0 else num
-            if math.isfinite(scaled) and -50.0 <= scaled <= 80.0 and (is_exact_temp or not temp_exact):
-                temp_val = round(scaled, 2)
-                temp_time_sec = _parse_tuya_prop_time_sec(item.get("time"))
-                if is_exact_temp:
-                    temp_exact = True
+        parsed = _extract_scaled_climate_prop(code, num)
+        if not parsed:
             continue
-
-        is_exact_hum = code in ("humidity_value", "va_humidity", "humidity")
-        if is_exact_hum or (("humidity" in code or "hum" in code) and hum_val is None):
-            scaled = num / 10.0 if num > 100.0 else num
-            if math.isfinite(scaled) and 0.0 <= scaled <= 100.0 and (is_exact_hum or not hum_exact):
-                hum_val = round(scaled, 2)
-                if is_exact_hum:
-                    hum_exact = True
+        kind, scaled, is_exact = parsed
+        if kind == "temp" and ((is_exact and not temp_exact) or (is_exact or temp_val is None and not temp_exact)):
+            temp_val = scaled
+            temp_time_sec = _parse_tuya_prop_time_sec(item.get("time"))
+            if is_exact:
+                temp_exact = True
+        elif kind == "hum" and ((is_exact and not hum_exact) or (is_exact or hum_val is None and not hum_exact)):
+            hum_val = scaled
+            if is_exact:
+                hum_exact = True
 
     return temp_val, hum_val, temp_time_sec
 
@@ -565,4 +576,4 @@ def fetch_ir_ac_status(
             level="warn",
         )
     return {"ok": ok, "is_on": is_on, "code": code, "msg": msg}
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/tuya_client.py | decompose fetch_tuya_hub_climate property parsing
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/tuya_client.py | decompose _parse_hub_climate_properties

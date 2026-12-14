@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/yandex_ui_api.py
 from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
@@ -371,6 +371,65 @@ def _apply_vacation_exit_action(
     }
 
 
+def _apply_manual_power_action(
+    user_id: str,
+    internal_id: str,
+    hub_id: str,
+    season_mode: str,
+    desired_power: bool,
+    dev: dict[str, Any],
+    rules_cache: dict[str, dict[str, Any]] | None,
+    cap_meta: list[list[Any]],
+    power_cap_idx: int | None,
+    now_utc: datetime,
+) -> tuple[dict[str, Any], bool, dict[str, Any] | None, dict[str, dict[str, Any]] | None]:
+    ir_res = send_ir_ac_power(hub_id, internal_id, turn_on=desired_power, season_mode=season_mode, user_id=user_id, timeout=2.0)
+    ir_sent_info = {"ok": bool(ir_res.get("ok")), "turn_on": desired_power, "code": ir_res.get("code"), "reason": "manual_on_off"}
+    if not ir_res.get("ok"):
+        if power_cap_idx is not None:
+            cap_meta[power_cap_idx][3] = "DEVICE_UNREACHABLE"
+        return ir_sent_info, False, None, rules_cache
+
+    dev["assumed_is_on"] = desired_power
+    if rules_cache is None:
+        rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+    rule = rules_cache.get(internal_id) or {}
+    min_hold = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
+    startup_delay = max(0, _safe_int(rule.get("startup_delay_minutes"), 5)) if desired_power else 0
+    cur_temp_raw = dev.get("temperature_c")
+    start_temp_c = round(float(cur_temp_raw) + resolve_seasonal_temp_offset(rule, season_mode), 2) if _is_valid_number(cur_temp_raw, positive_only=False) else None
+    now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    ctrl_patch = {
+        "fsm_state": "ACTIVE_HOLD_ON" if desired_power else "HOLD_OFF",
+        "hold_until": (now_utc + timedelta(minutes=min_hold + startup_delay)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "hold_started_at": now_iso, "hold_start_temp_c": start_temp_c, "window_reset_at": now_iso,
+        "retry_count": 0, "command_mismatch": False, "last_reason": "manual_on" if desired_power else "manual_off",
+    }
+    return ir_sent_info, True, ctrl_patch, rules_cache
+
+
+def _apply_vacation_enter_action(
+    user_id: str,
+    internal_id: str,
+    hub_id: str,
+    season_mode: str,
+    dev: dict[str, Any],
+    cap_meta: list[list[Any]],
+    vacation_cap_idx: int | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if bool(dev.get("assumed_is_on", False)):
+        ir_res = send_ir_ac_power(hub_id, internal_id, turn_on=False, season_mode=season_mode, user_id=user_id, timeout=2.0)
+        ir_sent_info = {"ok": bool(ir_res.get("ok")), "turn_on": False, "code": ir_res.get("code"), "reason": "vacation_enter_off"}
+        if ir_res.get("ok"):
+            dev["assumed_is_on"] = False
+        elif vacation_cap_idx is not None:
+            cap_meta[vacation_cap_idx][3] = "DEVICE_UNREACHABLE"
+    else:
+        ir_sent_info = {"ok": True, "turn_on": False, "skipped": "already_off", "reason": "vacation_enter_off"}
+    ctrl_patch = {"fsm_state": "VACATION", "hold_until": None, "hold_started_at": None, "hold_start_temp_c": None, "retry_count": 0, "command_mismatch": False, "last_reason": "vacation_enter"}
+    return ir_sent_info, ctrl_patch
+
+
 def _handle_single_device_action(
     user_id: str,
     item: dict[str, Any],
@@ -395,38 +454,14 @@ def _handle_single_device_action(
     hub_id = str(dev.get("ir_hub_id") or "").strip()
 
     if desired_power is not None:
-        ir_res = send_ir_ac_power(hub_id, internal_id, turn_on=desired_power, season_mode=season_mode, user_id=user_id, timeout=2.0)
-        ir_sent_info = {"ok": bool(ir_res.get("ok")), "turn_on": desired_power, "code": ir_res.get("code"), "reason": "manual_on_off"}
-        if ir_res.get("ok"):
-            dev["assumed_is_on"] = desired_power
-            has_valid_change = True
-            if rules_cache is None:
-                rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
-            rule = rules_cache.get(internal_id) or {}
-            min_hold = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
-            startup_delay = max(0, _safe_int(rule.get("startup_delay_minutes"), 5)) if desired_power else 0
-            cur_temp_raw = dev.get("temperature_c")
-            start_temp_c = round(float(cur_temp_raw) + resolve_seasonal_temp_offset(rule, season_mode), 2) if _is_valid_number(cur_temp_raw, positive_only=False) else None
-            now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-            ctrl_patch = {
-                "fsm_state": "ACTIVE_HOLD_ON" if desired_power else "HOLD_OFF",
-                "hold_until": (now_utc + timedelta(minutes=min_hold + startup_delay)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "hold_started_at": now_iso, "hold_start_temp_c": start_temp_c, "window_reset_at": now_iso,
-                "retry_count": 0, "command_mismatch": False, "last_reason": "manual_on" if desired_power else "manual_off",
-            }
-        elif power_cap_idx is not None:
-            cap_meta[power_cap_idx][3] = "DEVICE_UNREACHABLE"
+        ir_sent_info, p_ok, ctrl_patch, rules_cache = _apply_manual_power_action(
+            user_id, internal_id, hub_id, season_mode, desired_power, dev, rules_cache, cap_meta, power_cap_idx, now_utc
+        )
+        has_valid_change = has_valid_change or p_ok
     elif vacation_action == "enter":
-        if bool(dev.get("assumed_is_on", False)):
-            ir_res = send_ir_ac_power(hub_id, internal_id, turn_on=False, season_mode=season_mode, user_id=user_id, timeout=2.0)
-            ir_sent_info = {"ok": bool(ir_res.get("ok")), "turn_on": False, "code": ir_res.get("code"), "reason": "vacation_enter_off"}
-            if ir_res.get("ok"):
-                dev["assumed_is_on"] = False
-            elif vacation_cap_idx is not None:
-                cap_meta[vacation_cap_idx][3] = "DEVICE_UNREACHABLE"
-        else:
-            ir_sent_info = {"ok": True, "turn_on": False, "skipped": "already_off", "reason": "vacation_enter_off"}
-        ctrl_patch = {"fsm_state": "VACATION", "hold_until": None, "hold_started_at": None, "hold_start_temp_c": None, "retry_count": 0, "command_mismatch": False, "last_reason": "vacation_enter"}
+        ir_sent_info, ctrl_patch = _apply_vacation_enter_action(
+            user_id, internal_id, hub_id, season_mode, dev, cap_meta, vacation_cap_idx
+        )
     elif vacation_action == "exit":
         if rules_cache is None:
             rules_cache = load_ic_regulation_rules(user_id, wait_timeout=1.5)
@@ -483,4 +518,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/yandex_ui_api.py | decompose handle_action into capability and vacation helpers
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/yandex_ui_api.py | decompose _handle_single_device_action

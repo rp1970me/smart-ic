@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/index.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/index.py
 import json
 import math
 import re
@@ -212,6 +212,70 @@ def _should_write_telemetry_point(
     return False, "deadband_skip"
 
 
+def _sync_hub_climate_reading(
+    uid: str,
+    dev_id: str,
+    sensor_id: str,
+    dev: dict[str, Any],
+    hub_cache: dict[str, dict[str, Any]],
+    now_utc: datetime,
+) -> tuple[float | None, float | None, bool, bool, int]:
+    if sensor_id not in hub_cache:
+        hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid, now_utc=now_utc)
+    reading = hub_cache[sensor_id]
+    temp_c, hum_pct = reading.get("temperature_c"), reading.get("humidity_pct")
+    has_temp = temp_c is not None and math.isfinite(float(temp_c))
+    has_hum = hum_pct is not None and math.isfinite(float(hum_pct))
+    new_temp = float(temp_c) if has_temp else None
+    new_hum = float(hum_pct) if has_hum else None
+    updated = 0
+    if has_temp or has_hum:
+        temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
+        hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
+        if (temp_changed or hum_changed) and update_ic_device_telemetry(
+            uid, dev_id, new_temp if temp_changed else None, new_hum if hum_changed else None, wait_timeout=1.5
+        ):
+            updated = 1
+    return new_temp, new_hum, has_temp, has_hum, updated
+
+
+def _write_ic_telemetry_if_needed(
+    uid: str,
+    dev_id: str,
+    dev: dict[str, Any],
+    ctrl_res: dict[str, Any],
+    new_temp: float | None,
+    new_hum: float | None,
+    win_info: dict[str, Any],
+    now_utc: datetime,
+) -> int:
+    assumed_is_on = bool(ctrl_res.get("assumed_is_on", dev.get("assumed_is_on", False)))
+    t_eff = ctrl_res.get("t_eff") if ctrl_res.get("t_eff") is not None else new_temp
+    season_mode = str(dev.get("season_mode") or "winter")
+    last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
+    should_write, write_reason = _should_write_telemetry_point(
+        last_pt, t_eff, new_hum, assumed_is_on, season_mode, now_utc, window_start_utc=win_info.get("window_start_utc")
+    )
+    if should_write and append_ic_telemetry_point(
+        uid,
+        {
+            "device_id": dev_id,
+            "device_name": str(dev.get("device_name") or dev_id),
+            "ts": now_utc,
+            "raw_temp_c": new_temp,
+            "temperature_c": t_eff,
+            "humidity_pct": new_hum,
+            "assumed_is_on": assumed_is_on,
+            "fsm_state": str(ctrl_res.get("fsm_state") or "POLL"),
+            "season_mode": season_mode,
+            "status": write_reason,
+        },
+        wait_timeout=1.5,
+    ):
+        return 1
+    return 0
+
+
 def _poll_single_ic_device(
     dev: dict[str, Any],
     rules: dict[tuple[str, str], dict[str, Any]],
@@ -226,26 +290,9 @@ def _poll_single_ic_device(
     if not uid or not dev_id or not sensor_id:
         return {"skipped_empty": True}
 
-    if sensor_id not in hub_cache:
-        hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid, now_utc=now_utc)
-
-    reading = hub_cache[sensor_id]
-    temp_c = reading.get("temperature_c")
-    hum_pct = reading.get("humidity_pct")
-    has_temp = temp_c is not None and math.isfinite(float(temp_c))
-    has_hum = hum_pct is not None and math.isfinite(float(hum_pct))
-    new_temp = float(temp_c) if has_temp else None
-    new_hum = float(hum_pct) if has_hum else None
-
-    updated = 0
-    if has_temp or has_hum:
-        temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
-        hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
-        if (temp_changed or hum_changed) and update_ic_device_telemetry(
-            uid, dev_id, new_temp if temp_changed else None, new_hum if hum_changed else None, wait_timeout=1.5
-        ):
-            updated = 1
-
+    new_temp, new_hum, has_temp, has_hum, updated = _sync_hub_climate_reading(
+        uid, dev_id, sensor_id, dev, hub_cache, now_utc
+    )
     rule = rules.get((uid, dev_id)) or {}
     ctrl_state = control_states.get((uid, dev_id)) or {}
     win_info = resolve_effective_window(
@@ -276,31 +323,7 @@ def _poll_single_ic_device(
     if not has_temp and not has_hum:
         return {"updated": updated, "action": action_inc, "cutoff": cutoff_inc, "skip": "no_reading"}
 
-    assumed_is_on = bool(ctrl_res.get("assumed_is_on", dev.get("assumed_is_on", False)))
-    t_eff = ctrl_res.get("t_eff") if ctrl_res.get("t_eff") is not None else new_temp
-    season_mode = str(dev.get("season_mode") or "winter")
-    last_pt = load_last_ic_telemetry_point(uid, dev_id, wait_timeout=1.5)
-    should_write, write_reason = _should_write_telemetry_point(
-        last_pt, t_eff, new_hum, assumed_is_on, season_mode, now_utc, window_start_utc=win_info.get("window_start_utc")
-    )
-    written = 0
-    if should_write and append_ic_telemetry_point(
-        uid,
-        {
-            "device_id": dev_id,
-            "device_name": str(dev.get("device_name") or dev_id),
-            "ts": now_utc,
-            "raw_temp_c": new_temp,
-            "temperature_c": t_eff,
-            "humidity_pct": new_hum,
-            "assumed_is_on": assumed_is_on,
-            "fsm_state": str(ctrl_res.get("fsm_state") or "POLL"),
-            "season_mode": season_mode,
-            "status": write_reason,
-        },
-        wait_timeout=1.5,
-    ):
-        written = 1
+    written = _write_ic_telemetry_if_needed(uid, dev_id, dev, ctrl_res, new_temp, new_hum, win_info, now_utc)
     return {"updated": updated, "action": action_inc, "cutoff": cutoff_inc, "written": written, "skip": "" if written else "deadband"}
 
 
@@ -486,4 +509,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/index.py | decompose _run_cron_telemetry_poll into _poll_single_ic_device
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/index.py | decompose _poll_single_ic_device

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/automation.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -563,7 +563,7 @@ def _compute_ols_metrics(
     return slope_c_h, r2_val, n_pts, t_pred
 
 
-def _evaluate_relay_and_predictive(
+def _try_plateau_or_max_on_off(
     ctx: dict[str, Any],
     before: dict[str, Any],
     after: dict[str, Any],
@@ -573,18 +573,15 @@ def _evaluate_relay_and_predictive(
     low_thr: float,
     high_thr: float,
     slope_c_h: float | None,
-    r2_val: float | None,
     n_pts: int,
-    t_pred: float | None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     uid, dev_id, dev_name = ctx["uid"], ctx["dev_id"], ctx["dev_name"]
-    assumed_is_on, season_mode = ctx["assumed_is_on"], ctx["season_mode"]
-    t_eff, target_temp = ctx["t_eff"], ctx["target_temp"]
-
+    assumed_is_on, season_mode, t_eff = ctx["assumed_is_on"], ctx["season_mode"], ctx["t_eff"]
+    if not (assumed_is_on and phase_elapsed_min is not None):
+        return None
     if (
-        assumed_is_on and ctx["plateau_check_min"] > 0 and phase_elapsed_min is not None
-        and phase_elapsed_min >= ctx["plateau_check_min"] and slope_c_h is not None
-        and n_pts >= ctx["min_points"] and abs(slope_c_h) < ctx["plateau_slope_thr"]
+        ctx["plateau_check_min"] > 0 and phase_elapsed_min >= ctx["plateau_check_min"]
+        and slope_c_h is not None and n_pts >= ctx["min_points"] and abs(slope_c_h) < ctx["plateau_slope_thr"]
     ):
         if (t_eff > low_thr) if season_mode == "summer" else (t_eff < high_thr):
             res = _send_ic_command_and_commit(
@@ -596,10 +593,29 @@ def _evaluate_relay_and_predictive(
             return res
 
     in_corridor = (t_eff >= low_thr) if season_mode != "summer" else (t_eff <= high_thr)
-    if assumed_is_on and ctx["max_on_min"] > 0 and phase_elapsed_min is not None and phase_elapsed_min >= ctx["max_on_min"] and in_corridor:
+    if ctx["max_on_min"] > 0 and phase_elapsed_min >= ctx["max_on_min"] and in_corridor:
         res = _send_ic_command_and_commit(ctx, before, after, had_existing_ctrl, now_utc, turn_on=False, fsm_state="HOLD_OFF", reason="max_on_cycle_off", start_hold=True)
         append_log(uid, "ic_max_on_off", {"device_id": dev_id, "device_name": dev_name, "season_mode": season_mode, "t_eff": t_eff, "phase_elapsed_min": round(phase_elapsed_min, 1), "max_on_minutes": ctx["max_on_min"], "ok": res.get("ok")}, level="info")
         return res
+    return None
+
+
+def _try_relay_or_predictive_decision(
+    ctx: dict[str, Any],
+    before: dict[str, Any],
+    after: dict[str, Any],
+    had_existing_ctrl: bool,
+    now_utc: datetime,
+    low_thr: float,
+    high_thr: float,
+    slope_c_h: float | None,
+    r2_val: float | None,
+    n_pts: int,
+    t_pred: float | None,
+) -> dict[str, Any] | None:
+    uid, dev_id, dev_name = ctx["uid"], ctx["dev_id"], ctx["dev_name"]
+    assumed_is_on, season_mode = ctx["assumed_is_on"], ctx["season_mode"]
+    t_eff, target_temp = ctx["t_eff"], ctx["target_temp"]
 
     turn_on_thr, turn_off_thr = (high_thr, low_thr) if season_mode == "summer" else (low_thr, high_thr)
     relay_on_hit = (not assumed_is_on) and (t_eff >= turn_on_thr if season_mode == "summer" else t_eff <= turn_on_thr)
@@ -619,6 +635,34 @@ def _evaluate_relay_and_predictive(
             res = _send_ic_command_and_commit(ctx, before, after, had_existing_ctrl, now_utc, turn_on=False, fsm_state="HOLD_OFF", reason=f"predictive_{season_mode}_off", start_hold=True)
             append_log(uid, "ic_predictive_decision", {"device_id": dev_id, "device_name": dev_name, "action": "off", "season_mode": season_mode, "t_eff": t_eff, "t_pred": t_pred, "slope_c_h": round(slope_c_h, 3), "r2": round(r2_val, 3), "n_points": n_pts, "look_ahead_minutes": ctx["look_ahead_min"], "ok": res.get("ok")}, level="info")
             return res
+    return None
+
+
+def _evaluate_relay_and_predictive(
+    ctx: dict[str, Any],
+    before: dict[str, Any],
+    after: dict[str, Any],
+    had_existing_ctrl: bool,
+    now_utc: datetime,
+    phase_elapsed_min: float | None,
+    low_thr: float,
+    high_thr: float,
+    slope_c_h: float | None,
+    r2_val: float | None,
+    n_pts: int,
+    t_pred: float | None,
+) -> dict[str, Any]:
+    uid, dev_id, dev_name = ctx["uid"], ctx["dev_id"], ctx["dev_name"]
+    assumed_is_on, season_mode = ctx["assumed_is_on"], ctx["season_mode"]
+    t_eff, target_temp = ctx["t_eff"], ctx["target_temp"]
+
+    res = _try_plateau_or_max_on_off(ctx, before, after, had_existing_ctrl, now_utc, phase_elapsed_min, low_thr, high_thr, slope_c_h, n_pts)
+    if res is not None:
+        return res
+
+    res = _try_relay_or_predictive_decision(ctx, before, after, had_existing_ctrl, now_utc, low_thr, high_thr, slope_c_h, r2_val, n_pts, t_pred)
+    if res is not None:
+        return res
 
     if (not assumed_is_on) and ctx["max_off_min"] > 0 and phase_elapsed_min is not None and phase_elapsed_min >= ctx["max_off_min"]:
         if (t_eff > target_temp) if season_mode == "summer" else (t_eff < target_temp):
@@ -711,4 +755,4 @@ def evaluate_and_apply_ic_control(
     high_thr = round(ctx["target_temp"] + ctx["hyst"], 2)
     slope_c_h, r2_val, n_pts, t_pred = _compute_ols_metrics(ctx, after, now_utc, low_thr, high_thr)
     return _evaluate_relay_and_predictive(ctx, before, after, had_existing_ctrl, now_utc, phase_elapsed_min, low_thr, high_thr, slope_c_h, r2_val, n_pts, t_pred)
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/automation.py | decompose evaluate_and_apply_ic_control into focused helpers
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/automation.py | decompose _evaluate_relay_and_predictive

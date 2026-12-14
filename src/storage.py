@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0735Z-d17fc41d | src/storage.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/storage.py
 import hashlib
 import json
 import math
@@ -94,8 +94,8 @@ def _to_utc_iso(val: Any = None) -> str:
             try:
                 dt = datetime.fromtimestamp(num, tz=timezone.utc)
                 return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-            except Exception:
-                pass
+            except (ValueError, TypeError, OverflowError):
+                return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(val, str) and val.strip():
         s = val.strip()
         try:
@@ -107,8 +107,8 @@ def _to_utc_iso(val: Any = None) -> str:
         except Exception:
             try:
                 return _to_utc_iso(float(s))
-            except Exception:
-                pass
+            except (ValueError, TypeError, OverflowError):
+                return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -155,8 +155,8 @@ def append_log(
         _ensure_parent(log_path)
         with log_path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(json.dumps({"ts": _now_iso(), "level": "error", "event": "log_write_failed", "error": str(exc)}, ensure_ascii=False), flush=True)
     if DEBUG_MODE or lvl in ("warn", "error"):
         print(line, flush=True)
 
@@ -598,6 +598,7 @@ def _row_to_ic_device(r: dict[str, Any], default_uid: str = "") -> dict[str, Any
         "vacation_mode": bool(r.get("vacation_mode", False)),
         "temperature_c": r.get("temperature_c"),
         "humidity_pct": r.get("humidity_pct"),
+        "updated_at": _to_utc_iso(r.get("updated_at")) if r.get("updated_at") is not None else None,
     }
 
 
@@ -1599,36 +1600,12 @@ def load_ic_telemetry_range(
                 raw_ts = r.get("ts")
                 if raw_ts is None:
                     continue
-                t_val: float | None = None
-                cand_t = r.get("temperature_c")
-                if cand_t is not None and not isinstance(cand_t, bool):
-                    try:
-                        tf = float(cand_t)
-                        if math.isfinite(tf):
-                            t_val = tf
-                    except (TypeError, ValueError):
-                        pass
-                raw_t_val: float | None = None
-                cand_raw = r.get("raw_temp_c")
-                if cand_raw is not None and not isinstance(cand_raw, bool):
-                    try:
-                        rf = float(cand_raw)
-                        if math.isfinite(rf):
-                            raw_t_val = rf
-                    except (TypeError, ValueError):
-                        pass
+                t_val = _opt_double(r.get("temperature_c"))
+                raw_t_val = _opt_double(r.get("raw_temp_c"))
                 if t_val is None and raw_t_val is None:
                     continue
                 dt = datetime.fromisoformat(_to_utc_iso(raw_ts).replace("Z", "+00:00"))
-                hum_val: float | None = None
-                raw_hum = r.get("humidity_pct")
-                if raw_hum is not None and not isinstance(raw_hum, bool):
-                    try:
-                        h_f = float(raw_hum)
-                        if math.isfinite(h_f):
-                            hum_val = h_f
-                    except (TypeError, ValueError):
-                        pass
+                hum_val = _opt_double(r.get("humidity_pct"))
                 out.append(
                     {
                         "ts": dt,
@@ -1989,4 +1966,4 @@ def is_rule_matching_profile(
 
     return True
 
-# BUILD_END: bld-20261214T0735Z-d17fc41d | src/storage.py | log warn on invalid min_ts in load_recent_ic_temp_points
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/storage.py | include updated_at in _row_to_ic_device and remove silent except pass

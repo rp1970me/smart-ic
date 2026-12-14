@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T0945Z-8d3e1a42 | dump-state.ps1
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
@@ -117,6 +117,10 @@ Export-YdbQuery `
     -Query "SELECT * FROM ic_control_state ORDER BY user_id, device_id;" `
     -OutFile (Join-Path $OutDir "ydb_ic_control_state_${Day}.txt") | Out-Null
 
+Export-YdbQuery `
+    -Query "SELECT * FROM ic_room_profiles ORDER BY user_id, profile_id;" `
+    -OutFile (Join-Path $OutDir "ydb_ic_room_profiles_${Day}.txt") | Out-Null
+
 # Определяем (user_id, device_id) из ic_devices для быстрого запроса ic_telemetry_points по PRIMARY KEY
 $pkTargets = [System.Collections.Generic.List[hashtable]]::new()
 foreach ($line in $icDeviceLines) {
@@ -207,4 +211,4 @@ else {
 }
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261210T0945Z-8d3e1a42 | dump-state.ps1 | default TzOffsetHours to 1 (CET/Europe/Podgorica)
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | dump-state.ps1 | export ic_room_profiles table in dump-state.ps1

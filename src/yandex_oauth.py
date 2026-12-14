@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -514,9 +514,11 @@ def _handle_post_control_modes(form: dict[str, Any], user_id: str, req_dev_id: s
     return _toast_html("err", f"Неизвестная команда режима: {mode_cmd or '—'}.")
 
 
-def _handle_post_control_params(form: dict[str, Any], user_id: str, req_dev_id: str, target_dev: dict[str, Any]) -> str:
-    rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
-    cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
+def _parse_and_validate_control_params(
+    form: dict[str, Any],
+    cur_rule: dict[str, Any],
+    target_dev: dict[str, Any],
+) -> tuple[float, list[str]]:
     raw_ws, raw_we = str(form.get("win_start") or "").strip(), str(form.get("win_end") or "").strip()
     win_s, win_e = normalize_hhmm(raw_ws), normalize_hhmm(raw_we)
     val_errs: list[str] = []
@@ -558,7 +560,13 @@ def _handle_post_control_params(form: dict[str, Any], user_id: str, req_dev_id: 
                 val_errs.append("целевая температура должна быть от 16 до 30 °C")
         except (TypeError, ValueError):
             val_errs.append("некорректный формат целевой температуры")
+    return new_target_t, val_errs
 
+
+def _handle_post_control_params(form: dict[str, Any], user_id: str, req_dev_id: str, target_dev: dict[str, Any]) -> str:
+    rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
+    cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
+    new_target_t, val_errs = _parse_and_validate_control_params(form, cur_rule, target_dev)
     if val_errs:
         return _toast_html("err", f"Параметры не сохранены: {'; '.join(val_errs)}.")
     rule_ok = upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5)
@@ -685,4 +693,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/yandex_oauth.py | move UI renderers to settings_ui.py and decompose handle_settings
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/yandex_oauth.py | decompose _handle_post_control_params

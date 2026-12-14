@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0855Z-rel2ic01 | src/settings_ui.py
+# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/settings_ui.py
 import html
 import json
 import math
@@ -164,7 +164,7 @@ def _parse_temp_offset(raw: Any, fallback: float = 0.0) -> float:
         if math.isfinite(num):
             return min(10.0, max(-10.0, round(num, 1)))
     except (TypeError, ValueError):
-        pass
+        return fallback
     return fallback
 
 
@@ -174,7 +174,7 @@ def _parse_target_temp(raw: Any, fallback: float = 24.0) -> float:
         if math.isfinite(num):
             return min(30.0, max(16.0, round(num * 2.0) / 2.0))
     except (TypeError, ValueError):
-        pass
+        return fallback
     return fallback
 
 
@@ -342,13 +342,13 @@ def _fmt_bool(val: Any) -> str:
     return "true" if bool(val) else "false"
 
 
-def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo) -> str:
+def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo, fmt: str = "%Y-%m-%d %H:%M:%S %Z") -> str:
     s = str(ts_iso or "").strip()
     if not s:
         return "—"
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return s if dt.tzinfo is None else dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S %Z")
+        return s if dt.tzinfo is None else dt.astimezone(tz).strftime(fmt)
     except Exception:
         return s
 
@@ -445,10 +445,11 @@ def _render_control_tab(
     auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge vac">Пауза</span>'
     vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
 
+    telemetry_ts_str = _fmt_local_ts(dev.get("updated_at"), active_tz, fmt="%d.%m %H:%M")
     status_html = (
-        f'<div class="hub">'
+        '<div class="hub">'
         f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}{ov_badge}</div>'
-        f'<div class="meta">Датчик: <code>{html.escape(_fmt_num(dev.get("temperature_c"), " °C", digits=1))} / {html.escape(_fmt_num(dev.get("humidity_pct"), "%", digits=0))}</code> | FSM: <code>{html.escape(fsm_state)}</code></div>'
+        f'<div class="meta">Датчик: <code>{html.escape(_fmt_num(dev.get("temperature_c"), " °C", digits=1))} / {html.escape(_fmt_num(dev.get("humidity_pct"), "%", digits=0))}</code> | FSM: <code>{html.escape(fsm_state)}</code> | Телеметрия: <code>{html.escape(telemetry_ts_str)}</code></div>'
         '</div>'
     )
 
@@ -1029,4 +1030,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261214T0855Z-rel2ic01 | src/settings_ui.py | extract settings UI renderers and decompose large UI functions
+# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/settings_ui.py | add control telemetry timestamp and remove silent pass
