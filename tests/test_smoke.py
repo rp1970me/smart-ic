@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1930Z-289503f3 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T0735Z-c1d08cf8 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1656,6 +1656,41 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
             )
             self.assertEqual(vac_res["payload"]["devices"][0]["capabilities"][0]["state"]["action_result"]["status"], "DONE")
 
+    def test_hygiene_warn_logs_and_form_validation(self) -> None:
+        warns = []
+        with patch.object(storage, "_ydb_exec", return_value=None), \
+             patch.object(storage, "_to_utc_iso", side_effect=ValueError("bad ts")), \
+             patch.object(storage, "append_log", side_effect=lambda u, ev, d=None, level="info": warns.append((ev, level))):
+            storage.load_recent_ic_temp_points("ic-u", "dev-1", 30, min_ts="not-a-timestamp")
+        self.assertTrue(any(ev == "ydb_recent_ic_min_ts_error" and lvl == "warn" for ev, lvl in warns))
+
+        now_utc = datetime(2026, 12, 14, 1, 0, tzinfo=timezone.utc)
+        dev = {"user_id": "ic-u", "device_id": "d-1", "device_name": "Спальня", "ir_hub_id": "h-1", "assumed_is_on": True, "season_mode": "winter", "target_temp_c": 18.5}
+        ctrl = {"fsm_state": "ACTIVE_HOLD_ON", "hold_until": "2026-12-14T00:55:00Z", "hold_started_at": "2026-12-14T00:30:00Z", "hold_start_temp_c": "bad-float"}
+        auto_warns = []
+        with patch.object(automation, "upsert_ic_control_state", return_value=True), \
+             patch.object(automation, "append_log", side_effect=lambda u, ev, d=None, level="info": auto_warns.append((ev, level))):
+            automation.evaluate_and_apply_ic_control(dev=dev, rule={"auto_enabled": True, "hysteresis_c": 0.5}, ctrl=ctrl, raw_temp_c=18.2, now_utc=now_utc, in_window=True, now_local=now_utc)
+        self.assertTrue(any(ev == "ic_hold_start_temp_parse_error" and lvl == "warn" for ev, lvl in auto_warns))
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "ic-test-user", "ts": 1700000000})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
+        devs = [{"user_id": "ic-test-user", "device_id": "dev-1", "device_name": "Спальня", "season_mode": "winter", "target_temp_c": 18.0}]
+        with patch.object(yandex_oauth, "load_ic_devices", return_value=devs), \
+             patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"dev-1": {"hysteresis_c": 0.5}}), \
+             patch.object(yandex_oauth, "upsert_ic_regulation_rule") as mock_up_rule:
+            bad_res = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_params&device_id=dev-1&win_start=21%3A00&win_end=&offset_winter=abc&target_temp_c=99&hysteresis_c=0.5",
+            })
+        self.assertEqual(bad_res["statusCode"], 200)
+        self.assertIn('data-toast-kind="err"', bad_res["body"])
+        self.assertIn("обе границы окна", bad_res["body"])
+        self.assertIn("калибровка Зима", bad_res["body"])
+        self.assertIn("целевая температура", bad_res["body"])
+        mock_up_rule.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1930Z-289503f3 | tests/test_smoke.py | add cycle_start/cycle_stop and vacation_exit smoke test and silence warn log
+# BUILD_END: bld-20261214T0735Z-c1d08cf8 | tests/test_smoke.py | add hygiene warn logging and form validation tests

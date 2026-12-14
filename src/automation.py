@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/automation.py
+# FILE_BUILD: bld-20261214T0735Z-cef1c97a | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -537,8 +537,13 @@ def evaluate_and_apply_ic_control(
                         mismatch_detected = True
                     else:
                         after["retry_count"] = 0
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                append_log(
+                    uid,
+                    "ic_hold_start_temp_parse_error",
+                    {"device_id": dev_id, "raw": after.get("hold_start_temp_c"), "error": str(exc)},
+                    level="warn",
+                )
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
         after["hold_until"] = None
@@ -951,4 +956,4 @@ def evaluate_and_apply_ic_control(
         "reason": "in_deadband",
         "t_eff": t_eff,
     }
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/automation.py | preserve and expire window_override fields in ic_control_state
+# BUILD_END: bld-20261214T0735Z-cef1c97a | src/automation.py | log warn on hold_start_temp_c parse failure instead of silent pass

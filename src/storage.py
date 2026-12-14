@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1105Z-3c8a1f42 | src/storage.py
+# FILE_BUILD: bld-20261214T0735Z-d17fc41d | src/storage.py
 import hashlib
 import json
 import math
@@ -1474,8 +1474,8 @@ def load_recent_ic_temp_points(
             min_dt = datetime.fromisoformat(min_iso.replace("Z", "+00:00"))
             if min_dt > since_dt:
                 since_dt = min_dt
-        except Exception:
-            pass
+        except Exception as exc:
+            append_log(uid, "ydb_recent_ic_min_ts_error", {"device_id": dev_id, "min_ts": str(min_ts), "error": str(exc)}, level="warn")
     since_utc = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     points: list[tuple[datetime, float]] = []
     try:
@@ -1989,4 +1989,4 @@ def is_rule_matching_profile(
 
     return True
 
-# BUILD_END: bld-20261213T1105Z-3c8a1f42 | src/storage.py | do not switch device profile_id on save_ic_room_profile
+# BUILD_END: bld-20261214T0735Z-d17fc41d | src/storage.py | log warn on invalid min_ts in load_recent_ic_temp_points

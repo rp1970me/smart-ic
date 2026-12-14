@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1930Z-3d7ff9e0 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T0735Z-50fe9fa9 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -1746,15 +1746,31 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         elif post_action == "control_params":
             rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
             cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
-            win_s = normalize_hhmm(form.get("win_start"))
-            win_e = normalize_hhmm(form.get("win_end"))
-            if not win_s or not win_e:
-                win_s, win_e = "", ""
-            cur_rule["window_start"] = win_s
-            cur_rule["window_end"] = win_e
-            cur_rule["temp_offset_winter_c"] = _parse_temp_offset(form.get("offset_winter"), 0.0)
-            cur_rule["temp_offset_summer_c"] = _parse_temp_offset(form.get("offset_summer"), 0.0)
+            raw_ws = str(form.get("win_start") or "").strip()
+            raw_we = str(form.get("win_end") or "").strip()
+            win_s = normalize_hhmm(raw_ws)
+            win_e = normalize_hhmm(raw_we)
             val_errs: list[str] = []
+            if (raw_ws and not win_s) or (raw_we and not win_e):
+                val_errs.append("некорректный формат времени окна (ожидается HH:MM)")
+            elif bool(win_s) != bool(win_e):
+                val_errs.append("укажите обе границы окна регулирования или очистите оба поля")
+            else:
+                cur_rule["window_start"] = win_s
+                cur_rule["window_end"] = win_e
+            for off_field, rule_key, off_lbl in (
+                ("offset_winter", "temp_offset_winter_c", "калибровка Зима"),
+                ("offset_summer", "temp_offset_summer_c", "калибровка Лето"),
+            ):
+                if off_field in form:
+                    try:
+                        ov = float(str(form.get(off_field) or "").strip())
+                        if math.isfinite(ov) and -10.0 <= ov <= 10.0:
+                            cur_rule[rule_key] = round(ov, 1)
+                        else:
+                            val_errs.append(f"{off_lbl} должна быть от -10 до 10 °C")
+                    except (TypeError, ValueError):
+                        val_errs.append(f"некорректный формат поля «{off_lbl}»")
             if "hysteresis_c" in form:
                 try:
                     h_val = float(form.get("hysteresis_c") or 0)
@@ -1764,6 +1780,16 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                         val_errs.append("гистерезис должен быть от 0.1 до 5.0 °C")
                 except (TypeError, ValueError):
                     val_errs.append("некорректный формат гистерезиса")
+            new_target_t = float(target_dev.get("target_temp_c") or 24.0)
+            if "target_temp_c" in form:
+                try:
+                    tv = float(str(form.get("target_temp_c") or "").strip())
+                    if math.isfinite(tv) and 16.0 <= tv <= 30.0:
+                        new_target_t = round(tv * 2.0) / 2.0
+                    else:
+                        val_errs.append("целевая температура должна быть от 16 до 30 °C")
+                except (TypeError, ValueError):
+                    val_errs.append("некорректный формат целевой температуры")
             if val_errs:
                 notice = _toast_html("err", f"Параметры не сохранены: {'; '.join(val_errs)}.")
             else:
@@ -1772,7 +1798,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                 if season_val not in ("winter", "summer"):
                     season_val = "winter"
                 target_dev["season_mode"] = season_val
-                target_dev["target_temp_c"] = _parse_target_temp(form.get("target_temp_c"), float(target_dev.get("target_temp_c") or 24.0))
+                target_dev["target_temp_c"] = new_target_t
                 dev_ok = upsert_ic_device(user_id, target_dev, wait_timeout=1.5)
                 if not rule_ok or not dev_ok:
                     failed_parts = [p for p, ok_f in (("правило", rule_ok), ("профиль устройства", dev_ok)) if not ok_f]
@@ -1860,4 +1886,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261213T1930Z-3d7ff9e0 | src/yandex_oauth.py | import upsert_ic_control_state for cycle_start and cycle_stop
+# BUILD_END: bld-20261214T0735Z-50fe9fa9 | src/yandex_oauth.py | add explicit validation errors for offsets, target_temp_c and window bounds
