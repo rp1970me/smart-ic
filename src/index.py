@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0500Z-f3c9d107 | src/index.py
+# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/index.py
 import json
 import math
 import re
@@ -24,6 +24,7 @@ from storage import (
     load_last_ic_telemetry_point,
     update_ic_device_telemetry,
 )
+from utils import parse_utc_dt as _parse_utc_iso
 from tuya_client import fetch_ir_ac_status, fetch_tuya_hub_climate
 from yandex_oauth import (
     handle_oauth_authorize,
@@ -150,19 +151,6 @@ def _numbers_equal(a: Any, b: Any, eps: float = 1e-4) -> bool:
     if not (math.isfinite(fa) and math.isfinite(fb)):
         return False
     return abs(fa - fb) <= eps
-
-
-def _parse_utc_iso(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        s = raw.strip()
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        dt = datetime.fromisoformat(s)
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:
-        return None
 
 
 def _should_write_telemetry_point(
@@ -534,4 +522,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261215T0500Z-f3c9d107 | src/index.py | throttle passive tuya polling to 10 min
+# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/index.py | use shared parse_utc_dt from utils

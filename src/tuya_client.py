@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/tuya_client.py
+# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
-from config import SENSOR_MAX_AGE_SEC, TUYA_API_BASE, TUYA_CLIENT_ID, TUYA_SECRET
+from config import SENSOR_MAX_AGE_SEC, TUYA_API_BASE, TUYA_CLIENT_ID, TUYA_IR_HUB_CATEGORY, TUYA_SECRET
 from storage import append_log, get_secret
 
 _TUYA_TOKEN_LOCK = threading.Lock()
@@ -22,7 +22,7 @@ def _tuya_creds() -> tuple[str, str, str]:
     api_base = get_secret("tuya", "api_base", TUYA_API_BASE).rstrip("/")
     client_id = get_secret("tuya", "client_id", TUYA_CLIENT_ID).strip()
     client_secret = get_secret("tuya", "client_secret", TUYA_SECRET)
-    return api_base or "https://openapi.tuyaeu.com", client_id, client_secret
+    return api_base or TUYA_API_BASE, client_id, client_secret
 
 
 def _http_json(
@@ -393,7 +393,7 @@ def list_tuya_ir_hubs_with_acs(user_id: str = "system") -> list[dict[str, Any]]:
     for d in all_devices:
         cat = str(d.get("category") or "").strip().lower()
         hub_id = str(d.get("id") or d.get("devId") or "").strip()
-        if not hub_id or cat != "wnykq":
+        if not hub_id or cat != TUYA_IR_HUB_CATEGORY:
             continue
 
         has_custom = bool(str(d.get("custom_name") or d.get("customName") or "").strip())
@@ -576,4 +576,4 @@ def fetch_ir_ac_status(
             level="warn",
         )
     return {"ok": ok, "is_on": is_on, "code": code, "msg": msg}
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/tuya_client.py | decompose _parse_hub_climate_properties
+# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/tuya_client.py | use TUYA_API_BASE and TUYA_IR_HUB_CATEGORY from config

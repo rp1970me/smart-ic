@@ -1,13 +1,10 @@
-# FILE_BUILD: bld-20261212T1040Z-3e8b5c14 | src/config.py
+# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-SECRET_KEY = os.environ.get(
-    "SECRET_KEY",
-    "SmartIcSecretKey_DefaultFallbackKey_ChangeInProduction",
-)
+SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
 
 OAUTH_LOGIN = os.environ.get("OAUTH_LOGIN", "").strip()
@@ -17,6 +14,8 @@ DEFAULT_USER_ID = os.environ.get("DEFAULT_USER_ID", "").strip()
 TUYA_API_BASE = os.environ.get("TUYA_API_BASE", "https://openapi.tuyaeu.com").rstrip("/")
 TUYA_CLIENT_ID = os.environ.get("TUYA_CLIENT_ID", "").strip()
 TUYA_SECRET = os.environ.get("TUYA_SECRET", "")
+TUYA_IR_HUB_CATEGORY = os.environ.get("TUYA_IR_HUB_CATEGORY", "wnykq").strip() or "wnykq"
+SECRET_SCOPE = "smart-ic"
 
 S3_MOUNT_DIR = Path(os.environ.get("S3_MOUNT_DIR", "/function/storage/s3"))
 LOGS_DIR = S3_MOUNT_DIR / "logs" / "smart-ic"
@@ -50,4 +49,4 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
 
 
 TZ = resolve_timezone(TZ_NAME)
-# BUILD_END: bld-20261212T1040Z-3e8b5c14 | src/config.py | add SENSOR_MAX_AGE_SEC threshold for hub sensor staleness check
+# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/config.py | remove predictable SECRET_KEY fallback and extract TUYA_IR_HUB_CATEGORY, SECRET_SCOPE

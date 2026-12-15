@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/automation.py
+# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -14,40 +14,7 @@ from storage import (
     upsert_ic_control_state,
 )
 from tuya_client import send_ir_ac_power
-
-
-def _safe_float(val: Any, fallback: float) -> float:
-    if val is None or isinstance(val, bool):
-        return fallback
-    try:
-        num = float(val)
-        return num if math.isfinite(num) else fallback
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _safe_int(val: Any, fallback: int) -> int:
-    if val is None or isinstance(val, bool):
-        return fallback
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _parse_utc_dt(raw: Any) -> datetime | None:
-    if isinstance(raw, datetime):
-        return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        s = raw.strip()
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        dt = datetime.fromisoformat(s)
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:
-        return None
+from utils import parse_utc_dt as _parse_utc_dt, safe_float as _safe_float, safe_int as _safe_int
 
 
 def _to_iso_or_none(dt: datetime | None) -> str | None:
@@ -214,7 +181,7 @@ def _in_window_close_grace(now_local: datetime, window_end: str, grace_minutes: 
     try:
         hh, mm = end_norm.split(":", 1)
         end_min = int(hh) * 60 + int(mm)
-    except Exception:
+    except (ValueError, TypeError):
         return False
     now_min = now_local.hour * 60 + now_local.minute
     elapsed = (now_min - end_min) % 1440
@@ -755,4 +722,4 @@ def evaluate_and_apply_ic_control(
     high_thr = round(ctx["target_temp"] + ctx["hyst"], 2)
     slope_c_h, r2_val, n_pts, t_pred = _compute_ols_metrics(ctx, after, now_utc, low_thr, high_thr)
     return _evaluate_relay_and_predictive(ctx, before, after, had_existing_ctrl, now_utc, phase_elapsed_min, low_thr, high_thr, slope_c_h, r2_val, n_pts, t_pred)
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/automation.py | decompose _evaluate_relay_and_predictive
+# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/automation.py | use shared helpers from utils and narrow exception type

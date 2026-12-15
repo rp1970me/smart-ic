@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0500Z-f3c9d107 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1020Z-6d9f4b52 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1019,9 +1019,20 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertIn('<button type="submit" name="power_cmd" value="off" class="btn-neutral">Выключить</button>', body)
             self.assertIn('data-dirty-guard="1"', body)
             self.assertIn('<button type="submit" disabled>Применить режим и температуру</button>', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
+            self.assertNotIn("Пауза авто", body)
+            self.assertNotIn('value="pause"', body)
+            self.assertNotIn('value="resume"', body)
             self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
             self.assertNotIn('<button type="submit">Сохранить параметры контура</button>', body)
+
+            res_pause = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "queryStringParameters": {"tab": "control"},
+                "body": "action=control_modes&device_id=dev-bed&mode_cmd=pause",
+            })
+            self.assertEqual(res_pause["statusCode"], 200)
+            self.assertIn("Неизвестная команда режима: pause.", res_pause["body"])
         with (
             patch.object(yandex_oauth, "get_active_tz_name", return_value="Europe/Podgorica"),
             patch.object(yandex_oauth, "get_active_tz", return_value=ZoneInfo("Europe/Podgorica")),
@@ -1846,6 +1857,43 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
             res_vac = index._poll_single_ic_device(dev_vac, rule, ctrls, {}, now_utc, now_local)
             self.assertEqual(res_vac["skip"], "vacation")
 
+
+    def test_config_constants_utils_dedup_and_deploy_smoke_gate(self) -> None:
+        import utils
+        cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
+        self.assertNotIn("DefaultFallbackKey", cfg_src)
+        self.assertEqual(config.TUYA_IR_HUB_CATEGORY, "wnykq")
+        self.assertEqual(config.SECRET_SCOPE, "smart-ic")
+
+        tc_src = (SRC_DIR / "tuya_client.py").read_text(encoding="utf-8")
+        self.assertNotIn('"wnykq"', tc_src)
+        self.assertNotIn("https://openapi.tuyaeu.com", tc_src)
+
+        self.assertEqual(utils.safe_float(0.0, 99.0), 0.0)
+        self.assertEqual(utils.safe_float(float("nan"), 99.0), 99.0)
+        self.assertEqual(utils.safe_float(True, 99.0), 99.0)
+        self.assertEqual(utils.safe_int("42", 0), 42)
+        self.assertEqual(utils.safe_int(False, 7), 7)
+        self.assertIsNotNone(utils.parse_utc_dt("2026-12-15T07:00:00Z"))
+        self.assertIsNone(utils.parse_utc_dt("invalid"))
+
+        self.assertIs(automation._safe_float, utils.safe_float)
+        self.assertIs(yandex_ui_api._safe_float, utils.safe_float)
+        self.assertIs(automation._parse_utc_dt, utils.parse_utc_dt)
+        self.assertIs(index._parse_utc_iso, utils.parse_utc_dt)
+
+        with patch.object(yandex_oauth, "get_secret", return_value=""), patch.object(yandex_oauth, "SECRET_KEY", ""):
+            tok = yandex_oauth.pack_token({"user_id": "u-eph", "ts": 1700000000})
+            unpacked = yandex_oauth.unpack_token(tok)
+            self.assertEqual(unpacked["user_id"], "u-eph")
+
+        deploy_yml = (ROOT_DIR / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("tests/**", deploy_yml)
+        self.assertIn("unittest discover -s tests", deploy_yml)
+        self.assertIn("Live API Gateway /v1.0 check", deploy_yml)
+        self.assertIn("Live /settings and tabs check", deploy_yml)
+        self.assertIn("SETTINGS_TEST_LOGIN", deploy_yml)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T0500Z-f3c9d107 | tests/test_smoke.py | add passive tuya 10m throttling test
+# BUILD_END: bld-20261215T1020Z-6d9f4b52 | tests/test_smoke.py | verify live /settings and tabs smoke check in deploy.yml

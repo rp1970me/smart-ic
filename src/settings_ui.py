@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1004Z-8b3d2c19 | src/settings_ui.py
 import html
 import json
 import math
@@ -442,7 +442,7 @@ def _render_control_tab(
     )
     ov_badge = _format_override_badge(win_info, active_tz)
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
-    auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge vac">Пауза</span>'
+    auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge vac">Авто: ВЫКЛ</span>'
     vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
 
     telemetry_ts_str = _fmt_local_ts(dev.get("updated_at"), active_tz, fmt="%d.%m %H:%M")
@@ -489,14 +489,12 @@ def _render_control_tab(
         cmd_val, cmd_lbl = ("cycle_stop", "Завершить цикл сейчас") if win_info.get("in_window") else ("cycle_start", "Начать цикл сейчас")
         cycle_btn_html = f'<button type="submit" name="mode_cmd" value="{cmd_val}" class="btn-neutral" style="margin-top:8px">{cmd_lbl}</button>'
 
-    is_paused = not auto_enabled
     modes_html = f"""<div class="hub">
 <h2 style="margin-top:0">Режимы автоматики</h2>
 <form method="post" action="/settings?tab=control&device_id={dev_q}">
 <input type="hidden" name="action" value="control_modes">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="mode_cmd" value="{'resume' if is_paused else 'pause'}" class="btn-neutral{' is-active' if is_paused else ''}">Пауза авто (Pause)</button>
   <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
 </div>
 {cycle_btn_html}
@@ -1030,4 +1028,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/settings_ui.py | add control telemetry timestamp and remove silent pass
+# BUILD_END: bld-20261215T1004Z-8b3d2c19 | src/settings_ui.py | remove Pause button from control tab

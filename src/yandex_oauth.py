@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1004Z-8b3d2c19 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import DEFAULT_USER_ID, SECRET_KEY
+from config import DEFAULT_USER_ID, SECRET_KEY, SECRET_SCOPE
 from settings_ui import (
     _html_page,
     _parse_target_temp,
@@ -56,9 +56,18 @@ from tuya_client import list_tuya_ir_hubs_with_acs, send_ir_ac_power
 from yandex_ui_api import handle_action as uya_handle_action
 
 
+_EPHEMERAL_TOKEN_KEY = ""
+
+
 def _token_key() -> bytes:
-    key = get_secret("smart-ic", "token_secret_key", SECRET_KEY)
-    return str(key or SECRET_KEY).encode("utf-8")
+    global _EPHEMERAL_TOKEN_KEY
+    key = get_secret(SECRET_SCOPE, "token_secret_key", SECRET_KEY)
+    val = str(key or SECRET_KEY or "").strip()
+    if not val:
+        if not _EPHEMERAL_TOKEN_KEY:
+            _EPHEMERAL_TOKEN_KEY = os.urandom(32).hex()
+        val = _EPHEMERAL_TOKEN_KEY
+    return val.encode("utf-8")
 
 
 def _keystream(salt: bytes, length: int) -> bytes:
@@ -172,8 +181,8 @@ def _resolve_user_id(login: str) -> str:
 
 
 def _verify_login(login: str, password: str) -> bool:
-    expected_login = get_secret("smart-ic", "oauth_login", "")
-    expected_hash = get_secret("smart-ic", "oauth_password_hash", "")
+    expected_login = get_secret(SECRET_SCOPE, "oauth_login", "")
+    expected_hash = get_secret(SECRET_SCOPE, "oauth_password_hash", "")
     if not expected_login or not expected_hash:
         return False
     if login.strip().lower() != expected_login.strip().lower():
@@ -414,7 +423,7 @@ def _handle_post_save(form: dict[str, Any], user_id: str) -> str:
     if req_tz and req_tz != get_active_tz_name():
         try:
             ZoneInfo(req_tz)
-            if set_secret("smart-ic", "tz_name", req_tz, wait_timeout=1.5):
+            if set_secret(SECRET_SCOPE, "tz_name", req_tz, wait_timeout=1.5):
                 append_log(user_id, "settings_timezone_updated", {"tz_name": req_tz}, level="info")
                 tz_msg = f" Часовой пояс: {req_tz}."
             else:
@@ -496,13 +505,6 @@ def _handle_post_cycle_override(mode_cmd: str, user_id: str, req_dev_id: str, ta
 
 def _handle_post_control_modes(form: dict[str, Any], user_id: str, req_dev_id: str, target_dev: dict[str, Any]) -> str:
     mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
-    if mode_cmd in ("pause", "resume"):
-        rules_now = load_ic_regulation_rules(user_id, wait_timeout=1.5)
-        cur_rule = rules_now.get(req_dev_id) or default_ic_regulation_rule(user_id, req_dev_id, str(target_dev.get("device_name") or req_dev_id))
-        cur_rule["auto_enabled"] = (mode_cmd == "resume")
-        if not upsert_ic_regulation_rule(user_id, req_dev_id, cur_rule, wait_timeout=1.5):
-            return _toast_html("err", "Ошибка: не удалось сохранить режим автоматики в YDB.")
-        return _toast_html("ok", "Автоматика поставлена на паузу." if mode_cmd == "pause" else "Автоматика возобновлена.")
     if mode_cmd in ("vac_on", "vac_off"):
         res_vac = uya_handle_action(user_id=user_id, request_id=f"ui-vac-{int(time.time())}", payload={"payload": {"devices": [{"id": req_dev_id, "capabilities": [{"type": "devices.capabilities.toggle", "state": {"instance": "pause", "value": mode_cmd == "vac_on"}}]}]}})
         vac_done, vac_diag = _extract_uya_action_error(res_vac)
@@ -693,4 +695,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/yandex_oauth.py | decompose _handle_post_control_params
+# BUILD_END: bld-20261215T1004Z-8b3d2c19 | src/yandex_oauth.py | remove pause/resume control_modes handler

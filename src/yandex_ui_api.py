@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/yandex_ui_api.py
 from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
@@ -14,6 +14,7 @@ from storage import (
     upsert_ic_control_state,
     upsert_ic_device,
 )
+from utils import safe_float as _safe_float, safe_int as _safe_int
 from tuya_client import fetch_tuya_hub_climate, send_ir_ac_power
 
 _UYA_ID_PREFIX = "ic:"
@@ -35,21 +36,6 @@ def _is_valid_number(val: Any, positive_only: bool = False) -> bool:
         return True
     except (TypeError, ValueError):
         return False
-
-
-def _safe_float(val: Any, fallback: float) -> float:
-    if _is_valid_number(val, positive_only=False):
-        return float(val)
-    return fallback
-
-
-def _safe_int(val: Any, fallback: int) -> int:
-    if val is None or isinstance(val, bool):
-        return fallback
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return fallback
 
 
 def _to_uya_id(device_id: str) -> str:
@@ -518,4 +504,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/yandex_ui_api.py | decompose _handle_single_device_action
+# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/yandex_ui_api.py | use shared safe_float and safe_int from utils

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/storage.py
+# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/storage.py
 import hashlib
 import json
 import math
@@ -15,6 +15,7 @@ from config import (
     OAUTH_LOGIN,
     OAUTH_PASSWORD,
     SECRET_KEY,
+    SECRET_SCOPE,
     TELEMETRY_TTL_DAYS,
     TUYA_API_BASE,
     TUYA_CLIENT_ID,
@@ -62,7 +63,7 @@ except ImportError:
 
 def get_active_tz_name() -> str:
     if _SECRETS_INIT_DONE:
-        cached = _SECRETS_CACHE.get(("smart-ic", "tz_name"))
+        cached = _SECRETS_CACHE.get((SECRET_SCOPE, "tz_name"))
         if cached:
             return str(cached).strip()
     return TZ_NAME
@@ -468,13 +469,13 @@ def hash_password(password: str) -> str:
 def _seed_defaults_map() -> dict[tuple[str, str], str]:
     seeds: dict[tuple[str, str], str] = {}
     if SECRET_KEY:
-        seeds[("smart-ic", "token_secret_key")] = SECRET_KEY
+        seeds[(SECRET_SCOPE, "token_secret_key")] = SECRET_KEY
     if OAUTH_LOGIN:
-        seeds[("smart-ic", "oauth_login")] = OAUTH_LOGIN
+        seeds[(SECRET_SCOPE, "oauth_login")] = OAUTH_LOGIN
     if OAUTH_PASSWORD:
-        seeds[("smart-ic", "oauth_password_hash")] = hash_password(OAUTH_PASSWORD)
+        seeds[(SECRET_SCOPE, "oauth_password_hash")] = hash_password(OAUTH_PASSWORD)
     if TZ_NAME:
-        seeds[("smart-ic", "tz_name")] = TZ_NAME
+        seeds[(SECRET_SCOPE, "tz_name")] = TZ_NAME
     if TUYA_API_BASE:
         seeds[("tuya", "api_base")] = TUYA_API_BASE
     if TUYA_CLIENT_ID:
@@ -1966,4 +1967,4 @@ def is_rule_matching_profile(
 
     return True
 
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/storage.py | include updated_at in _row_to_ic_device and remove silent except pass
+# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/storage.py | use SECRET_SCOPE constant from config
