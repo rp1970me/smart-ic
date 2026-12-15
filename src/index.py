@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | src/index.py
+# FILE_BUILD: bld-20261215T0500Z-f3c9d107 | src/index.py
 import json
 import math
 import re
@@ -212,6 +212,18 @@ def _should_write_telemetry_point(
     return False, "deadband_skip"
 
 
+PASSIVE_TUYA_POLL_INTERVAL_SEC = 600
+_PASSIVE_POLL_JITTER_SEC = 30
+
+
+def _should_poll_passive_tuya(dev: dict[str, Any], now_utc: datetime) -> bool:
+    last_dt = _parse_utc_iso(dev.get("updated_at"))
+    if last_dt is None:
+        return True
+    elapsed = (now_utc - last_dt).total_seconds()
+    return elapsed >= max(60, PASSIVE_TUYA_POLL_INTERVAL_SEC - _PASSIVE_POLL_JITTER_SEC)
+
+
 def _sync_hub_climate_reading(
     uid: str,
     dev_id: str,
@@ -219,6 +231,7 @@ def _sync_hub_climate_reading(
     dev: dict[str, Any],
     hub_cache: dict[str, dict[str, Any]],
     now_utc: datetime,
+    force_touch: bool = False,
 ) -> tuple[float | None, float | None, bool, bool, int]:
     if sensor_id not in hub_cache:
         hub_cache[sensor_id] = fetch_tuya_hub_climate(sensor_id, user_id=uid, now_utc=now_utc)
@@ -232,8 +245,12 @@ def _sync_hub_climate_reading(
     if has_temp or has_hum:
         temp_changed = has_temp and not _numbers_equal(dev.get("temperature_c"), new_temp)
         hum_changed = has_hum and not _numbers_equal(dev.get("humidity_pct"), new_hum)
-        if (temp_changed or hum_changed) and update_ic_device_telemetry(
-            uid, dev_id, new_temp if temp_changed else None, new_hum if hum_changed else None, wait_timeout=1.5
+        if (temp_changed or hum_changed or force_touch) and update_ic_device_telemetry(
+            uid,
+            dev_id,
+            new_temp if (temp_changed or force_touch) else None,
+            new_hum if (hum_changed or force_touch) else None,
+            wait_timeout=1.5,
         ):
             updated = 1
     return new_temp, new_hum, has_temp, has_hum, updated
@@ -290,18 +307,26 @@ def _poll_single_ic_device(
     if not uid or not dev_id or not sensor_id:
         return {"skipped_empty": True}
 
-    new_temp, new_hum, has_temp, has_hum, updated = _sync_hub_climate_reading(
-        uid, dev_id, sensor_id, dev, hub_cache, now_utc
-    )
     rule = rules.get((uid, dev_id)) or {}
     ctrl_state = control_states.get((uid, dev_id)) or {}
     win_info = resolve_effective_window(
         now_local, str(rule.get("window_start") or ""), str(rule.get("window_end") or ""), ctrl_state, now_utc=now_utc
     )
     in_window = bool(win_info["in_window"])
+    is_vacation = bool(dev.get("vacation_mode", False))
+    auto_enabled = bool(rule.get("auto_enabled", True))
+    is_active = in_window and (not is_vacation) and auto_enabled
+
+    if is_active or (sensor_id in hub_cache) or _should_poll_passive_tuya(dev, now_utc):
+        new_temp, new_hum, has_temp, has_hum, updated = _sync_hub_climate_reading(
+            uid, dev_id, sensor_id, dev, hub_cache, now_utc, force_touch=(not is_active)
+        )
+    else:
+        new_temp, new_hum, has_temp, has_hum, updated = None, None, False, False, 0
+
     hub_id = str(dev.get("ir_hub_id") or "").strip()
     remote_is_on: bool | None = None
-    if hub_id and in_window and bool(rule.get("auto_enabled", True)):
+    if hub_id and is_active:
         ac_status = fetch_ir_ac_status(hub_id, dev_id, user_id=uid)
         if ac_status.get("ok") and ac_status.get("is_on") is not None:
             remote_is_on = bool(ac_status.get("is_on"))
@@ -509,4 +534,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | src/index.py | decompose _poll_single_ic_device
+# BUILD_END: bld-20261215T0500Z-f3c9d107 | src/index.py | throttle passive tuya polling to 10 min

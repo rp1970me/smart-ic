@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T0500Z-f3c9d107 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1775,6 +1775,77 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertEqual(res["statusCode"], 200)
         self.assertIn("Телеметрия: <code>14.12 10:20</code>", res["body"])
 
+
+    def test_out_of_window_and_vacation_throttle_tuya_10m(self) -> None:
+        now_utc = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+        now_local = now_utc
+        rule = {
+            ("u1", "dev-oow"): {
+                "user_id": "u1",
+                "device_id": "dev-oow",
+                "auto_enabled": True,
+                "window_start": "22:00",
+                "window_end": "08:00",
+            },
+            ("u1", "dev-vac"): {
+                "user_id": "u1",
+                "device_id": "dev-vac",
+                "auto_enabled": True,
+                "window_start": "08:00",
+                "window_end": "22:00",
+            },
+        }
+        ctrls = {
+            ("u1", "dev-oow"): {"fsm_state": "OUT_OF_WINDOW", "assumed_is_on": False},
+            ("u1", "dev-vac"): {"fsm_state": "VACATION", "assumed_is_on": False},
+        }
+        dev_recent_oow = {
+            "user_id": "u1",
+            "device_id": "dev-oow",
+            "ir_hub_id": "hub-1",
+            "sensor_id": "hub-1",
+            "vacation_mode": False,
+            "temperature_c": 19.0,
+            "humidity_pct": 45.0,
+            "updated_at": "2026-12-14T11:55:00Z",
+        }
+        with (
+            patch.object(index, "fetch_tuya_hub_climate", side_effect=AssertionError("Must skip hub poll within 10m")),
+            patch.object(index, "fetch_ir_ac_status", side_effect=AssertionError("Must skip IR status out of window")),
+            patch.object(index, "evaluate_and_apply_ic_control", return_value={"action": "none", "ok": True, "assumed_is_on": False, "fsm_state": "OUT_OF_WINDOW", "t_eff": None}),
+        ):
+            res_skip = index._poll_single_ic_device(dev_recent_oow, rule, ctrls, {}, now_utc, now_local)
+            self.assertEqual(res_skip["skip"], "window")
+
+        dev_stale_oow = {**dev_recent_oow, "updated_at": "2026-12-14T11:50:00Z"}
+        touched = []
+        with (
+            patch.object(index, "fetch_tuya_hub_climate", return_value={"ok": True, "temperature_c": 19.0, "humidity_pct": 45.0}) as mock_hub,
+            patch.object(index, "fetch_ir_ac_status", side_effect=AssertionError("Must skip IR status out of window")),
+            patch.object(index, "update_ic_device_telemetry", side_effect=lambda u, d, t, h, wait_timeout=1.5: touched.append((u, d, t, h)) or True),
+            patch.object(index, "evaluate_and_apply_ic_control", return_value={"action": "none", "ok": True, "assumed_is_on": False, "fsm_state": "OUT_OF_WINDOW", "t_eff": 19.0}),
+        ):
+            res_poll = index._poll_single_ic_device(dev_stale_oow, rule, ctrls, {}, now_utc, now_local)
+            self.assertEqual(res_poll["skip"], "window")
+            mock_hub.assert_called_once()
+            self.assertEqual(len(touched), 1)
+
+        dev_vac = {
+            "user_id": "u1",
+            "device_id": "dev-vac",
+            "ir_hub_id": "hub-2",
+            "sensor_id": "hub-2",
+            "vacation_mode": True,
+            "updated_at": "2026-12-14T11:55:00Z",
+        }
+        with (
+            patch.object(index, "fetch_tuya_hub_climate", side_effect=AssertionError("Must skip hub poll in vacation within 10m")),
+            patch.object(index, "fetch_ir_ac_status", side_effect=AssertionError("Must skip IR status in vacation")),
+            patch.object(index, "evaluate_and_apply_ic_control", return_value={"action": "none", "ok": True, "assumed_is_on": False, "fsm_state": "VACATION", "t_eff": None}),
+        ):
+            res_vac = index._poll_single_ic_device(dev_vac, rule, ctrls, {}, now_utc, now_local)
+            self.assertEqual(res_vac["skip"], "vacation")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | tests/test_smoke.py | add smart-ic control telemetry timestamp and dump-state profiles test
+# BUILD_END: bld-20261215T0500Z-f3c9d107 | tests/test_smoke.py | add passive tuya 10m throttling test
