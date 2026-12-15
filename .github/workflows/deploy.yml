@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261215T1119Z-f8d2b015 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
@@ -15,6 +15,11 @@ on:
         description: 'API Gateway host (without https://) or full base URL'
         required: false
         default: 'd5dj9okms267mu427quv.xxg4zr82.apigw.yandexcloud.net'
+      update_api_gateway:
+        description: 'Force update API Gateway spec from YAML'
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   deploy:
@@ -23,6 +28,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Detect API Gateway spec changes
+        id: gw_diff
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.update_api_gateway }}" = "true" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1 && git diff --name-only HEAD~1 HEAD | grep -qx "src/smart-ic-api-gw.yaml"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Validate Python syntax
         run: python3 -m py_compile src/*.py tests/*.py
@@ -361,6 +379,15 @@ jobs:
               raise SystemExit(res.returncode)
           EOF
           rm -rf versions.json deploy-package.zip build_src
+      - name: Deploy API Gateway
+        if: steps.check_secrets.outputs.ready == 'true' && steps.gw_diff.outputs.changed == 'true'
+        env:
+          YC_API_GATEWAY_ID: ${{ secrets.YC_API_GATEWAY_ID || 'd5dj9okms267mu427quv' }}
+        run: |
+          yc serverless api-gateway update \
+            --id "$YC_API_GATEWAY_ID" \
+            --spec src/smart-ic-api-gw.yaml
+
       - name: Live API Gateway /v1.0 check
         if: steps.check_secrets.outputs.ready == 'true' || github.event_name == 'workflow_dispatch'
         env:
@@ -528,4 +555,4 @@ jobs:
               assert 'name="action" value="logout"' in tab_html, f"Tab {tab} missing logout form"
               print(f"Tab '{tab}' OK")
           EOF
-# BUILD_END: bld-20261215T1035Z-b5d3f201 | .github/workflows/deploy.yml | add HEAD /v1.0 and unauth/oauth/broken-cookie route checks
+# BUILD_END: bld-20261215T1119Z-f8d2b015 | .github/workflows/deploy.yml | update API Gateway only when src/smart-ic-api-gw.yaml changes
