@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1020Z-6d9f4b52 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1045Z-d2f5b931 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1022,7 +1022,14 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertNotIn("Пауза авто", body)
             self.assertNotIn('value="pause"', body)
             self.assertNotIn('value="resume"', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
+            self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск</button>', body)
+            self.assertNotIn("Отпуск (Vacation)", body)
+            self.assertNotIn("Завершить цикл сейчас", body)
+            self.assertNotIn("Начать цикл сейчас", body)
+            self.assertTrue(
+                'class="btn-neutral">Запустить цикл</button>\n</div>' in body
+                or 'class="btn-neutral">Завершить цикл</button>\n</div>' in body
+            )
             self.assertNotIn('<button type="submit">Сохранить параметры контура</button>', body)
 
             res_pause = yandex_oauth.handle_settings({
@@ -1891,9 +1898,14 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertIn("tests/**", deploy_yml)
         self.assertIn("unittest discover -s tests", deploy_yml)
         self.assertIn("Live API Gateway /v1.0 check", deploy_yml)
+        self.assertIn("/v1.0/user/devices", deploy_yml)
+        self.assertIn("/oauth/authorize", deploy_yml)
+        self.assertIn("/oauth/token", deploy_yml)
+        self.assertIn("infrared_ac", config.TUYA_AC_REMOTE_CATEGORIES)
+        self.assertEqual(config.SETTINGS_COOKIE_NAME, "smart_ic_settings_auth")
         self.assertIn("Live /settings and tabs check", deploy_yml)
         self.assertIn("SETTINGS_TEST_LOGIN", deploy_yml)
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1020Z-6d9f4b52 | tests/test_smoke.py | verify live /settings and tabs smoke check in deploy.yml
+# BUILD_END: bld-20261215T1045Z-d2f5b931 | tests/test_smoke.py | assert compact Vacation and cycle buttons in control btn-grid

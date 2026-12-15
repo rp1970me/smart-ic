@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/yandex_ui_api.py
 from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
@@ -14,28 +14,22 @@ from storage import (
     upsert_ic_control_state,
     upsert_ic_device,
 )
-from utils import safe_float as _safe_float, safe_int as _safe_int
+from config import DEFAULT_TARGET_TEMP_C, TEMP_MAX_C, TEMP_MIN_C, TEMP_STEP_C
+from utils import normalize_target_temp as _normalize_target_temp, safe_float as _safe_float, safe_int as _safe_int
 from tuya_client import fetch_tuya_hub_climate, send_ir_ac_power
 
 _UYA_ID_PREFIX = "ic:"
-_TEMP_MIN_C = 16.0
-_TEMP_MAX_C = 30.0
-_TEMP_STEP_C = 0.5
-_DEFAULT_TARGET_TEMP_C = 24.0
+_TEMP_MIN_C = TEMP_MIN_C
+_TEMP_MAX_C = TEMP_MAX_C
+_TEMP_STEP_C = TEMP_STEP_C
+_DEFAULT_TARGET_TEMP_C = DEFAULT_TARGET_TEMP_C
 
 
 def _is_valid_number(val: Any, positive_only: bool = False) -> bool:
-    if val is None or isinstance(val, bool):
+    num = _safe_float(val, float("nan"))
+    if not math.isfinite(num):
         return False
-    try:
-        num = float(val)
-        if not math.isfinite(num):
-            return False
-        if positive_only and num <= 0:
-            return False
-        return True
-    except (TypeError, ValueError):
-        return False
+    return (num > 0) if positive_only else True
 
 
 def _to_uya_id(device_id: str) -> str:
@@ -54,12 +48,7 @@ def _from_uya_id(external_id: str) -> str:
     return clean
 
 
-def _normalize_target_temp(val: Any) -> float:
-    if not _is_valid_number(val, positive_only=False):
-        return _DEFAULT_TARGET_TEMP_C
-    num = float(val)
-    clamped = max(_TEMP_MIN_C, min(_TEMP_MAX_C, num))
-    return round(round(clamped / _TEMP_STEP_C) * _TEMP_STEP_C, 1)
+
 
 
 def _season_to_uya_mode(season_mode: Any) -> str:
@@ -504,4 +493,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "uya_unlink", {"request_id": request_id}, level="info")
     return {"request_id": request_id}
-# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/yandex_ui_api.py | use shared safe_float and safe_int from utils
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/yandex_ui_api.py | use shared temperature bounds from config and normalize_target_temp from utils

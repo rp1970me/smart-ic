@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/index.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/index.py
 import json
 import math
 import re
@@ -24,7 +24,7 @@ from storage import (
     load_last_ic_telemetry_point,
     update_ic_device_telemetry,
 )
-from utils import parse_utc_dt as _parse_utc_iso
+from utils import parse_utc_dt as _parse_utc_iso, safe_float
 from tuya_client import fetch_ir_ac_status, fetch_tuya_hub_climate
 from yandex_oauth import (
     handle_oauth_authorize,
@@ -143,11 +143,8 @@ def _numbers_equal(a: Any, b: Any, eps: float = 1e-4) -> bool:
         return True
     if a is None or b is None or isinstance(a, bool) or isinstance(b, bool):
         return False
-    try:
-        fa = float(a)
-        fb = float(b)
-    except (TypeError, ValueError):
-        return False
+    fa = safe_float(a, float("nan"))
+    fb = safe_float(b, float("nan"))
     if not (math.isfinite(fa) and math.isfinite(fb)):
         return False
     return abs(fa - fb) <= eps
@@ -522,4 +519,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/index.py | use shared parse_utc_dt from utils
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/index.py | use safe_float from utils in _numbers_equal

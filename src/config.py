@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/config.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -49,4 +49,29 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
 
 
 TZ = resolve_timezone(TZ_NAME)
-# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/config.py | remove predictable SECRET_KEY fallback and extract TUYA_IR_HUB_CATEGORY, SECRET_SCOPE
+
+TEMP_MIN_C = 16.0
+TEMP_MAX_C = 30.0
+TEMP_STEP_C = 0.5
+DEFAULT_TARGET_TEMP_C = 24.0
+TEMP_OFFSET_MIN_C = -10.0
+TEMP_OFFSET_MAX_C = 10.0
+HYSTERESIS_MIN_C = 0.1
+HYSTERESIS_MAX_C = 5.0
+
+SETTINGS_COOKIE_NAME = "smart_ic_settings_auth"
+SETTINGS_TOKEN_TTL_SEC = 31536000
+
+
+def _parse_csv_tuple(env_name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    items = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
+    return items or default
+
+
+TUYA_AC_REMOTE_CATEGORIES = _parse_csv_tuple("TUYA_AC_REMOTE_CATEGORIES", ("infrared_ac",))
+TUYA_AC_REMOTE_CATEGORY_IDS = _parse_csv_tuple("TUYA_AC_REMOTE_CATEGORY_IDS", ("5",))
+TUYA_AC_REMOTE_KEYWORDS = _parse_csv_tuple("TUYA_AC_REMOTE_KEYWORDS", ("air", "ac", "кондиц"))
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/config.py | extract temperature/hysteresis bounds, cookie/TTL, and Tuya AC remote categories

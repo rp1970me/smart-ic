@@ -1,7 +1,16 @@
-# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/utils.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/utils.py
 import math
 from datetime import datetime, timezone
 from typing import Any
+
+from config import (
+    DEFAULT_TARGET_TEMP_C,
+    TEMP_MAX_C,
+    TEMP_MIN_C,
+    TEMP_OFFSET_MAX_C,
+    TEMP_OFFSET_MIN_C,
+    TEMP_STEP_C,
+)
 
 
 def safe_float(val: Any, fallback: float) -> float:
@@ -36,4 +45,32 @@ def parse_utc_dt(raw: Any) -> datetime | None:
         return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except (ValueError, TypeError):
         return None
-# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/utils.py | extract shared safe_float, safe_int, parse_utc_dt helpers
+
+
+def parse_hhmm_tuple(hhmm: Any) -> tuple[int, int] | None:
+    s = str(hhmm or "").strip()
+    if ":" not in s:
+        return None
+    parts = s.split(":", 1)
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    hh, mm = int(parts[0]), int(parts[1])
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return hh, mm
+    return None
+
+
+def normalize_target_temp(val: Any, fallback: float = DEFAULT_TARGET_TEMP_C) -> float:
+    num = safe_float(val, float("nan"))
+    if not math.isfinite(num):
+        return fallback
+    clamped = max(TEMP_MIN_C, min(TEMP_MAX_C, num))
+    return round(round(clamped / TEMP_STEP_C) * TEMP_STEP_C, 1)
+
+
+def parse_temp_offset(val: Any, fallback: float = 0.0) -> float:
+    num = safe_float(val, float("nan"))
+    if not math.isfinite(num):
+        return fallback
+    return max(TEMP_OFFSET_MIN_C, min(TEMP_OFFSET_MAX_C, round(num, 1)))
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/utils.py | add shared parse_hhmm_tuple, normalize_target_temp, parse_temp_offset helpers

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/storage.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/storage.py
 import hashlib
 import json
 import math
@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
+from utils import parse_hhmm_tuple
 from config import (
     DEBUG_MODE,
     LOGS_DIR,
@@ -351,11 +352,7 @@ def normalize_hhmm(raw: Any) -> str:
 
 
 def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
-    norm = normalize_hhmm(hhmm)
-    if not norm:
-        return None
-    hh, mm = norm.split(":", 1)
-    return int(hh), int(mm)
+    return parse_hhmm_tuple(normalize_hhmm(hhmm))
 
 
 def evaluate_regulation_window(
@@ -1967,4 +1964,4 @@ def is_rule_matching_profile(
 
     return True
 
-# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/storage.py | use SECRET_SCOPE constant from config
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/storage.py | delegate _parse_hhmm_minutes to utils.parse_hhmm_tuple

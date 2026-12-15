@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1020Z-6d9f4b52 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
@@ -386,7 +386,10 @@ jobs:
                       assert resp.status == 200, f"HTTP {resp.status}"
                       data = json.loads(resp.read().decode("utf-8"))
                       assert data.get("status") == "ok", data
-                  print("Gateway OK:", url)
+                  head_req = urllib.request.Request(url, method="HEAD")
+                  with urllib.request.urlopen(head_req, timeout=15) as head_resp:
+                      assert head_resp.status == 200, f"HEAD HTTP {head_resp.status}"
+                  print("Gateway GET/HEAD OK:", url)
                   break
               except Exception as exc:
                   last_err = exc
@@ -451,6 +454,38 @@ jobs:
           assert st == 200 and len(b_sw) > 0, "/settings?sw=1 failed"
           print("PWA icons and service worker OK")
 
+          # Route and contract checks (no secrets required)
+          unauth_req = urllib.request.Request(f"{base_url}/v1.0/user/devices", method="GET")
+          try:
+              with urllib.request.urlopen(unauth_req, timeout=15) as resp:
+                  raise SystemExit(f"Expected 401 for unauth /v1.0/user/devices, got {resp.status}")
+          except urllib.error.HTTPError as he:
+              assert he.code == 401, f"Expected 401, got {he.code}"
+              err_json = json.loads(he.read().decode("utf-8"))
+              assert err_json.get("error") == "unauthorized", err_json
+          print("Unauthenticated /v1.0/user/devices -> 401 OK")
+
+          st, _, auth_body = fetch("/oauth/authorize?redirect_uri=https://example.com&state=smoke")
+          assert st == 200 and 'action="/oauth/authorize"' in auth_body.decode("utf-8", errors="replace"), f"/oauth/authorize HTTP {st}"
+          print("GET /oauth/authorize -> 200 OK")
+
+          tok_req = urllib.request.Request(
+              f"{base_url}/oauth/token",
+              data=b"grant_type=invalid",
+              method="POST",
+              headers={"Content-Type": "application/x-www-form-urlencoded"},
+          )
+          try:
+              with urllib.request.urlopen(tok_req, timeout=15) as resp:
+                  raise SystemExit(f"Expected 4xx for invalid /oauth/token, got {resp.status}")
+          except urllib.error.HTTPError as he:
+              assert 400 <= he.code < 500, f"Expected 4xx, got {he.code}"
+          print("POST /oauth/token invalid -> 4xx OK")
+
+          st, _, bad_ck_body = fetch("/settings?tab=control", headers={"Cookie": "smart_ic_settings_auth=broken.token"})
+          assert st == 200 and 'name="action" value="login"' in bad_ck_body.decode("utf-8", errors="replace"), "Broken cookie should render login form"
+          print("GET /settings with broken cookie -> login form OK")
+
           login = os.environ.get("SETTINGS_TEST_LOGIN", "").strip()
           password = os.environ.get("SETTINGS_TEST_PASSWORD", "")
           if not login or not password:
@@ -493,4 +528,4 @@ jobs:
               assert 'name="action" value="logout"' in tab_html, f"Tab {tab} missing logout form"
               print(f"Tab '{tab}' OK")
           EOF
-# BUILD_END: bld-20261215T1020Z-6d9f4b52 | .github/workflows/deploy.yml | add post-deploy live /settings and authenticated tabs check
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | .github/workflows/deploy.yml | add HEAD /v1.0 and unauth/oauth/broken-cookie route checks

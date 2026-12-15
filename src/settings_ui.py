@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1004Z-8b3d2c19 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1045Z-d2f5b931 | src/settings_ui.py
 import html
 import json
 import math
@@ -8,6 +8,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from config import SUPPORTED_TIMEZONES
+from utils import normalize_target_temp, parse_hhmm_tuple, parse_temp_offset, parse_utc_dt
 from storage import (
     default_ic_regulation_rule,
     get_active_tz,
@@ -158,24 +159,8 @@ document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
     return {"statusCode": 200, "headers": headers, "body": page}
 
 
-def _parse_temp_offset(raw: Any, fallback: float = 0.0) -> float:
-    try:
-        num = float(raw)
-        if math.isfinite(num):
-            return min(10.0, max(-10.0, round(num, 1)))
-    except (TypeError, ValueError):
-        return fallback
-    return fallback
-
-
-def _parse_target_temp(raw: Any, fallback: float = 24.0) -> float:
-    try:
-        num = float(raw)
-        if math.isfinite(num):
-            return min(30.0, max(16.0, round(num * 2.0) / 2.0))
-    except (TypeError, ValueError):
-        return fallback
-    return fallback
+_parse_temp_offset = parse_temp_offset
+_parse_target_temp = normalize_target_temp
 
 
 def _render_window_fields_html(idx: int, rule: dict[str, Any] | None) -> str:
@@ -486,8 +471,8 @@ def _render_control_tab(
 
     cycle_btn_html = ""
     if win_info.get("has_window"):
-        cmd_val, cmd_lbl = ("cycle_stop", "Завершить цикл сейчас") if win_info.get("in_window") else ("cycle_start", "Начать цикл сейчас")
-        cycle_btn_html = f'<button type="submit" name="mode_cmd" value="{cmd_val}" class="btn-neutral" style="margin-top:8px">{cmd_lbl}</button>'
+        cmd_val, cmd_lbl = ("cycle_stop", "Завершить цикл") if win_info.get("in_window") else ("cycle_start", "Запустить цикл")
+        cycle_btn_html = f'\n  <button type="submit" name="mode_cmd" value="{cmd_val}" class="btn-neutral">{cmd_lbl}</button>'
 
     modes_html = f"""<div class="hub">
 <h2 style="margin-top:0">Режимы автоматики</h2>
@@ -495,9 +480,8 @@ def _render_control_tab(
 <input type="hidden" name="action" value="control_modes">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
+  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск</button>{cycle_btn_html}
 </div>
-{cycle_btn_html}
 </form>
 </div>"""
 
@@ -731,14 +715,7 @@ def _render_device_params_tables(
 
 
 def _parse_hhmm_tuple(hhmm: str) -> tuple[int, int] | None:
-    s = normalize_hhmm(hhmm)
-    if not s:
-        return None
-    try:
-        hh, mm = s.split(":")
-        return int(hh), int(mm)
-    except Exception:
-        return None
+    return parse_hhmm_tuple(normalize_hhmm(hhmm))
 
 
 def _telemetry_dt_to_interval_date(local_dt: datetime, win_start: str, win_end: str) -> date:
@@ -1028,4 +1005,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1004Z-8b3d2c19 | src/settings_ui.py | remove Pause button from control tab
+# BUILD_END: bld-20261215T1045Z-d2f5b931 | src/settings_ui.py | compact Vacation and cycle buttons in 2-column btn-grid

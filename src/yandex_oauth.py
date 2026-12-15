@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1004Z-8b3d2c19 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -13,7 +13,19 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import DEFAULT_USER_ID, SECRET_KEY, SECRET_SCOPE
+from config import (
+    DEFAULT_USER_ID,
+    HYSTERESIS_MAX_C,
+    HYSTERESIS_MIN_C,
+    SECRET_KEY,
+    SECRET_SCOPE,
+    SETTINGS_COOKIE_NAME,
+    SETTINGS_TOKEN_TTL_SEC,
+    TEMP_MAX_C,
+    TEMP_MIN_C,
+    TEMP_OFFSET_MAX_C,
+    TEMP_OFFSET_MIN_C,
+)
 from settings_ui import (
     _html_page,
     _parse_target_temp,
@@ -312,7 +324,7 @@ def handle_oauth_token(event: dict[str, Any]) -> dict[str, Any]:
     user_id = str(session["user_id"])
     access_token = pack_token({"user_id": user_id, "ts": int(time.time())})
     append_log(user_id, "oauth_token_issued", {}, level="debug")
-    resp = {"access_token": access_token, "token_type": "bearer", "expires_in": 31536000, "refresh_token": access_token}
+    resp = {"access_token": access_token, "token_type": "bearer", "expires_in": SETTINGS_TOKEN_TTL_SEC, "refresh_token": access_token}
     return {"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": json.dumps(resp)}
 
 
@@ -385,10 +397,10 @@ def _authenticate_settings_request(
     form: dict[str, Any],
 ) -> tuple[str | None, dict[str, str], dict[str, Any] | None]:
     if method == "POST" and form.get("action") == "logout":
-        clear_cookie = "smart_ic_settings_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+        clear_cookie = f"{SETTINGS_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
         return None, {}, _html_page("Настройки smart-ic", '<h1>Вы вышли из настроек</h1><p><a href="/settings">Войти снова</a></p>', {"Set-Cookie": clear_cookie})
 
-    auth_cookie = unpack_token(_cookies(event).get("smart_ic_settings_auth", ""))
+    auth_cookie = unpack_token(_cookies(event).get(SETTINGS_COOKIE_NAME, ""))
     if auth_cookie and auth_cookie.get("user_id"):
         return str(auth_cookie["user_id"]), {}, None
 
@@ -406,7 +418,7 @@ def _authenticate_settings_request(
             )
         user_id = _resolve_user_id(login)
         cookie_val = pack_token({"user_id": user_id, "ts": int(time.time())})
-        return user_id, {"Set-Cookie": f"smart_ic_settings_auth={cookie_val}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax"}, None
+        return user_id, {"Set-Cookie": f"{SETTINGS_COOKIE_NAME}={cookie_val}; Path=/; Max-Age={SETTINGS_TOKEN_TTL_SEC}; HttpOnly; Secure; SameSite=Lax"}, None
 
     return None, {}, _html_page(
         "Вход в настройки smart-ic",
@@ -535,7 +547,7 @@ def _parse_and_validate_control_params(
         if off_field in form:
             try:
                 ov = float(str(form.get(off_field) or "").strip())
-                if math.isfinite(ov) and -10.0 <= ov <= 10.0:
+                if math.isfinite(ov) and TEMP_OFFSET_MIN_C <= ov <= TEMP_OFFSET_MAX_C:
                     cur_rule[rule_key] = round(ov, 1)
                 else:
                     val_errs.append(f"{off_lbl} должна быть от -10 до 10 °C")
@@ -545,7 +557,7 @@ def _parse_and_validate_control_params(
     if "hysteresis_c" in form:
         try:
             h_val = float(form.get("hysteresis_c") or 0)
-            if math.isfinite(h_val) and 0.1 <= h_val <= 5.0:
+            if math.isfinite(h_val) and HYSTERESIS_MIN_C <= h_val <= HYSTERESIS_MAX_C:
                 cur_rule["hysteresis_c"] = round(h_val, 2)
             else:
                 val_errs.append("гистерезис должен быть от 0.1 до 5.0 °C")
@@ -556,7 +568,7 @@ def _parse_and_validate_control_params(
     if "target_temp_c" in form:
         try:
             tv = float(str(form.get("target_temp_c") or "").strip())
-            if math.isfinite(tv) and 16.0 <= tv <= 30.0:
+            if math.isfinite(tv) and TEMP_MIN_C <= tv <= TEMP_MAX_C:
                 new_target_t = round(tv * 2.0) / 2.0
             else:
                 val_errs.append("целевая температура должна быть от 16 до 30 °C")
@@ -695,4 +707,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261215T1004Z-8b3d2c19 | src/yandex_oauth.py | remove pause/resume control_modes handler
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/yandex_oauth.py | use config constants for cookie, TTL, and validation bounds

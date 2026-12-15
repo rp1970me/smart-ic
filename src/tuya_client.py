@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0715Z-9e4a1b23 | src/tuya_client.py
+# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
-from config import SENSOR_MAX_AGE_SEC, TUYA_API_BASE, TUYA_CLIENT_ID, TUYA_IR_HUB_CATEGORY, TUYA_SECRET
+from config import SENSOR_MAX_AGE_SEC, TUYA_AC_REMOTE_CATEGORIES, TUYA_AC_REMOTE_CATEGORY_IDS, TUYA_AC_REMOTE_KEYWORDS, TUYA_API_BASE, TUYA_CLIENT_ID, TUYA_IR_HUB_CATEGORY, TUYA_SECRET
 from storage import append_log, get_secret
 
 _TUYA_TOKEN_LOCK = threading.Lock()
@@ -240,13 +240,11 @@ def _resolve_hub_display_name(item: dict[str, Any], detail: dict[str, Any], hub_
 
 def _is_ac_remote(item: dict[str, Any]) -> bool:
     cat = str(item.get("category") or "").strip().lower()
-    cat_id = str(item.get("category_id") or "").strip()
+    cat_id = str(item.get("category_id") or "").strip().lower()
     cat_name = str(item.get("category_name") or "").strip().lower()
-    if cat == "infrared_ac" or cat_id == "5":
+    if cat in TUYA_AC_REMOTE_CATEGORIES or cat_id in TUYA_AC_REMOTE_CATEGORY_IDS:
         return True
-    if "air" in cat_name or "ac" in cat_name or "кондиц" in cat_name:
-        return True
-    return False
+    return any(kw in cat_name for kw in TUYA_AC_REMOTE_KEYWORDS)
 
 
 def _parse_tuya_prop_time_sec(raw_time: Any) -> float | None:
@@ -576,4 +574,4 @@ def fetch_ir_ac_status(
             level="warn",
         )
     return {"ok": ok, "is_on": is_on, "code": code, "msg": msg}
-# BUILD_END: bld-20261215T0715Z-9e4a1b23 | src/tuya_client.py | use TUYA_API_BASE and TUYA_IR_HUB_CATEGORY from config
+# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/tuya_client.py | use TUYA_AC_REMOTE_* categories and keywords from config
