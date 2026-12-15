@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1307Z-5d9b2f31 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1325Z-7b8c9d21 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -983,6 +983,9 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
         self.assertIn("body.is-pwa", body)
         self.assertIn("body.is-pwa.pwa-history", body)
         self.assertIn("screen.orientation.lock('landscape')", body)
+        self.assertIn("screen.orientation.unlock()", body)
+        self.assertIn("screen.orientation.lock('portrait')", body)
+        self.assertIn("querySelectorAll('.tabs .tab')", body)
         self.assertIn('class="logout-form"', body)
         self.assertIn('class="tab pwa-hide" href="/settings?tab=params', body)
         self.assertIn('class="tab pwa-hide" href="/settings?tab=profiles', body)
@@ -1931,4 +1934,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1307Z-5d9b2f31 | tests/test_smoke.py | verify PWA 3-tab layout and forced landscape history
+# BUILD_END: bld-20261215T1325Z-7b8c9d21 | tests/test_smoke.py | verify PWA orientation unlock on tab switch

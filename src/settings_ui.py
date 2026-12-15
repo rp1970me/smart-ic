@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1307Z-5d9b2f31 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1325Z-7b8c9d21 | src/settings_ui.py
 import html
 import json
 import math
@@ -123,8 +123,23 @@ if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw
       if(screen.orientation&&screen.orientation.lock){{screen.orientation.lock('landscape').catch(function(){{}});}}
     }}else{{
       if(isSettingsTab){{document.body.classList.add('pwa-tab-settings');}}
-      if(screen.orientation&&screen.orientation.lock){{screen.orientation.lock('portrait').catch(function(){{}});}}
+      if(screen.orientation){{
+        if(screen.orientation.unlock){{try{{screen.orientation.unlock();}}catch(_e){{}}}}
+        if(screen.orientation.lock){{screen.orientation.lock('portrait').catch(function(){{}});}}
+      }}
     }}
+    document.querySelectorAll('.tabs .tab').forEach(function(tabLink){{
+      tabLink.addEventListener('click',function(){{
+        if(!screen.orientation)return;
+        var href=tabLink.getAttribute('href')||'';
+        if(href.indexOf('tab=history')!==-1){{
+          if(screen.orientation.lock){{screen.orientation.lock('landscape').catch(function(){{}});}}
+        }}else{{
+          if(screen.orientation.unlock){{try{{screen.orientation.unlock();}}catch(_e){{}}}}
+          if(screen.orientation.lock){{screen.orientation.lock('portrait').catch(function(){{}});}}
+        }}
+      }});
+    }});
     return;
   }}
   var wrap=document.getElementById('pwaInstallWrap');
@@ -1034,4 +1049,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1307Z-5d9b2f31 | src/settings_ui.py | PWA vertical layout and forced landscape for history tab
+# BUILD_END: bld-20261215T1325Z-7b8c9d21 | src/settings_ui.py | unlock and reset screen orientation to portrait on PWA tab switch
