@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1307Z-5d9b2f31 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1336Z-9f0a2b31 | src/yandex_oauth.py
 import base64
 import binascii
 import hashlib
@@ -690,8 +690,8 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     tabs_html = (
         '<div class="tabs">'
         f'<a class="tab {"active" if active_tab == "control" else ""}" href="/settings?tab=control{dev_suffix}">Управление</a>'
-        f'<a class="tab {"active " if active_tab == "params" else ""}pwa-hide" href="/settings?tab=params{dev_suffix}">Параметры</a>'
-        f'<a class="tab {"active " if active_tab == "profiles" else ""}pwa-hide" href="/settings?tab=profiles{dev_suffix}">Профили</a>'
+        f'<a class="tab{" active" if active_tab == "params" else ""}" data-pwa-hide="1" href="/settings?tab=params{dev_suffix}">Параметры</a>'
+        f'<a class="tab{" active" if active_tab == "profiles" else ""}" data-pwa-hide="1" href="/settings?tab=profiles{dev_suffix}">Профили</a>'
         f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history{dev_suffix}">История</a>'
         '<a class="tab ' + ("active" if active_tab == "settings" else "") + '" href="/settings">Настройки</a>'
         '</div>'
@@ -708,4 +708,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261215T1307Z-5d9b2f31 | src/yandex_oauth.py | mark desktop-only tabs and logout-form for PWA layout
+# BUILD_END: bld-20261215T1336Z-9f0a2b31 | src/yandex_oauth.py | move pwa-hide to data-pwa-hide to preserve class=tab active

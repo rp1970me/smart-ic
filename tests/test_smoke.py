@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1325Z-7b8c9d21 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1336Z-9f0a2b31 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -987,9 +987,18 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
         self.assertIn("screen.orientation.lock('portrait')", body)
         self.assertIn("querySelectorAll('.tabs .tab')", body)
         self.assertIn('class="logout-form"', body)
-        self.assertIn('class="tab pwa-hide" href="/settings?tab=params', body)
-        self.assertIn('class="tab pwa-hide" href="/settings?tab=profiles', body)
-        self.assertNotIn('pwa-hide" href="/settings?tab=history', body)
+        self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=params', body)
+        self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=profiles', body)
+        self.assertNotIn('data-pwa-hide="1" href="/settings?tab=history', body)
+        with (
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={}),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
+        ):
+            for hidden_tab in ("params", "profiles"):
+                t_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": hidden_tab}})
+                self.assertEqual(t_res["statusCode"], 200)
+                self.assertIn('class="tab active"', t_res["body"])
 
     def test_pwa_manifest_and_empty_devices_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1934,4 +1943,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1325Z-7b8c9d21 | tests/test_smoke.py | verify PWA orientation unlock on tab switch
+# BUILD_END: bld-20261215T1336Z-9f0a2b31 | tests/test_smoke.py | verify data-pwa-hide and exact class=tab active marker

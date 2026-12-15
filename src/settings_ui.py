@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1325Z-7b8c9d21 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1336Z-9f0a2b31 | src/settings_ui.py
 import html
 import json
 import math
@@ -90,10 +90,10 @@ button:disabled{{opacity:0.48;cursor:not-allowed}}
 .pwa-bar.show{{display:flex}}
 .pwa-btn{{margin:0;width:auto;padding:6px 12px;font-size:12.5px;border-radius:7px;background:#1f6feb;color:#fff;flex-shrink:0}}
 .pwa-close{{margin:0;width:auto;padding:2px 6px;background:transparent;color:#1e3a8a;font-size:15px;line-height:1;border:0}}
-@media (display-mode: standalone){{.pwa-hide{{display:none}}}}
+@media (display-mode: standalone){{[data-pwa-hide="1"]{{display:none}}}}
 body.is-pwa{{max-width:100%;margin:0;padding:0}}
 body.is-pwa .card{{border:0;border-radius:0;padding:12px;min-height:100vh;box-shadow:none}}
-body.is-pwa .pwa-hide{{display:none}}
+body.is-pwa [data-pwa-hide="1"]{{display:none}}
 body.is-pwa .tabs{{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:8px}}
 body.is-pwa .tab{{flex:1 0 auto;text-align:center;padding:8px 10px}}
 body.is-pwa .row{{grid-template-columns:1fr}}
@@ -1049,4 +1049,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1325Z-7b8c9d21 | src/settings_ui.py | unlock and reset screen orientation to portrait on PWA tab switch
+# BUILD_END: bld-20261215T1336Z-9f0a2b31 | src/settings_ui.py | use data-pwa-hide attribute selector in PWA CSS
