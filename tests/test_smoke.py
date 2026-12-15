@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1307Z-5d9b2f31 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -969,6 +969,25 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertEqual(res_corr["action"], "off")
             self.assertEqual(res_corr["reason"], "max_on_cycle_off")
 
+    def test_pwa_layout_3_tabs_and_landscape_history(self) -> None:
+        cookie = yandex_oauth.pack_token({"user_id": "ic-pwa", "ts": 9999999999})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie}"}
+        with (
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={}),
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
+        ):
+            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+        self.assertEqual(res["statusCode"], 200)
+        body = res["body"]
+        self.assertIn("body.is-pwa", body)
+        self.assertIn("body.is-pwa.pwa-history", body)
+        self.assertIn("screen.orientation.lock('landscape')", body)
+        self.assertIn('class="logout-form"', body)
+        self.assertIn('class="tab pwa-hide" href="/settings?tab=params', body)
+        self.assertIn('class="tab pwa-hide" href="/settings?tab=profiles', body)
+        self.assertNotIn('pwa-hide" href="/settings?tab=history', body)
+
     def test_pwa_manifest_and_empty_devices_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
         self.assertEqual(m_res["statusCode"], 200)
@@ -1912,4 +1931,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1135Z-8b5f2d01 | tests/test_smoke.py | verify declarative rule/profile schema fields against schema.yql
+# BUILD_END: bld-20261215T1307Z-5d9b2f31 | tests/test_smoke.py | verify PWA 3-tab layout and forced landscape history

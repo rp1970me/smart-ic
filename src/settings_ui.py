@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1307Z-5d9b2f31 | src/settings_ui.py
 import html
 import json
 import math
@@ -90,6 +90,21 @@ button:disabled{{opacity:0.48;cursor:not-allowed}}
 .pwa-bar.show{{display:flex}}
 .pwa-btn{{margin:0;width:auto;padding:6px 12px;font-size:12.5px;border-radius:7px;background:#1f6feb;color:#fff;flex-shrink:0}}
 .pwa-close{{margin:0;width:auto;padding:2px 6px;background:transparent;color:#1e3a8a;font-size:15px;line-height:1;border:0}}
+@media (display-mode: standalone){{.pwa-hide{{display:none}}}}
+body.is-pwa{{max-width:100%;margin:0;padding:0}}
+body.is-pwa .card{{border:0;border-radius:0;padding:12px;min-height:100vh;box-shadow:none}}
+body.is-pwa .pwa-hide{{display:none}}
+body.is-pwa .tabs{{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:8px}}
+body.is-pwa .tab{{flex:1 0 auto;text-align:center;padding:8px 10px}}
+body.is-pwa .row{{grid-template-columns:1fr}}
+body.is-pwa input[type=text],body.is-pwa input[type=password],body.is-pwa input[type=email],body.is-pwa input[type=number],body.is-pwa input[type=time],body.is-pwa input[type=date],body.is-pwa select{{font-size:16px;padding:10px 12px}}
+body.is-pwa:not(.pwa-tab-settings) .logout-form{{display:none}}
+body.is-pwa.pwa-history .row{{grid-template-columns:1fr 1fr}}
+body.is-pwa.pwa-history .hist-stats{{grid-template-columns:repeat(4,1fr)}}
+@media (orientation:portrait){{
+  body.is-pwa.pwa-history{{position:fixed;top:0;left:100vw;width:100vh;height:100vw;max-width:none;overflow-y:auto;overflow-x:hidden;transform:rotate(90deg);transform-origin:0 0}}
+  body.is-pwa.pwa-history .card{{min-height:100vw}}
+}}
 </style>
 </head>
 <body><div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить smart-ic как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
@@ -97,7 +112,21 @@ button:disabled{{opacity:0.48;cursor:not-allowed}}
 if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
 (function(){{
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
-  if(isStandalone)return;
+  if(isStandalone){{
+    document.body.classList.add('is-pwa');
+    var activeTabLink=document.querySelector('.tabs .tab.active');
+    var activeHref=activeTabLink?(activeTabLink.getAttribute('href')||''):'';
+    var isHistoryTab=activeHref.indexOf('tab=history')!==-1||window.location.search.indexOf('tab=history')!==-1;
+    var isSettingsTab=activeTabLink&&(activeHref==='/settings'||activeHref.indexOf('tab=settings')!==-1);
+    if(isHistoryTab){{
+      document.body.classList.add('pwa-history');
+      if(screen.orientation&&screen.orientation.lock){{screen.orientation.lock('landscape').catch(function(){{}});}}
+    }}else{{
+      if(isSettingsTab){{document.body.classList.add('pwa-tab-settings');}}
+      if(screen.orientation&&screen.orientation.lock){{screen.orientation.lock('portrait').catch(function(){{}});}}
+    }}
+    return;
+  }}
   var wrap=document.getElementById('pwaInstallWrap');
   var btn=document.getElementById('pwaInstallBtn');
   var iosHint=document.getElementById('pwaIosHint');
@@ -1005,4 +1034,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/settings_ui.py | narrow datetime and numeric parse exceptions
+# BUILD_END: bld-20261215T1307Z-5d9b2f31 | src/settings_ui.py | PWA vertical layout and forced landscape for history tab
