@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1045Z-d2f5b931 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -208,6 +208,10 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
                 if m_alt:
                     self.assertIn(m_alt.group(1), schema_cols, f"Unknown table in ALTER TABLE (line {node.lineno})")
 
+        for col, _, _, _ in storage._IC_RULE_COMMON_FIELDS:
+            self.assertIn(col, schema_cols["ic_regulation_rules"])
+            self.assertIn(col, schema_cols["ic_room_profiles"])
+            checked_queries += 1
         self.assertGreaterEqual(checked_queries, 18)
 
         for node in ast.walk(tree):
@@ -1580,7 +1584,7 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertTrue(len(pid_s) >= 32)
         self.assertEqual(len(captured_calls), 1)
         self.assertEqual(captured_calls[0][1]["$season_mode"], "winter")
-        self.assertIn("Таргет: 18.5°C", captured_calls[0][1]["$desc"])
+        self.assertIn("Таргет: 18.5°C", captured_calls[0][1]["$description"])
         self.assertIn("UPSERT INTO ic_room_profiles", captured_calls[0][0])
 
         headers = {"Cookie": f"smart_ic_settings_auth={yandex_oauth.pack_token({'user_id': 'ic-u1', 'ts': 9999999999})}"}
@@ -1908,4 +1912,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1045Z-d2f5b931 | tests/test_smoke.py | assert compact Vacation and cycle buttons in control btn-grid
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | tests/test_smoke.py | verify declarative rule/profile schema fields against schema.yql

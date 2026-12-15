@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/storage.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/storage.py
 import hashlib
 import json
 import math
@@ -106,7 +106,7 @@ def _to_utc_iso(val: Any = None) -> str:
             dt = datetime.fromisoformat(s)
             dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        except Exception:
+        except (ValueError, TypeError):
             try:
                 return _to_utc_iso(float(s))
             except (ValueError, TypeError, OverflowError):
@@ -431,7 +431,7 @@ def resolve_effective_window(
             until_dt = datetime.fromisoformat(str(until_raw).replace("Z", "+00:00"))
             if until_dt.tzinfo is None:
                 until_dt = until_dt.replace(tzinfo=timezone.utc)
-        except Exception:
+        except (ValueError, TypeError):
             until_dt = None
     cur_utc = now_utc if now_utc is not None else now_local.astimezone(timezone.utc)
 
@@ -786,6 +786,80 @@ def load_all_ic_regulation_rules(wait_timeout: float = 1.5) -> dict[tuple[str, s
         return {}
 
 
+_IC_RULE_COMMON_FIELDS: tuple[tuple[str, str, str, Any], ...] = (
+    ("auto_enabled", "Bool", "bool", True),
+    ("predictive_enabled", "Bool", "bool", True),
+    ("hysteresis_c", "Double?", "opt_float", 1.0),
+    ("overshoot_margin_c", "Double?", "opt_float", 2.0),
+    ("temp_offset_c", "Double?", "opt_float", 0.0),
+    ("temp_offset_winter_c", "Double?", "opt_float", 0.0),
+    ("temp_offset_summer_c", "Double?", "opt_float", 0.0),
+    ("window_start", "Utf8", "hhmm", ""),
+    ("window_end", "Utf8", "hhmm", ""),
+    ("min_hold_minutes", "Int32", "int", 15),
+    ("startup_delay_minutes", "Int32", "int", 5),
+    ("max_on_minutes", "Int32", "int", 0),
+    ("max_off_minutes", "Int32", "int", 0),
+    ("plateau_check_minutes", "Int32", "int", 0),
+    ("plateau_slope_c_h", "Double?", "opt_float", 0.08),
+    ("plateau_rest_minutes", "Int32", "int", 35),
+    ("ols_window_minutes", "Int32", "int", 30),
+    ("look_ahead_minutes", "Int32", "int", 15),
+    ("min_r2", "Double?", "opt_float", 0.6),
+    ("min_slope_c_h", "Double?", "opt_float", 0.2),
+    ("min_points", "Int32", "int", 5),
+    ("smooth_points", "Int32", "int", 3),
+    ("gradient_check_min_delta_c", "Double?", "opt_float", 0.1),
+    ("max_retry_count", "Int32", "int", 3),
+)
+
+
+def _build_ydb_upsert(
+    table: str,
+    fields: tuple[tuple[str, str], ...],
+    ts_cols: tuple[str, ...] = ("updated_at",),
+) -> str:
+    decls = [f"DECLARE ${col} AS {ytype};" for col, ytype in fields]
+    decls.extend(f"DECLARE ${col} AS Utf8;" for col in ts_cols)
+    col_names = [col for col, _ in fields] + list(ts_cols)
+    val_exprs = [f"${col}" for col, _ in fields] + [f"CAST(${col} AS Timestamp)" for col in ts_cols]
+    return (
+        "\n".join(decls)
+        + f"\nUPSERT INTO {table} (\n    "
+        + ", ".join(col_names)
+        + "\n) VALUES (\n    "
+        + ", ".join(val_exprs)
+        + "\n);"
+    )
+
+
+def _extract_rule_spec_params(
+    src: dict[str, Any],
+    spec: tuple[tuple[str, str, str, Any], ...],
+    *,
+    required_doubles: bool = False,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for col, _, kind, default in spec:
+        val = src.get(col)
+        if kind == "bool":
+            out[f"${col}"] = _param_bool(val, bool(default))
+        elif kind == "int":
+            out[f"${col}"] = _param_int(val, int(default))
+        elif kind == "opt_float":
+            if val is None and col in ("temp_offset_winter_c", "temp_offset_summer_c"):
+                val = src.get("temp_offset_c", default)
+            elif val is None and not required_doubles:
+                val = default
+            parsed = _opt_double(val)
+            out[f"${col}"] = float(parsed if parsed is not None else default) if required_doubles else parsed
+        elif kind == "hhmm":
+            out[f"${col}"] = normalize_hhmm(val)
+        else:
+            out[f"${col}"] = str(val or default)
+    return out
+
+
 def upsert_ic_regulation_rule(
     user_id: str,
     device_id: str,
@@ -798,91 +872,22 @@ def upsert_ic_regulation_rule(
         return False
     ensure_ic_regulation_columns(wait_timeout=wait_timeout)
     now_utc = _to_utc_iso()
-    win_start = normalize_hhmm(rule.get("window_start"))
-    win_end = normalize_hhmm(rule.get("window_end"))
     try:
-        q = """
-        DECLARE $uid AS Utf8;
-        DECLARE $dev_id AS Utf8;
-        DECLARE $dev_name AS Utf8;
-        DECLARE $profile_id AS Utf8;
-        DECLARE $auto_enabled AS Bool;
-        DECLARE $predictive_enabled AS Bool;
-        DECLARE $hysteresis_c AS Double?;
-        DECLARE $overshoot_margin_c AS Double?;
-        DECLARE $temp_offset_c AS Double?;
-        DECLARE $temp_offset_winter_c AS Double?;
-        DECLARE $temp_offset_summer_c AS Double?;
-        DECLARE $window_start AS Utf8;
-        DECLARE $window_end AS Utf8;
-        DECLARE $min_hold_minutes AS Int32;
-        DECLARE $startup_delay_minutes AS Int32;
-        DECLARE $max_on_minutes AS Int32;
-        DECLARE $max_off_minutes AS Int32;
-        DECLARE $plateau_check_minutes AS Int32;
-        DECLARE $plateau_slope_c_h AS Double?;
-        DECLARE $plateau_rest_minutes AS Int32;
-        DECLARE $ols_window_minutes AS Int32;
-        DECLARE $look_ahead_minutes AS Int32;
-        DECLARE $min_r2 AS Double?;
-        DECLARE $min_slope_c_h AS Double?;
-        DECLARE $min_points AS Int32;
-        DECLARE $smooth_points AS Int32;
-        DECLARE $gradient_check_min_delta_c AS Double?;
-        DECLARE $max_retry_count AS Int32;
-        DECLARE $now_ts AS Utf8;
-        UPSERT INTO ic_regulation_rules (
-            user_id, device_id, device_name, profile_id, auto_enabled, predictive_enabled,
-            hysteresis_c, overshoot_margin_c, temp_offset_c,
-            temp_offset_winter_c, temp_offset_summer_c,
-            window_start, window_end, min_hold_minutes,
-            startup_delay_minutes, max_on_minutes, max_off_minutes,
-            plateau_check_minutes, plateau_slope_c_h, plateau_rest_minutes,
-            ols_window_minutes,
-            look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
-            gradient_check_min_delta_c, max_retry_count, updated_at
-        ) VALUES (
-            $uid, $dev_id, $dev_name, $profile_id, $auto_enabled, $predictive_enabled,
-            $hysteresis_c, $overshoot_margin_c, $temp_offset_c,
-            $temp_offset_winter_c, $temp_offset_summer_c,
-            $window_start, $window_end, $min_hold_minutes,
-            $startup_delay_minutes, $max_on_minutes, $max_off_minutes,
-            $plateau_check_minutes, $plateau_slope_c_h, $plateau_rest_minutes,
-            $ols_window_minutes,
-            $look_ahead_minutes, $min_r2, $min_slope_c_h, $min_points, $smooth_points,
-            $gradient_check_min_delta_c, $max_retry_count, CAST($now_ts AS Timestamp)
-        );
-        """
+        fields = (
+            ("user_id", "Utf8"),
+            ("device_id", "Utf8"),
+            ("device_name", "Utf8"),
+            ("profile_id", "Utf8"),
+            *tuple((col, ytype) for col, ytype, _, _ in _IC_RULE_COMMON_FIELDS),
+        )
+        q = _build_ydb_upsert("ic_regulation_rules", fields, ts_cols=("updated_at",))
         params = {
-            "$uid": uid,
-            "$dev_id": dev_id,
-            "$dev_name": str(rule.get("device_name") or dev_id),
+            "$user_id": uid,
+            "$device_id": dev_id,
+            "$device_name": str(rule.get("device_name") or dev_id),
             "$profile_id": str(rule.get("profile_id") or "").strip(),
-            "$auto_enabled": _param_bool(rule.get("auto_enabled"), True),
-            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
-            "$hysteresis_c": _opt_double(rule.get("hysteresis_c", 1.0)),
-            "$overshoot_margin_c": _opt_double(rule.get("overshoot_margin_c", 2.0)),
-            "$temp_offset_c": _opt_double(rule.get("temp_offset_c", 0.0)),
-            "$temp_offset_winter_c": _opt_double(rule.get("temp_offset_winter_c", rule.get("temp_offset_c", 0.0))),
-            "$temp_offset_summer_c": _opt_double(rule.get("temp_offset_summer_c", rule.get("temp_offset_c", 0.0))),
-            "$window_start": win_start,
-            "$window_end": win_end,
-            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), 15),
-            "$startup_delay_minutes": _param_int(rule.get("startup_delay_minutes"), 5),
-            "$max_on_minutes": _param_int(rule.get("max_on_minutes"), 0),
-            "$max_off_minutes": _param_int(rule.get("max_off_minutes"), 0),
-            "$plateau_check_minutes": _param_int(rule.get("plateau_check_minutes"), 0),
-            "$plateau_slope_c_h": _opt_double(rule.get("plateau_slope_c_h", 0.08)),
-            "$plateau_rest_minutes": _param_int(rule.get("plateau_rest_minutes"), 35),
-            "$ols_window_minutes": _param_int(rule.get("ols_window_minutes"), 30),
-            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), 15),
-            "$min_r2": _opt_double(rule.get("min_r2", 0.6)),
-            "$min_slope_c_h": _opt_double(rule.get("min_slope_c_h", 0.2)),
-            "$min_points": _param_int(rule.get("min_points"), 5),
-            "$smooth_points": _param_int(rule.get("smooth_points"), 3),
-            "$gradient_check_min_delta_c": _opt_double(rule.get("gradient_check_min_delta_c", 0.1)),
-            "$max_retry_count": _param_int(rule.get("max_retry_count"), 3),
-            "$now_ts": now_utc,
+            **_extract_rule_spec_params(rule, _IC_RULE_COMMON_FIELDS, required_doubles=False),
+            "$updated_at": now_utc,
         }
         _ydb_exec(q, params=params, wait_timeout=wait_timeout)
         return True
@@ -1797,91 +1802,24 @@ def save_ic_room_profile(
     pid = str(uuid.uuid4())
     now_utc = _to_utc_iso()
     try:
-        q = """
-        DECLARE $uid AS Utf8;
-        DECLARE $pid AS Utf8;
-        DECLARE $pname AS Utf8;
-        DECLARE $desc AS Utf8;
-        DECLARE $target_temp_c AS Double;
-        DECLARE $season_mode AS Utf8;
-        DECLARE $auto_enabled AS Bool;
-        DECLARE $predictive_enabled AS Bool;
-        DECLARE $hysteresis_c AS Double;
-        DECLARE $overshoot_margin_c AS Double;
-        DECLARE $temp_offset_c AS Double;
-        DECLARE $temp_offset_winter_c AS Double;
-        DECLARE $temp_offset_summer_c AS Double;
-        DECLARE $window_start AS Utf8;
-        DECLARE $window_end AS Utf8;
-        DECLARE $min_hold_minutes AS Int32;
-        DECLARE $startup_delay_minutes AS Int32;
-        DECLARE $max_on_minutes AS Int32;
-        DECLARE $max_off_minutes AS Int32;
-        DECLARE $plateau_check_minutes AS Int32;
-        DECLARE $plateau_slope_c_h AS Double;
-        DECLARE $plateau_rest_minutes AS Int32;
-        DECLARE $ols_window_minutes AS Int32;
-        DECLARE $look_ahead_minutes AS Int32;
-        DECLARE $min_r2 AS Double;
-        DECLARE $min_slope_c_h AS Double;
-        DECLARE $min_points AS Int32;
-        DECLARE $smooth_points AS Int32;
-        DECLARE $gradient_check_min_delta_c AS Double;
-        DECLARE $max_retry_count AS Int32;
-        DECLARE $created_at AS Utf8;
-        DECLARE $updated_at AS Utf8;
-        UPSERT INTO ic_room_profiles (
-            user_id, profile_id, profile_name, description, target_temp_c, season_mode,
-            auto_enabled, predictive_enabled, hysteresis_c, overshoot_margin_c,
-            temp_offset_c, temp_offset_winter_c, temp_offset_summer_c,
-            window_start, window_end, min_hold_minutes, startup_delay_minutes,
-            max_on_minutes, max_off_minutes, plateau_check_minutes,
-            plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes,
-            look_ahead_minutes, min_r2, min_slope_c_h, min_points, smooth_points,
-            gradient_check_min_delta_c, max_retry_count, created_at, updated_at
-        ) VALUES (
-            $uid, $pid, $pname, $desc, $target_temp_c, $season_mode,
-            $auto_enabled, $predictive_enabled, $hysteresis_c, $overshoot_margin_c,
-            $temp_offset_c, $temp_offset_winter_c, $temp_offset_summer_c,
-            $window_start, $window_end, $min_hold_minutes, $startup_delay_minutes,
-            $max_on_minutes, $max_off_minutes, $plateau_check_minutes,
-            $plateau_slope_c_h, $plateau_rest_minutes, $ols_window_minutes,
-            $look_ahead_minutes, $min_r2, $min_slope_c_h, $min_points, $smooth_points,
-            $gradient_check_min_delta_c, $max_retry_count,
-            CAST($created_at AS Timestamp), CAST($updated_at AS Timestamp)
-        );
-        """
+        fields = (
+            ("user_id", "Utf8"),
+            ("profile_id", "Utf8"),
+            ("profile_name", "Utf8"),
+            ("description", "Utf8"),
+            ("target_temp_c", "Double"),
+            ("season_mode", "Utf8"),
+            *tuple((col, ytype.rstrip("?")) for col, ytype, _, _ in _IC_RULE_COMMON_FIELDS),
+        )
+        q = _build_ydb_upsert("ic_room_profiles", fields, ts_cols=("created_at", "updated_at"))
         params = {
-            "$uid": uid,
-            "$pid": pid,
-            "$pname": name,
-            "$desc": desc,
+            "$user_id": uid,
+            "$profile_id": pid,
+            "$profile_name": name,
+            "$description": desc,
             "$target_temp_c": float(target_temp),
             "$season_mode": season_mode,
-            "$auto_enabled": _param_bool(rule.get("auto_enabled"), True),
-            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
-            "$hysteresis_c": float(hyst_val),
-            "$overshoot_margin_c": float(_opt_double(rule.get("overshoot_margin_c")) or 2.0),
-            "$temp_offset_c": float(_opt_double(rule.get("temp_offset_c")) or 0.0),
-            "$temp_offset_winter_c": float(_opt_double(rule.get("temp_offset_winter_c")) or 0.0),
-            "$temp_offset_summer_c": float(_opt_double(rule.get("temp_offset_summer_c")) or 0.0),
-            "$window_start": win_s,
-            "$window_end": win_e,
-            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), 15),
-            "$startup_delay_minutes": _param_int(rule.get("startup_delay_minutes"), 5),
-            "$max_on_minutes": _param_int(rule.get("max_on_minutes"), 0),
-            "$max_off_minutes": _param_int(rule.get("max_off_minutes"), 0),
-            "$plateau_check_minutes": _param_int(rule.get("plateau_check_minutes"), 0),
-            "$plateau_slope_c_h": float(_opt_double(rule.get("plateau_slope_c_h")) or 0.08),
-            "$plateau_rest_minutes": _param_int(rule.get("plateau_rest_minutes"), 35),
-            "$ols_window_minutes": _param_int(rule.get("ols_window_minutes"), 30),
-            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), 15),
-            "$min_r2": float(_opt_double(rule.get("min_r2")) or 0.6),
-            "$min_slope_c_h": float(_opt_double(rule.get("min_slope_c_h")) or 0.2),
-            "$min_points": _param_int(rule.get("min_points"), 5),
-            "$smooth_points": _param_int(rule.get("smooth_points"), 3),
-            "$gradient_check_min_delta_c": float(_opt_double(rule.get("gradient_check_min_delta_c")) or 0.1),
-            "$max_retry_count": _param_int(rule.get("max_retry_count"), 3),
+            **_extract_rule_spec_params(rule, _IC_RULE_COMMON_FIELDS, required_doubles=True),
             "$created_at": now_utc,
             "$updated_at": now_utc,
         }
@@ -1964,4 +1902,4 @@ def is_rule_matching_profile(
 
     return True
 
-# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/storage.py | delegate _parse_hhmm_minutes to utils.parse_hhmm_tuple
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/storage.py | unify regulation rules/profiles YQL builder and narrow exceptions

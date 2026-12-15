@@ -1,8 +1,8 @@
-# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/config.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
@@ -44,7 +44,7 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
     name = str(tz_name or TZ_NAME).strip() or "Europe/Podgorica"
     try:
         return ZoneInfo(name)
-    except Exception:
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
         return timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "1"))))
 
 
@@ -74,4 +74,4 @@ def _parse_csv_tuple(env_name: str, default: tuple[str, ...]) -> tuple[str, ...]
 TUYA_AC_REMOTE_CATEGORIES = _parse_csv_tuple("TUYA_AC_REMOTE_CATEGORIES", ("infrared_ac",))
 TUYA_AC_REMOTE_CATEGORY_IDS = _parse_csv_tuple("TUYA_AC_REMOTE_CATEGORY_IDS", ("5",))
 TUYA_AC_REMOTE_KEYWORDS = _parse_csv_tuple("TUYA_AC_REMOTE_KEYWORDS", ("air", "ac", "кондиц"))
-# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/config.py | extract temperature/hysteresis bounds, cookie/TTL, and Tuya AC remote categories
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/config.py | narrow ZoneInfo exceptions in resolve_timezone

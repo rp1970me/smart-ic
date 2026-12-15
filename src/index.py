@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/index.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/index.py
 import json
 import math
 import re
@@ -44,7 +44,7 @@ def _extract_dict(value: Any) -> dict[str, Any]:
         try:
             parsed = json.loads(value)
             return parsed if isinstance(parsed, dict) else {}
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return {}
     return {}
 
@@ -519,4 +519,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/index.py | use safe_float from utils in _numbers_equal
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/index.py | narrow json parse exceptions in _extract_dict

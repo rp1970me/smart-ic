@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/yandex_oauth.py
 import base64
+import binascii
 import hashlib
 import hmac
 import html
@@ -11,7 +12,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from config import (
     DEFAULT_USER_ID,
@@ -116,7 +117,7 @@ def unpack_token(token: str) -> dict[str, Any] | None:
         raw = bytes(a ^ b for a, b in zip(cipher, _keystream(salt, len(cipher))))
         data = json.loads(raw.decode("utf-8"))
         return data if isinstance(data, dict) else None
-    except Exception:
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, binascii.Error, UnicodeDecodeError):
         return None
 
 
@@ -133,7 +134,7 @@ def parse_request_payload(
     if event.get("isBase64Encoded") and isinstance(body_raw, str):
         try:
             body_raw = base64.b64decode(body_raw.encode("ascii")).decode("utf-8", errors="replace")
-        except Exception:
+        except (ValueError, TypeError, binascii.Error, UnicodeEncodeError):
             return None, False
 
     if isinstance(body_raw, str):
@@ -145,7 +146,7 @@ def parse_request_payload(
             try:
                 parsed = json.loads(s)
                 return (parsed if isinstance(parsed, dict) else {}), True
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError):
                 return None, False
 
         try:
@@ -154,7 +155,7 @@ def parse_request_payload(
                 for k, v in urllib.parse.parse_qs(s, keep_blank_values=True).items()
             }
             return parsed, True
-        except Exception:
+        except (ValueError, TypeError):
             return None, False
 
     return ({}, True) if allow_form_qs else (dict(event), True)
@@ -440,7 +441,7 @@ def _handle_post_save(form: dict[str, Any], user_id: str) -> str:
                 tz_msg = f" Часовой пояс: {req_tz}."
             else:
                 tz_err = " Не удалось сохранить часовой пояс в YDB."
-        except Exception:
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
             tz_err = f" Некорректный часовой пояс: {req_tz}."
 
     selected = _collect_selected_devices(form)
@@ -707,4 +708,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/yandex_oauth.py | use config constants for cookie, TTL, and validation bounds
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/yandex_oauth.py | narrow token, payload and timezone exceptions

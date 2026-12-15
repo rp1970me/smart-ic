@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1045Z-d2f5b931 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/settings_ui.py
 import html
 import json
 import math
@@ -307,7 +307,7 @@ def _fmt_num(val: Any, suffix: str = "", signed: bool = False, digits: int = 2) 
         return "—"
     try:
         num = float(val)
-    except Exception:
+    except (ValueError, TypeError):
         return "—"
     if not math.isfinite(num):
         return "—"
@@ -334,7 +334,7 @@ def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo, fmt: str = "%Y-%m-%d %H:%M:%S %Z") 
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
         return s if dt.tzinfo is None else dt.astimezone(tz).strftime(fmt)
-    except Exception:
+    except (ValueError, TypeError):
         return s
 
 
@@ -389,7 +389,7 @@ def _format_override_badge(win_info: dict[str, Any], active_tz: ZoneInfo) -> str
     ov_until_iso = str(win_info["override_until"])
     try:
         ov_hhmm = datetime.fromisoformat(ov_until_iso.replace("Z", "+00:00")).astimezone(active_tz).strftime("%H:%M")
-    except Exception:
+    except (ValueError, TypeError):
         ov_hhmm = ov_until_iso
     ov_mode = str(win_info.get("override_mode") or "")
     if ov_mode == "force_in":
@@ -580,7 +580,7 @@ def _render_profiles_tab(
         hyst = round(float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0), 2)
         if not math.isfinite(hyst) or hyst <= 0:
             hyst = 1.0
-    except Exception:
+    except (ValueError, TypeError):
         hyst = 1.0
 
     params_html = f"""<div class="hub">
@@ -1005,4 +1005,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1045Z-d2f5b931 | src/settings_ui.py | compact Vacation and cycle buttons in 2-column btn-grid
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/settings_ui.py | narrow datetime and numeric parse exceptions

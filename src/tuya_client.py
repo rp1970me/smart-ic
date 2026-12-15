@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1035Z-b5d3f201 | src/tuya_client.py
+# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/tuya_client.py
 import hashlib
 import hmac
 import json
@@ -46,7 +46,7 @@ def _http_json(
         raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
         try:
             parsed = json.loads(raw) if raw.strip() else {"error": raw}
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             parsed = {"error": raw or str(exc)}
         return exc.code, parsed
     except Exception as exc:
@@ -574,4 +574,4 @@ def fetch_ir_ac_status(
             level="warn",
         )
     return {"ok": ok, "is_on": is_on, "code": code, "msg": msg}
-# BUILD_END: bld-20261215T1035Z-b5d3f201 | src/tuya_client.py | use TUYA_AC_REMOTE_* categories and keywords from config
+# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/tuya_client.py | narrow JSON parse exception in _http_json error path

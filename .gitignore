@@ -1,15 +1,7 @@
-# FILE_BUILD: bld-20261212T1125Z-4f7c2a91 | .gitignore
 __pycache__/
 *.py[cod]
-*$py.class
-.pytest_cache/
-.venv/
-venv/
+*.log
+dumps/
 .env
 sa-key.json
-versions.json
-build_src/
 deploy-package.zip
-dumps/
-*.log
-# BUILD_END: bld-20261212T1125Z-4f7c2a91 | .gitignore | ignore dumps/ and build_src/ artifacts
