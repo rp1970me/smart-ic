@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1336Z-9f0a2b31 | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0855Z-5d9b0e21 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -969,7 +969,7 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertEqual(res_corr["action"], "off")
             self.assertEqual(res_corr["reason"], "max_on_cycle_off")
 
-    def test_pwa_layout_3_tabs_and_landscape_history(self) -> None:
+    def test_pwa_layout_3_tabs_no_autorotate_and_chart_zoom(self) -> None:
         cookie = yandex_oauth.pack_token({"user_id": "ic-pwa", "ts": 9999999999})
         headers = {"Cookie": f"smart_ic_settings_auth={cookie}"}
         with (
@@ -981,24 +981,28 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
         self.assertEqual(res["statusCode"], 200)
         body = res["body"]
         self.assertIn("body.is-pwa", body)
-        self.assertIn("body.is-pwa.pwa-history", body)
-        self.assertIn("screen.orientation.lock('landscape')", body)
-        self.assertIn("screen.orientation.unlock()", body)
-        self.assertIn("screen.orientation.lock('portrait')", body)
-        self.assertIn("querySelectorAll('.tabs .tab')", body)
+        self.assertIn("histZoomOverlay", body)
+        self.assertNotIn("screen.orientation", body)
+        self.assertNotIn("pwa-history", body)
         self.assertIn('class="logout-form"', body)
         self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=params', body)
         self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=profiles', body)
         self.assertNotIn('data-pwa-hide="1" href="/settings?tab=history', body)
-        with (
-            patch.object(yandex_oauth, "load_ic_devices", return_value=[]),
-            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={}),
-            patch.object(yandex_oauth, "load_ic_control_state", return_value={}),
-        ):
+        with patch.object(yandex_oauth, "load_ic_devices", return_value=[]):
             for hidden_tab in ("params", "profiles"):
                 t_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": hidden_tab}})
                 self.assertEqual(t_res["statusCode"], 200)
                 self.assertIn('class="tab active"', t_res["body"])
+        yandex_oauth._TUYA_HUBS_CACHE.clear()
+        with (
+            patch.object(yandex_oauth, "list_tuya_ir_hubs_with_acs", return_value=[]) as mock_hubs,
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[]),
+        ):
+            yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings"}})
+            yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings"}})
+            self.assertEqual(mock_hubs.call_count, 1)
+            yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings", "refresh": "1"}})
+            self.assertEqual(mock_hubs.call_count, 2)
 
     def test_pwa_manifest_and_empty_devices_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1943,4 +1947,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1336Z-9f0a2b31 | tests/test_smoke.py | verify data-pwa-hide and exact class=tab active marker
+# BUILD_END: bld-20261216T0855Z-5d9b0e21 | tests/test_smoke.py | PWA no autorotate, chart zoom overlay, GET cred/Tuya cache checks
