@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0932Z-5a6b7c8d | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0952Z-8e9f0a1b | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1748,6 +1748,10 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertEqual(prof_linked_res["statusCode"], 200)
         self.assertIn('<option value="bedroom" selected>Спальня</option>', prof_linked_res["body"])
         self.assertIn("Настройки изменены вручную", prof_linked_res["body"])
+        self.assertIn("profDiffPop", prof_linked_res["body"])
+        self.assertIn("target_temp_c", prof_linked_res["body"])
+        self.assertIn("18.5", prof_linked_res["body"])
+        self.assertIn("adv-body", prof_linked_res["body"])
 
     def test_settings_cycle_start_stop_and_vacation_exit(self) -> None:
         headers = {"Cookie": f"smart_ic_settings_auth={yandex_oauth.pack_token({'user_id': 'ic-u1', 'ts': 9999999999})}"}
@@ -2040,4 +2044,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0932Z-5a6b7c8d | tests/test_smoke.py | verify no-store, stale toast cleanup, and Advanced params
+# BUILD_END: bld-20261216T0952Z-8e9f0a1b | tests/test_smoke.py | verify clickable profile diff popover and Advanced accordion styling

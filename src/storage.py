@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-8b5f2d01 | src/storage.py
+# FILE_BUILD: bld-20261216T0952Z-8e9f0a1b | src/storage.py
 import hashlib
 import json
 import math
@@ -1842,38 +1842,78 @@ def save_ic_room_profile(
         return False, str(exc), ""
 
 
-def is_rule_matching_profile(
+def diff_rule_from_profile(
     dev: dict[str, Any] | None,
     rule: dict[str, Any] | None,
     prof: dict[str, Any] | None,
-) -> bool:
+) -> list[dict[str, str]]:
     if not isinstance(prof, dict) or not prof:
-        return False
+        return []
     d = dev if isinstance(dev, dict) else {}
     r = rule if isinstance(rule, dict) else {}
+    diffs: list[dict[str, str]] = []
+    labels = {
+        "target_temp_c": "Целевая T (°C)",
+        "season_mode": "Сезонный режим",
+        "auto_enabled": "Автоматика",
+        "predictive_enabled": "OLS-предиктор",
+        "window_start": "Начало окна",
+        "window_end": "Конец окна",
+        "hysteresis_c": "Гистерезис (°C)",
+        "overshoot_margin_c": "Запас cut-off (°C)",
+        "temp_offset_c": "Базовая калибровка (°C)",
+        "temp_offset_winter_c": "Калибровка Зима (°C)",
+        "temp_offset_summer_c": "Калибровка Лето (°C)",
+        "plateau_slope_c_h": "Порог плато (°C/ч)",
+        "min_r2": "Мин. R²",
+        "min_slope_c_h": "Мин. скорость (°C/ч)",
+        "gradient_check_min_delta_c": "Мин. сдвиг T (°C)",
+        "min_hold_minutes": "Мин. удержание (мин)",
+        "startup_delay_minutes": "Задержка старта (мин)",
+        "max_on_minutes": "Макс. ON (мин)",
+        "max_off_minutes": "Макс. OFF (мин)",
+        "plateau_check_minutes": "Проверка плато (мин)",
+        "plateau_rest_minutes": "Пауза плато (мин)",
+        "ols_window_minutes": "Окно OLS (мин)",
+        "look_ahead_minutes": "Горизонт (мин)",
+        "min_points": "Мин. точек",
+        "smooth_points": "Сглаживание",
+        "max_retry_count": "Макс. повторов",
+    }
 
     p_target = _opt_double(prof.get("target_temp_c"))
     if p_target is not None:
         d_target = _opt_double(d.get("target_temp_c"))
         if d_target is None or abs(d_target - p_target) > 1e-3:
-            return False
+            diffs.append({
+                "field": "target_temp_c",
+                "label": labels["target_temp_c"],
+                "old": f"{p_target:g}",
+                "new": f"{d_target:g}" if d_target is not None else "—",
+            })
 
     p_season = str(prof.get("season_mode") or "").strip().lower()
     if p_season in ("winter", "summer"):
         d_season_raw = str(d.get("season_mode") or "winter").strip().lower()
         d_season = "summer" if d_season_raw in ("summer", "cool") else "winter"
         if d_season != p_season:
-            return False
+            diffs.append({"field": "season_mode", "label": labels["season_mode"], "old": p_season, "new": d_season})
 
-    bool_fields = ("auto_enabled", "predictive_enabled")
-    for k in bool_fields:
+    for k in ("auto_enabled", "predictive_enabled"):
         if prof.get(k) is not None and bool(r.get(k, True)) != bool(prof[k]):
-            return False
+            diffs.append({
+                "field": k,
+                "label": labels.get(k, k),
+                "old": "вкл" if bool(prof[k]) else "выкл",
+                "new": "вкл" if bool(r.get(k, True)) else "выкл",
+            })
 
-    str_fields = ("window_start", "window_end")
-    for k in str_fields:
-        if prof.get(k) is not None and normalize_hhmm(r.get(k)) != normalize_hhmm(prof.get(k)):
-            return False
+    for k in ("window_start", "window_end"):
+        if prof.get(k) is not None:
+            pv_s = normalize_hhmm(prof.get(k))
+            rv_s = normalize_hhmm(r.get(k))
+            if rv_s != pv_s:
+                diffs.append({"field": k, "label": labels.get(k, k), "old": pv_s or "—", "new": rv_s or "—"})
 
     float_fields = (
         "hysteresis_c", "overshoot_margin_c", "temp_offset_c",
@@ -1885,7 +1925,12 @@ def is_rule_matching_profile(
         if pv is not None:
             rv = _opt_double(r.get(k))
             if rv is None or abs(rv - pv) > 1e-3:
-                return False
+                diffs.append({
+                    "field": k,
+                    "label": labels.get(k, k),
+                    "old": f"{pv:g}",
+                    "new": f"{rv:g}" if rv is not None else "—",
+                })
 
     int_fields = (
         "min_hold_minutes", "startup_delay_minutes", "max_on_minutes", "max_off_minutes",
@@ -1894,12 +1939,26 @@ def is_rule_matching_profile(
     )
     for k in int_fields:
         if prof.get(k) is not None:
+            p_raw = prof[k]
+            r_raw = r.get(k)
             try:
-                if int(r.get(k) if r.get(k) is not None else -999999) != int(prof[k]):
-                    return False
+                p_i = int(p_raw)
+                r_i = int(r_raw) if r_raw is not None else None
+                if r_i != p_i:
+                    diffs.append({"field": k, "label": labels.get(k, k), "old": str(p_i), "new": str(r_i) if r_i is not None else "—"})
             except (TypeError, ValueError):
-                return False
+                diffs.append({"field": k, "label": labels.get(k, k), "old": str(p_raw), "new": str(r_raw)})
 
-    return True
+    return diffs
 
-# BUILD_END: bld-20261215T1135Z-8b5f2d01 | src/storage.py | unify regulation rules/profiles YQL builder and narrow exceptions
+
+def is_rule_matching_profile(
+    dev: dict[str, Any] | None,
+    rule: dict[str, Any] | None,
+    prof: dict[str, Any] | None,
+) -> bool:
+    if not isinstance(prof, dict) or not prof:
+        return False
+    return len(diff_rule_from_profile(dev, rule, prof)) == 0
+
+# BUILD_END: bld-20261216T0952Z-8e9f0a1b | src/storage.py | add diff_rule_from_profile for profile diff popover

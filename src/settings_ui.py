@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0932Z-5a6b7c8d | src/settings_ui.py
+# FILE_BUILD: bld-20261216T0952Z-8e9f0a1b | src/settings_ui.py
 import html
 import json
 import math
@@ -11,6 +11,7 @@ from config import SUPPORTED_TIMEZONES
 from utils import normalize_target_temp, parse_hhmm_tuple, parse_temp_offset
 from storage import (
     default_ic_regulation_rule,
+    diff_rule_from_profile,
     get_active_tz,
     normalize_hhmm,
     resolve_effective_window,
@@ -110,8 +111,19 @@ body.is-pwa:not(.pwa-tab-settings) .logout-form{{display:none}}
 }}
 .nav-spin-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(255,255,255,.55);align-items:center;justify-content:center}}
 .nav-spin-ov.show{{display:flex}}
-.adv-box{{margin:14px 0 6px;border:1px solid #d0d7de;border-radius:8px;padding:10px 12px;background:#fff}}
-.adv-box summary{{cursor:pointer;font-size:13px;font-weight:700;color:#1f2328}}
+.badge-btn{{cursor:pointer;border:1px solid #d4a72c;margin:0;width:auto;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;font-size:11px;font-weight:600}}
+.diff-pop{{display:none;margin-top:6px;padding:8px 10px;border:1px solid #d4a72c;border-radius:8px;background:#fffdf2;font-size:11.5px;color:#24292f}}
+.diff-pop.open{{display:block}}
+.diff-pop ul{{margin:4px 0 0;padding-left:16px}}
+.diff-pop li{{margin:2px 0}}
+.adv-box{{margin:16px 0 8px;border:1.5px dashed #1f6feb;border-radius:10px;padding:0;background:#f8fbff;overflow:hidden}}
+.adv-box[open]{{border-style:solid;background:#fff}}
+.adv-box summary{{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;cursor:pointer;font-size:13px;font-weight:700;color:#0969da;background:#eef6ff;user-select:none}}
+.adv-box summary::-webkit-details-marker{{display:none}}
+.adv-box summary::after{{content:"▸ Развернуть";font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:#ddf4ff;color:#0969da;flex-shrink:0}}
+.adv-box[open] summary::after{{content:"▾ Свернуть"}}
+.adv-box[open] summary{{border-bottom:1px solid #d0d7de}}
+.adv-body{{padding:10px 12px 12px}}
 .adv-sec{{margin:12px 0 4px;padding-top:8px;border-top:1px solid #eaeef2;font-size:12px;font-weight:700;color:#0969da}}
 .adv-hint{{font-size:11px;color:#57606a;margin:3px 0 6px;line-height:1.35}}
 .chk-row{{display:flex;align-items:center;gap:8px;margin-top:8px}}
@@ -612,7 +624,23 @@ def _render_profile_apply_card(
     active_pid = cur_profile_id if matched_prof else ""
     first_info = prof_meta.get(active_pid, {"desc": "", "season": "—", "created": "—"})
     meta_json = html.escape(json.dumps(prof_meta, ensure_ascii=False))
-    diff_badge = '<div style="margin-top:6px"><span class="badge vac">Настройки изменены вручную</span></div>' if is_modified else ""
+    diffs = diff_rule_from_profile(dev, rule, matched_prof) if is_modified else []
+    if is_modified:
+        diff_items = "".join(
+            f'<li><code>{html.escape(d["field"])}</code> ({html.escape(d["label"])}): '
+            f'<b>{html.escape(d["old"])}</b> &rarr; <b>{html.escape(d["new"])}</b></li>'
+            for d in diffs
+        )
+        diff_body = f'<ul>{diff_items}</ul>' if diff_items else '<div>Параметры отличаются от сохранённого профиля.</div>'
+        cnt_lbl = f" ({len(diffs)})" if diffs else ""
+        diff_badge = (
+            '<div style="margin-top:6px">'
+            f'<button type="button" class="badge vac badge-btn" aria-expanded="false" onclick="var p=document.getElementById(\'profDiffPop\');if(!p)return;var o=p.classList.toggle(\'open\');this.setAttribute(\'aria-expanded\',o?\'true\':\'false\');">Настройки изменены вручную{cnt_lbl} &#9662;</button>'
+            f'<div id="profDiffPop" class="diff-pop"><div>Отличия от профиля (<b>было</b> &rarr; <b>стало</b>):</div>{diff_body}</div>'
+            '</div>'
+        )
+    else:
+        diff_badge = ""
     apply_disabled = "disabled" if not matched_prof else ""
     return f"""<div class="hub">
 <h2 style="margin-top:0">Применить профиль комнаты</h2>
@@ -745,6 +773,7 @@ def _render_profiles_tab(
 </div>
 <details class="adv-box">
   <summary>Advanced: предиктор, циклы и плато</summary>
+  <div class="adv-body">
   <div class="adv-sec">OLS-предиктор</div>
   <input type="hidden" name="predictive_enabled_present" value="1">
   <div class="chk-row">
@@ -847,6 +876,7 @@ def _render_profiles_tab(
     <label for="adv_retry">max_retry_count</label>
     <input id="adv_retry" type="number" name="max_retry_count" min="0" max="10" step="1" value="{max_retry_v}">
     <div class="adv-hint">Лимит повторов ИК-команды при отсутствии реакции.</div>
+  </div>
   </div>
 </details>
 <button type="submit">Сохранить параметры контура</button>
@@ -1229,4 +1259,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261216T0932Z-5a6b7c8d | src/settings_ui.py | add no-store header and prevent stale toast replay on back/wake; add Advanced predictor/cycle/plateau block
+# BUILD_END: bld-20261216T0952Z-8e9f0a1b | src/settings_ui.py | add clickable profile diff popover and distinct Advanced accordion styling
