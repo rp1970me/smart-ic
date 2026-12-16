@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0855Z-5d9b0e21 | src/settings_ui.py
+# FILE_BUILD: bld-20261216T0913Z-7e4f5a6b | src/settings_ui.py
 import html
 import json
 import math
@@ -108,10 +108,15 @@ body.is-pwa:not(.pwa-tab-settings) .logout-form{{display:none}}
 @media (orientation:portrait){{
   .hist-zoom-stage{{width:92vh;max-width:none;max-height:92vw;transform:rotate(90deg)}}
 }}
+.nav-spin-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(255,255,255,.55);align-items:center;justify-content:center}}
+.nav-spin-ov.show{{display:flex}}
+.nav-spin-ring{{width:34px;height:34px;border:3px solid #d0d7de;border-top-color:#1f6feb;border-radius:50%;animation:navspin .7s linear infinite}}
+@keyframes navspin{{to{{transform:rotate(360deg)}}}}
 </style>
 </head>
 <body><div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить smart-ic как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
 <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
+<div id="navSpinner" class="nav-spin-ov" aria-hidden="true"><div class="nav-spin-ring"></div></div>
 <script>
 if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
 (function(){{
@@ -194,6 +199,32 @@ document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
   if(cl)cl.addEventListener('click',closeOv);
   ov.addEventListener('click',function(e){{if(e.target===ov)closeOv();}});
   document.addEventListener('keydown',function(e){{if(e.key==='Escape'&&ov.classList.contains('open'))closeOv();}});
+}})();
+(function(){{
+  var sp=document.getElementById('navSpinner');
+  if(!sp)return;
+  var tm=null;
+  function startSpin(){{
+    if(tm)clearTimeout(tm);
+    tm=setTimeout(function(){{sp.classList.add('show');}},180);
+  }}
+  function stopSpin(){{
+    if(tm){{clearTimeout(tm);tm=null;}}
+    sp.classList.remove('show');
+  }}
+  document.querySelectorAll('.tabs .tab').forEach(function(a){{
+    a.addEventListener('click',function(e){{
+      if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;
+      startSpin();
+    }});
+  }});
+  document.querySelectorAll('form').forEach(function(f){{
+    f.addEventListener('submit',startSpin);
+  }});
+  document.querySelectorAll('form.hist-box select').forEach(function(s){{
+    s.addEventListener('change',startSpin);
+  }});
+  window.addEventListener('pageshow',stopSpin);
 }})();
 </script>
 </body>
@@ -1049,4 +1080,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261216T0855Z-5d9b0e21 | src/settings_ui.py | PWA 3 tabs without autorotate, chart click landscape zoom overlay, preloaded_bounds
+# BUILD_END: bld-20261216T0913Z-7e4f5a6b | src/settings_ui.py | add 180ms delayed navigation spinner with pageshow reset

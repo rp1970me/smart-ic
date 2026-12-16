@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0855Z-5d9b0e21 | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0913Z-7e4f5a6b | tests/test_smoke.py
 import ast
 import json
 import re
@@ -424,6 +424,9 @@ class SmokeAutomationAndTimezoneTest(unittest.TestCase):
 
 
 class SmokeSettingsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_settings_render_and_save_timezone(self) -> None:
         anon_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": {}, "body": ""})
         self.assertEqual(anon_res["statusCode"], 200)
@@ -650,6 +653,9 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
 
 class SmokeAdaptiveRegulationTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_rule_defaults_and_row_mapping(self) -> None:
         rule = storage.default_ic_regulation_rule("ic-u1", "dev-1", "Спальня")
         self.assertEqual(rule["startup_delay_minutes"], 5)
@@ -982,6 +988,9 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
         body = res["body"]
         self.assertIn("body.is-pwa", body)
         self.assertIn("histZoomOverlay", body)
+        self.assertIn('id="navSpinner"', body)
+        self.assertIn("sp.classList.add('show');},180)", body)
+        self.assertIn("window.addEventListener('pageshow',stopSpin)", body)
         self.assertNotIn("screen.orientation", body)
         self.assertNotIn("pwa-history", body)
         self.assertIn('class="logout-form"', body)
@@ -1003,6 +1012,28 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertEqual(mock_hubs.call_count, 1)
             yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings", "refresh": "1"}})
             self.assertEqual(mock_hubs.call_count, 2)
+
+
+    def test_settings_table_cache_and_invalidation(self) -> None:
+        cookie = yandex_oauth.pack_token({"user_id": "ic-cache", "ts": 9999999999})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie}"}
+        devs = [{"device_id": "ac1", "device_name": "AC1", "assumed_is_on": False, "season_mode": "winter", "target_temp_c": 22.0}]
+        with (
+            patch.object(yandex_oauth, "load_ic_devices", return_value=devs) as m_dev,
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"ac1": {"device_id": "ac1"}}) as m_rule,
+            patch.object(yandex_oauth, "load_ic_control_state", return_value={}) as m_ctrl,
+        ):
+            r1 = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            r2 = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            self.assertEqual(r1["statusCode"], 200)
+            self.assertEqual(r2["statusCode"], 200)
+            self.assertEqual(m_dev.call_count, 1)
+            self.assertEqual(m_rule.call_count, 1)
+            self.assertEqual(m_ctrl.call_count, 1)
+            r3 = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control", "refresh": "1"}})
+            self.assertEqual(r3["statusCode"], 200)
+            self.assertEqual(m_dev.call_count, 2)
+            self.assertEqual(m_rule.call_count, 2)
 
     def test_pwa_manifest_and_empty_devices_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1134,6 +1165,9 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
 
 
 class SmokeDualFailsafeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_fetch_ir_ac_status_parses_string_power(self) -> None:
         with patch.object(tuya_client, "tuya_request", return_value={"success": True, "result": {"power": "0", "temp": "26"}}):
             res_off = tuya_client.fetch_ir_ac_status("hub-1", "rem-1", user_id="ic-u1")
@@ -1511,6 +1545,9 @@ class SmokeDualFailsafeTest(unittest.TestCase):
                 self.assertEqual(res_wait["reason"], "command_send_failed_backoff")
 
 class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_window_override_force_in_and_force_out_lifecycle(self):
         tz = timezone(timedelta(hours=1))
         now_local = datetime(2026, 12, 13, 20, 15, tzinfo=tz)
@@ -1646,6 +1683,7 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
         self.assertTrue(storage.is_rule_matching_profile(dev_linked, rule_linked, sample_prof[0]))
         dev_modified = dict(dev_linked, target_temp_c=19.0)
         self.assertFalse(storage.is_rule_matching_profile(dev_modified, rule_linked, sample_prof[0]))
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
 
         with unittest.mock.patch.object(yandex_oauth, "load_ic_devices", return_value=[dev_modified]), \
              unittest.mock.patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"d1": rule_linked}), \
@@ -1947,4 +1985,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0855Z-5d9b0e21 | tests/test_smoke.py | PWA no autorotate, chart zoom overlay, GET cred/Tuya cache checks
+# BUILD_END: bld-20261216T0913Z-7e4f5a6b | tests/test_smoke.py | add tests for /settings 25s table cache and 180ms spinner

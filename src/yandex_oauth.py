@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261216T0855Z-5d9b0e21 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261216T0913Z-7e4f5a6b | src/yandex_oauth.py
 import base64
 import binascii
+import copy
 import hashlib
 import hmac
 import html
@@ -620,6 +621,30 @@ def _dispatch_settings_post(post_action: str, form: dict[str, Any], user_id: str
     return post_tab, _handle_post_control_params(form, user_id, req_dev_id, target_dev)
 
 
+
+_SETTINGS_CACHE_TTL_SEC = 25.0
+_SETTINGS_TABLE_CACHE: dict[tuple[str, str, str], tuple[float, Any]] = {}
+_SETTINGS_CACHE_LOCK = threading.Lock()
+
+
+def _settings_cache_get(kind: str, user_id: str, sub_key: str, loader: Any) -> Any:
+    key = (kind, user_id, sub_key)
+    now = time.monotonic()
+    with _SETTINGS_CACHE_LOCK:
+        entry = _SETTINGS_TABLE_CACHE.get(key)
+        if entry is not None and (now - entry[0]) < _SETTINGS_CACHE_TTL_SEC:
+            return copy.deepcopy(entry[1])
+    val = loader()
+    with _SETTINGS_CACHE_LOCK:
+        _SETTINGS_TABLE_CACHE[key] = (time.monotonic(), copy.deepcopy(val))
+    return val
+
+
+def _invalidate_settings_cache(user_id: str) -> None:
+    with _SETTINGS_CACHE_LOCK:
+        for k in [k for k in _SETTINGS_TABLE_CACHE if k[1] == user_id]:
+            del _SETTINGS_TABLE_CACHE[k]
+
 _TUYA_HUBS_CACHE_TTL_SEC = 90.0
 _TUYA_HUBS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _TUYA_HUBS_LOCK = threading.Lock()
@@ -649,11 +674,14 @@ def _render_active_settings_tab(
 ) -> str:
     if active_tab in ("control", "params", "profiles", "history") and not existing:
         return _render_no_devices_notice()
+    def _load_rules() -> dict[str, dict[str, Any]]:
+        return _settings_cache_get("rules", user_id, "", lambda: load_ic_regulation_rules(user_id, wait_timeout=1.5))
+
     if active_tab in ("control", "params"):
         _, _, active_dev_id = _select_active_device(existing, req_dev_id)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f_rules = pool.submit(load_ic_regulation_rules, user_id, wait_timeout=1.5)
-            f_ctrl = pool.submit(load_ic_control_state, user_id, active_dev_id, wait_timeout=1.5) if active_dev_id else None
+            f_rules = pool.submit(_load_rules)
+            f_ctrl = pool.submit(_settings_cache_get, "ctrl", user_id, active_dev_id, lambda: load_ic_control_state(user_id, active_dev_id, wait_timeout=1.5)) if active_dev_id else None
             rules_by_id = f_rules.result()
             ctrl_by_id = {active_dev_id: f_ctrl.result()} if f_ctrl else {}
         if active_tab == "control":
@@ -661,16 +689,16 @@ def _render_active_settings_tab(
         return _render_device_params_tables(existing, rules_by_id, ctrl_by_id, active_tz, req_dev_id=req_dev_id)
     if active_tab == "profiles":
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f_rules = pool.submit(load_ic_regulation_rules, user_id, wait_timeout=1.5)
-            f_prof = pool.submit(load_ic_room_profiles, user_id, wait_timeout=1.5)
+            f_rules = pool.submit(_load_rules)
+            f_prof = pool.submit(_settings_cache_get, "profiles", user_id, "", lambda: load_ic_room_profiles(user_id, wait_timeout=1.5))
             rules_by_id = f_rules.result()
             profiles = f_prof.result()
         return _render_profiles_tab(existing, rules_by_id, user_id, req_dev_id, active_tz, profiles, is_rule_matching_profile)
     if active_tab == "history":
         _, _, active_dev_id = _select_active_device(existing, str(q_params.get("device_id") or ""))
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f_rules = pool.submit(load_ic_regulation_rules, user_id, wait_timeout=1.5)
-            f_bounds = pool.submit(load_ic_telemetry_bounds, user_id, active_dev_id, wait_timeout=1.5) if active_dev_id else None
+            f_rules = pool.submit(_load_rules)
+            f_bounds = pool.submit(_settings_cache_get, "bounds", user_id, active_dev_id, lambda: load_ic_telemetry_bounds(user_id, active_dev_id, wait_timeout=1.5)) if active_dev_id else None
             rules_by_id = f_rules.result()
             pre_bounds = f_bounds.result() if f_bounds else (None, None)
         return _render_history_tab(user_id, existing, rules_by_id, q_params, active_tz, load_ic_telemetry_bounds, load_ic_telemetry_range, preloaded_bounds=pre_bounds)
@@ -707,13 +735,16 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     post_tab, notice = ("", "")
     if method == "POST":
         post_tab, notice = _dispatch_settings_post(str(form.get("action") or "").strip(), form, user_id, req_dev_id)
+        _invalidate_settings_cache(user_id)
+    elif str(q_params.get("refresh") or "").strip() == "1":
+        _invalidate_settings_cache(user_id)
 
     raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
     active_tab = raw_tab if raw_tab in ("control", "params", "profiles", "history", "settings") else "settings"
     active_tz_name = get_active_tz_name()
     active_tz = get_active_tz()
     local_time_str = datetime.now(active_tz).strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
-    existing = load_ic_devices(user_id, wait_timeout=1.5)
+    existing = _settings_cache_get("devices", user_id, "", lambda: load_ic_devices(user_id, wait_timeout=1.5))
     dev_suffix = f"&device_id={urllib.parse.quote(req_dev_id)}" if req_dev_id else ""
 
     tabs_html = (
@@ -737,4 +768,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261216T0855Z-5d9b0e21 | src/yandex_oauth.py | parallel YDB tab reads, Tuya hubs TTL cache
+# BUILD_END: bld-20261216T0913Z-7e4f5a6b | src/yandex_oauth.py | add 25s TTL table cache for /settings with POST/refresh invalidation
