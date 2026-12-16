@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0913Z-7e4f5a6b | src/yandex_oauth.py
+# FILE_BUILD: bld-20261216T0932Z-5a6b7c8d | src/yandex_oauth.py
 import base64
 import binascii
 import copy
@@ -578,6 +578,51 @@ def _parse_and_validate_control_params(
                 val_errs.append("целевая температура должна быть от 16 до 30 °C")
         except (TypeError, ValueError):
             val_errs.append("некорректный формат целевой температуры")
+    if "predictive_enabled_present" in form or "predictive_enabled" in form:
+        cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").strip().lower() in ("1", "true", "on", "yes")
+
+    int_specs = (
+        ("look_ahead_minutes", 0, 60, "горизонт прогноза (look_ahead_minutes)"),
+        ("ols_window_minutes", 10, 180, "окно OLS (ols_window_minutes)"),
+        ("min_points", 3, 30, "мин. точек (min_points)"),
+        ("smooth_points", 1, 10, "сглаживание (smooth_points)"),
+        ("min_hold_minutes", 5, 120, "удержание (min_hold_minutes)"),
+        ("startup_delay_minutes", 0, 60, "задержка старта (startup_delay_minutes)"),
+        ("max_on_minutes", 0, 360, "макс. ON (max_on_minutes)"),
+        ("max_off_minutes", 0, 360, "макс. OFF (max_off_minutes)"),
+        ("plateau_check_minutes", 0, 180, "проверка плато (plateau_check_minutes)"),
+        ("plateau_rest_minutes", 5, 120, "отдых после плато (plateau_rest_minutes)"),
+        ("max_retry_count", 0, 10, "лимит повторов (max_retry_count)"),
+    )
+    for fk, lo, hi, lbl in int_specs:
+        if fk in form and str(form.get(fk) or "").strip() != "":
+            try:
+                iv = int(float(str(form.get(fk) or "").strip()))
+                if lo <= iv <= hi:
+                    cur_rule[fk] = iv
+                else:
+                    val_errs.append(f"{lbl} должен быть от {lo} до {hi}")
+            except (TypeError, ValueError):
+                val_errs.append(f"некорректный формат поля «{lbl}»")
+
+    float_specs = (
+        ("min_r2", 0.1, 0.99, 2, "мин. R² (min_r2)"),
+        ("min_slope_c_h", 0.05, 5.0, 2, "мин. скорость (min_slope_c_h)"),
+        ("overshoot_margin_c", 0.2, 5.0, 2, "запас cut-off (overshoot_margin_c)"),
+        ("plateau_slope_c_h", 0.01, 1.0, 2, "порог плато (plateau_slope_c_h)"),
+        ("gradient_check_min_delta_c", 0.05, 1.0, 2, "сдвиг градиента (gradient_check_min_delta_c)"),
+    )
+    for fk, lo, hi, dec, lbl in float_specs:
+        if fk in form and str(form.get(fk) or "").strip() != "":
+            try:
+                fv = float(str(form.get(fk) or "").strip())
+                if math.isfinite(fv) and lo <= fv <= hi:
+                    cur_rule[fk] = round(fv, dec)
+                else:
+                    val_errs.append(f"{lbl} должен быть от {lo} до {hi}")
+            except (TypeError, ValueError):
+                val_errs.append(f"некорректный формат поля «{lbl}»")
+
     return new_target_t, val_errs
 
 
@@ -768,4 +813,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки smart-ic", body, extra_headers)
-# BUILD_END: bld-20261216T0913Z-7e4f5a6b | src/yandex_oauth.py | add 25s TTL table cache for /settings with POST/refresh invalidation
+# BUILD_END: bld-20261216T0932Z-5a6b7c8d | src/yandex_oauth.py | parse and validate Advanced predictor/cycle/plateau params

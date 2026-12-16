@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0913Z-7e4f5a6b | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0932Z-5a6b7c8d | tests/test_smoke.py
 import ast
 import json
 import re
@@ -991,6 +991,9 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
         self.assertIn('id="navSpinner"', body)
         self.assertIn("sp.classList.add('show');},180)", body)
         self.assertIn("window.addEventListener('pageshow',stopSpin)", body)
+        self.assertEqual(res["headers"].get("Cache-Control"), "no-store")
+        self.assertIn("nav.type==='back_forward'", body)
+        self.assertIn("if(e.persisted)clearToasts()", body)
         self.assertNotIn("screen.orientation", body)
         self.assertNotIn("pwa-history", body)
         self.assertIn('class="logout-form"', body)
@@ -1034,6 +1037,58 @@ class SmokeAdaptiveRegulationTest(unittest.TestCase):
             self.assertEqual(r3["statusCode"], 200)
             self.assertEqual(m_dev.call_count, 2)
             self.assertEqual(m_rule.call_count, 2)
+
+    def test_control_params_advanced_predictor_fields(self) -> None:
+        cookie = yandex_oauth.pack_token({"user_id": "ic-adv", "ts": 9999999999})
+        headers = {"Cookie": f"smart_ic_settings_auth={cookie}"}
+        dev = {"user_id": "ic-adv", "device_id": "ac1", "device_name": "Гостиная", "season_mode": "winter", "target_temp_c": 20.0}
+        rule = storage.default_ic_regulation_rule("ic-adv", "ac1", "Гостиная")
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+        with (
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[dev]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"ac1": dict(rule)}),
+            patch.object(yandex_oauth, "load_ic_room_profiles", return_value=[]),
+        ):
+            prof_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "profiles", "device_id": "ac1"}})
+        self.assertEqual(prof_res["statusCode"], 200)
+        self.assertIn("Advanced: предиктор, циклы и плато", prof_res["body"])
+        self.assertIn('name="look_ahead_minutes"', prof_res["body"])
+        self.assertIn('name="min_hold_minutes"', prof_res["body"])
+        self.assertIn("Горизонт прогноза температуры вперёд", prof_res["body"])
+
+        saved_rules = []
+        with (
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[dev]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"ac1": dict(rule)}),
+            patch.object(yandex_oauth, "upsert_ic_regulation_rule", side_effect=lambda u, d, r, **kw: saved_rules.append(dict(r)) or True),
+            patch.object(yandex_oauth, "upsert_ic_device", return_value=True),
+            patch.object(yandex_oauth, "load_ic_room_profiles", return_value=[]),
+        ):
+            post_res = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_params&device_id=ac1&win_start=08%3A00&win_end=22%3A00&season_mode=winter&target_temp_c=20.0&offset_winter=-2.0&offset_summer=0.0&hysteresis_c=1.0&predictive_enabled_present=1&look_ahead_minutes=4&min_hold_minutes=25&min_r2=0.65",
+            })
+        self.assertEqual(post_res["statusCode"], 200)
+        self.assertIn("Параметры контура сохранены.", post_res["body"])
+        self.assertEqual(len(saved_rules), 1)
+        self.assertIs(saved_rules[0]["predictive_enabled"], False)
+        self.assertEqual(saved_rules[0]["look_ahead_minutes"], 4)
+        self.assertEqual(saved_rules[0]["min_hold_minutes"], 25)
+        self.assertEqual(saved_rules[0]["min_r2"], 0.65)
+
+        with (
+            patch.object(yandex_oauth, "load_ic_devices", return_value=[dev]),
+            patch.object(yandex_oauth, "load_ic_regulation_rules", return_value={"ac1": dict(rule)}),
+            patch.object(yandex_oauth, "load_ic_room_profiles", return_value=[]),
+        ):
+            bad_res = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_params&device_id=ac1&win_start=08%3A00&win_end=22%3A00&look_ahead_minutes=120",
+            })
+        self.assertIn('data-toast-kind="err"', bad_res["body"])
+        self.assertIn("look_ahead_minutes", bad_res["body"])
 
     def test_pwa_manifest_and_empty_devices_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1985,4 +2040,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0913Z-7e4f5a6b | tests/test_smoke.py | add tests for /settings 25s table cache and 180ms spinner
+# BUILD_END: bld-20261216T0932Z-5a6b7c8d | tests/test_smoke.py | verify no-store, stale toast cleanup, and Advanced params

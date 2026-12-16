@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0913Z-7e4f5a6b | src/settings_ui.py
+# FILE_BUILD: bld-20261216T0932Z-5a6b7c8d | src/settings_ui.py
 import html
 import json
 import math
@@ -110,6 +110,13 @@ body.is-pwa:not(.pwa-tab-settings) .logout-form{{display:none}}
 }}
 .nav-spin-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(255,255,255,.55);align-items:center;justify-content:center}}
 .nav-spin-ov.show{{display:flex}}
+.adv-box{{margin:14px 0 6px;border:1px solid #d0d7de;border-radius:8px;padding:10px 12px;background:#fff}}
+.adv-box summary{{cursor:pointer;font-size:13px;font-weight:700;color:#1f2328}}
+.adv-sec{{margin:12px 0 4px;padding-top:8px;border-top:1px solid #eaeef2;font-size:12px;font-weight:700;color:#0969da}}
+.adv-hint{{font-size:11px;color:#57606a;margin:3px 0 6px;line-height:1.35}}
+.chk-row{{display:flex;align-items:center;gap:8px;margin-top:8px}}
+.chk-row input[type=checkbox]{{width:18px;height:18px;margin:0;flex-shrink:0}}
+.chk-row label{{margin:0;font-size:13px;font-weight:600;cursor:pointer}}
 .nav-spin-ring{{width:34px;height:34px;border:3px solid #d0d7de;border-top-color:#1f6feb;border-radius:50%;animation:navspin .7s linear infinite}}
 @keyframes navspin{{to{{transform:rotate(360deg)}}}}
 </style>
@@ -158,13 +165,26 @@ if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw
     }});
   }}
 }})();
-document.querySelectorAll('.toast').forEach(function(t){{
-  var closeBtn=t.querySelector('.toast-close');
-  function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(t.parentNode)t.parentNode.style.display='none';}},320);}}
-  if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
-  t.addEventListener('click',dismiss);
-  if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
-}});
+(function(){{
+  var wraps=document.querySelectorAll('.toast-wrap');
+  function clearToasts(){{
+    document.querySelectorAll('.toast-wrap').forEach(function(w){{if(w&&w.parentNode)w.parentNode.removeChild(w);}});
+  }}
+  window.addEventListener('pageshow',function(e){{if(e.persisted)clearToasts();}});
+  try{{
+    var nav=window.performance&&performance.getEntriesByType?performance.getEntriesByType('navigation')[0]:null;
+    if(nav&&nav.type==='back_forward'){{clearToasts();}}
+  }}catch(_e){{}}
+  wraps.forEach(function(w){{
+    var t=w.querySelector('.toast');
+    if(!t)return;
+    var closeBtn=t.querySelector('.toast-close');
+    function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(w&&w.parentNode)w.parentNode.removeChild(w);}},320);}}
+    if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
+    t.addEventListener('click',dismiss);
+    if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
+  }});
+}})();
 document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
   var btn=form.querySelector('button[type="submit"]');
   if(!btn)return;
@@ -229,7 +249,7 @@ document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
 </script>
 </body>
 </html>"""
-    headers = {"Content-Type": "text/html; charset=utf-8", **(extra_headers or {})}
+    headers = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", **(extra_headers or {})}
     return {"statusCode": 200, "headers": headers, "body": page}
 
 
@@ -657,6 +677,29 @@ def _render_profiles_tab(
     except (ValueError, TypeError):
         hyst = 1.0
 
+    try:
+        overshoot_m = round(float(rule.get("overshoot_margin_c") if rule.get("overshoot_margin_c") is not None else 2.0), 2)
+        if not math.isfinite(overshoot_m) or overshoot_m < 0.2:
+            overshoot_m = 2.0
+    except (ValueError, TypeError):
+        overshoot_m = 2.0
+    pred_on = bool(rule.get("predictive_enabled", True))
+    look_ahead_m = int(rule.get("look_ahead_minutes") if rule.get("look_ahead_minutes") is not None else 15)
+    ols_win_m = int(rule.get("ols_window_minutes") if rule.get("ols_window_minutes") is not None else 30)
+    min_r2_v = round(float(rule.get("min_r2") if rule.get("min_r2") is not None else 0.6), 2)
+    min_slope_v = round(float(rule.get("min_slope_c_h") if rule.get("min_slope_c_h") is not None else 0.2), 2)
+    min_pts_v = int(rule.get("min_points") if rule.get("min_points") is not None else 5)
+    smooth_pts_v = int(rule.get("smooth_points") if rule.get("smooth_points") is not None else 3)
+    min_hold_m = int(rule.get("min_hold_minutes") if rule.get("min_hold_minutes") is not None else 15)
+    startup_delay_m = int(rule.get("startup_delay_minutes") if rule.get("startup_delay_minutes") is not None else 5)
+    max_on_m = int(rule.get("max_on_minutes") if rule.get("max_on_minutes") is not None else 90)
+    max_off_m = int(rule.get("max_off_minutes") if rule.get("max_off_minutes") is not None else 0)
+    plateau_chk_m = int(rule.get("plateau_check_minutes") if rule.get("plateau_check_minutes") is not None else 50)
+    plateau_slope_v = round(float(rule.get("plateau_slope_c_h") if rule.get("plateau_slope_c_h") is not None else 0.08), 2)
+    plateau_rest_m = int(rule.get("plateau_rest_minutes") if rule.get("plateau_rest_minutes") is not None else 35)
+    grad_delta_v = round(float(rule.get("gradient_check_min_delta_c") if rule.get("gradient_check_min_delta_c") is not None else 0.1), 2)
+    max_retry_v = int(rule.get("max_retry_count") if rule.get("max_retry_count") is not None else 3)
+
     params_html = f"""<div class="hub">
 <h2 style="margin-top:0">Параметры контура регулирования</h2>
 <form method="post" action="/settings?tab=profiles&device_id={dev_q}">
@@ -700,6 +743,112 @@ def _render_profiles_tab(
   <label for="ctrl_hyst">Гистерезис (°C)</label>
   <input id="ctrl_hyst" type="number" name="hysteresis_c" min="0.1" max="5" step="0.1" value="{hyst}">
 </div>
+<details class="adv-box">
+  <summary>Advanced: предиктор, циклы и плато</summary>
+  <div class="adv-sec">OLS-предиктор</div>
+  <input type="hidden" name="predictive_enabled_present" value="1">
+  <div class="chk-row">
+    <input id="adv_pred" type="checkbox" name="predictive_enabled" value="1" {'checked' if pred_on else ''}>
+    <label for="adv_pred">predictive_enabled — упреждающее выключение по тренду dT/dt</label>
+  </div>
+  <div class="adv-hint">Заблаговременный OFF по линейной регрессии, чтобы гасить тепловую инерцию комнаты до перелёта.</div>
+  <div class="row">
+    <div>
+      <label for="adv_la">look_ahead_minutes (мин)</label>
+      <input id="adv_la" type="number" name="look_ahead_minutes" min="0" max="60" step="1" value="{look_ahead_m}">
+      <div class="adv-hint">Горизонт прогноза температуры вперёд (при быстром нагреве лучше 3–5 мин).</div>
+    </div>
+    <div>
+      <label for="adv_ols_w">ols_window_minutes (мин)</label>
+      <input id="adv_ols_w" type="number" name="ols_window_minutes" min="10" max="180" step="5" value="{ols_win_m}">
+      <div class="adv-hint">Глубина выборки телеметрии для расчёта скорости dT/dt.</div>
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <label for="adv_r2">min_r2</label>
+      <input id="adv_r2" type="number" name="min_r2" min="0.1" max="0.99" step="0.05" value="{min_r2_v}">
+      <div class="adv-hint">Мин. достоверность тренда (R²) для принятия прогноза OLS.</div>
+    </div>
+    <div>
+      <label for="adv_slope">min_slope_c_h (°C/ч)</label>
+      <input id="adv_slope" type="number" name="min_slope_c_h" min="0.05" max="5" step="0.05" value="{min_slope_v}">
+      <div class="adv-hint">Мин. скорость изменения T для учёта прогноза.</div>
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <label for="adv_mpts">min_points</label>
+      <input id="adv_mpts" type="number" name="min_points" min="3" max="30" step="1" value="{min_pts_v}">
+      <div class="adv-hint">Мин. число валидных замеров в окне OLS.</div>
+    </div>
+    <div>
+      <label for="adv_spts">smooth_points</label>
+      <input id="adv_spts" type="number" name="smooth_points" min="1" max="10" step="1" value="{smooth_pts_v}">
+      <div class="adv-hint">Число последних замеров для сглаживания шума датчика.</div>
+    </div>
+  </div>
+  <div class="adv-sec">Удержание и циклы</div>
+  <div class="row">
+    <div>
+      <label for="adv_hold">min_hold_minutes (мин)</label>
+      <input id="adv_hold" type="number" name="min_hold_minutes" min="5" max="120" step="1" value="{min_hold_m}">
+      <div class="adv-hint">Базовое защитное удержание компрессора и длительность паузы HOLD_OFF.</div>
+    </div>
+    <div>
+      <label for="adv_start">startup_delay_minutes (мин)</label>
+      <input id="adv_start" type="number" name="startup_delay_minutes" min="0" max="60" step="1" value="{startup_delay_m}">
+      <div class="adv-hint">Добавка на разгон при ON (итого HOLD_ON = min_hold + startup_delay).</div>
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <label for="adv_maxon">max_on_minutes (мин)</label>
+      <input id="adv_maxon" type="number" name="max_on_minutes" min="0" max="360" step="5" value="{max_on_m}">
+      <div class="adv-hint">Макс. непрерывная работа ON в коридоре до паузы (0 — выкл.).</div>
+    </div>
+    <div>
+      <label for="adv_maxoff">max_off_minutes (мин)</label>
+      <input id="adv_maxoff" type="number" name="max_off_minutes" min="0" max="360" step="5" value="{max_off_m}">
+      <div class="adv-hint">Макс. простой OFF внутри окна до профилактического ON (0 — выкл.).</div>
+    </div>
+  </div>
+  <div>
+    <label for="adv_over">overshoot_margin_c (°C)</label>
+    <input id="adv_over" type="number" name="overshoot_margin_c" min="0.2" max="5" step="0.1" value="{overshoot_m}">
+    <div class="adv-hint">Запас сверх коридора для аварийного отключения (cut-off).</div>
+  </div>
+  <div class="adv-sec">Тепловое плато и контроль команд</div>
+  <div class="row">
+    <div>
+      <label for="adv_pchk">plateau_check_minutes (мин)</label>
+      <input id="adv_pchk" type="number" name="plateau_check_minutes" min="0" max="180" step="5" value="{plateau_chk_m}">
+      <div class="adv-hint">Мин. время работы ON до проверки теплового плато (0 — выкл.).</div>
+    </div>
+    <div>
+      <label for="adv_pslp">plateau_slope_c_h (°C/ч)</label>
+      <input id="adv_pslp" type="number" name="plateau_slope_c_h" min="0.01" max="1" step="0.01" value="{plateau_slope_v}">
+      <div class="adv-hint">Порог скорости, ниже которого фиксируется выход на плато.</div>
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <label for="adv_prest">plateau_rest_minutes (мин)</label>
+      <input id="adv_prest" type="number" name="plateau_rest_minutes" min="5" max="120" step="5" value="{plateau_rest_m}">
+      <div class="adv-hint">Принудительная пауза отдыха после фиксации плато.</div>
+    </div>
+    <div>
+      <label for="adv_grad">gradient_check_min_delta_c (°C)</label>
+      <input id="adv_grad" type="number" name="gradient_check_min_delta_c" min="0.05" max="1" step="0.05" value="{grad_delta_v}">
+      <div class="adv-hint">Мин. сдвиг T за hold для подтверждения реакции на ИК-команду.</div>
+    </div>
+  </div>
+  <div>
+    <label for="adv_retry">max_retry_count</label>
+    <input id="adv_retry" type="number" name="max_retry_count" min="0" max="10" step="1" value="{max_retry_v}">
+    <div class="adv-hint">Лимит повторов ИК-команды при отсутствии реакции.</div>
+  </div>
+</details>
 <button type="submit">Сохранить параметры контура</button>
 </form>
 </div>"""
@@ -1080,4 +1229,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261216T0913Z-7e4f5a6b | src/settings_ui.py | add 180ms delayed navigation spinner with pageshow reset
+# BUILD_END: bld-20261216T0932Z-5a6b7c8d | src/settings_ui.py | add no-store header and prevent stale toast replay on back/wake; add Advanced predictor/cycle/plateau block
