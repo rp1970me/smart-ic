@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261215T1119Z-f8d2b015 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261218T0921Z-f8479239 | .github/workflows/deploy.yml
 name: Deploy smart-ic Cloud Function
 
 on:
   push:
     branches:
-      - main
+      - cloud
     paths:
       - 'src/**'
       - 'tests/**'
@@ -555,4 +555,4 @@ jobs:
               assert 'name="action" value="logout"' in tab_html, f"Tab {tab} missing logout form"
               print(f"Tab '{tab}' OK")
           EOF
-# BUILD_END: bld-20261215T1119Z-f8d2b015 | .github/workflows/deploy.yml | update API Gateway only when src/smart-ic-api-gw.yaml changes
+# BUILD_END: bld-20261218T0921Z-f8479239 | .github/workflows/deploy.yml | trigger deploy workflow on cloud branch instead of main
