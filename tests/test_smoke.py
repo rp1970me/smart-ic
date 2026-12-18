@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1008Z-d7f3a9c4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1035Z-8b3f5d20 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -2035,18 +2035,17 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
             unpacked = yandex_oauth.unpack_token(tok)
             self.assertEqual(unpacked["user_id"], "u-eph")
 
+        self.assertFalse((ROOT_DIR / ".github" / "workflows" / "smoke-qa.yml").exists())
         deploy_yml = (ROOT_DIR / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("- local", deploy_yml)
         self.assertIn("tests/**", deploy_yml)
+        self.assertIn("py_compile", deploy_yml)
         self.assertIn("unittest discover -s tests", deploy_yml)
-        self.assertIn("Live API Gateway /v1.0 check", deploy_yml)
-        self.assertIn("/v1.0/user/devices", deploy_yml)
-        self.assertIn("/oauth/authorize", deploy_yml)
-        self.assertIn("/oauth/token", deploy_yml)
+        self.assertNotIn("yc serverless", deploy_yml)
+        self.assertNotIn("Live API Gateway", deploy_yml)
         self.assertIn("infrared_ac", config.TUYA_AC_REMOTE_CATEGORIES)
         self.assertEqual(config.SETTINGS_COOKIE_NAME, "smart_ic_settings_auth")
-        self.assertIn("Live /settings and tabs check", deploy_yml)
-        self.assertIn("SETTINGS_TEST_LOGIN", deploy_yml)
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1008Z-d7f3a9c4 | tests/test_smoke.py | verify branch-suffixed snapshot and dump-state directory names
+# BUILD_END: bld-20261218T1035Z-8b3f5d20 | tests/test_smoke.py | verify local branch CI isolation and removed cloud smoke-qa workflow
