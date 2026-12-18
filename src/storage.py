@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0952Z-8e9f0a1b | src/storage.py
+# FILE_BUILD: bld-20261218T1020Z-b8f4d023 | src/storage.py
 import hashlib
 import json
 import math
@@ -914,44 +914,6 @@ def delete_ic_regulation_rule(user_id: str, device_id: str, wait_timeout: float 
         append_log(uid, "ydb_delete_ic_rule_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
         return False
 
-
-def sync_ic_regulation_windows(
-    user_id: str,
-    selected_devices: list[dict[str, Any]],
-    wait_timeout: float = 2.0,
-) -> int:
-    uid = str(user_id or "").strip()
-    if not uid:
-        return 0
-    existing_rules = load_ic_regulation_rules(uid, wait_timeout=wait_timeout)
-    saved = 0
-    for item in selected_devices:
-        if not isinstance(item, dict):
-            continue
-        dev_id = str(item.get("device_id") or item.get("id") or "").strip()
-        if not dev_id:
-            continue
-        has_win = "window_start" in item or "window_end" in item
-        has_off_w = "temp_offset_winter_c" in item
-        has_off_s = "temp_offset_summer_c" in item
-        if not (has_win or has_off_w or has_off_s):
-            continue
-        prev = dict(existing_rules.get(dev_id) or {})
-        prev["device_name"] = str(item.get("device_name") or prev.get("device_name") or dev_id).strip()
-        if has_win:
-            prev["window_start"] = normalize_hhmm(item.get("window_start"))
-            prev["window_end"] = normalize_hhmm(item.get("window_end"))
-        if has_off_w:
-            off_w = _opt_double(item.get("temp_offset_winter_c"))
-            if off_w is not None:
-                prev["temp_offset_winter_c"] = off_w
-        if has_off_s:
-            off_s = _opt_double(item.get("temp_offset_summer_c"))
-            if off_s is not None:
-                prev["temp_offset_summer_c"] = off_s
-        if upsert_ic_regulation_rule(uid, dev_id, prev, wait_timeout=wait_timeout):
-            saved += 1
-    return saved
 
 
 def _row_to_ic_control_state(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
@@ -1961,4 +1923,4 @@ def is_rule_matching_profile(
         return False
     return len(diff_rule_from_profile(dev, rule, prof)) == 0
 
-# BUILD_END: bld-20261216T0952Z-8e9f0a1b | src/storage.py | add diff_rule_from_profile for profile diff popover
+# BUILD_END: bld-20261218T1020Z-b8f4d023 | src/storage.py | remove unused sync_ic_regulation_windows
