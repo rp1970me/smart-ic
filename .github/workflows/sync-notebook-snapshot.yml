@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261207T1340Z-3a9c1f04 | .github/workflows/sync-notebook-snapshot.yml
+# FILE_BUILD: bld-20261218T1008Z-d7f3a9c4 | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot
 
 on:
@@ -36,15 +36,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/notebook-snapshot
+          BRANCH_SAFE=$(printf '%s' "$REF_NAME" | tr '/ ' '__' | tr -cd 'A-Za-z0-9._-')
+          BRANCH_SAFE="${BRANCH_SAFE:-cloud}"
+          SNAPSHOT_FILE="dist/notebook-snapshot/smart_ic_release_snapshot_${BRANCH_SAFE}.md"
+          SNAPSHOT_ARTIFACT="smart-ic-release-snapshot-${BRANCH_SAFE}"
+          echo "SNAPSHOT_FILE=$SNAPSHOT_FILE" >> "$GITHUB_ENV"
+          echo "SNAPSHOT_ARTIFACT=$SNAPSHOT_ARTIFACT" >> "$GITHUB_ENV"
 
-          python3 - <<'PY' > dist/notebook-snapshot/smart_ic_release_snapshot.md
+          python3 - <<'PY' > "$SNAPSHOT_FILE"
           import datetime
           import os
           import pathlib
           import re
 
           repo_url = os.environ.get("REPO_URL", "").strip()
-          ref_name = os.environ.get("REF_NAME", "main").strip()
+          ref_name = os.environ.get("REF_NAME", "cloud").strip()
           sha = os.environ.get("COMMIT_SHA", "").strip()
           short_sha = sha[:7] if sha else "unknown"
           run_ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
@@ -119,12 +125,12 @@ jobs:
               print(f"### `{rel}`\n```{fence}\n{content}\n```\n")
           PY
 
-          ls -lh dist/notebook-snapshot/smart_ic_release_snapshot.md
+          ls -lh "$SNAPSHOT_FILE"
 
       - name: Upload smart-ic snapshot artifact
         uses: actions/upload-artifact@v4
         with:
-          name: smart-ic-release-snapshot
-          path: dist/notebook-snapshot/smart_ic_release_snapshot.md
+          name: ${{ env.SNAPSHOT_ARTIFACT }}
+          path: ${{ env.SNAPSHOT_FILE }}
           if-no-files-found: error
-# BUILD_END: bld-20261207T1340Z-3a9c1f04 | .github/workflows/sync-notebook-snapshot.yml | rename snapshot to smart_ic_release_snapshot.md and update smart-ic metadata
+# BUILD_END: bld-20261218T1008Z-d7f3a9c4 | .github/workflows/sync-notebook-snapshot.yml | include branch name in snapshot filename and upload artifact

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0952Z-8e9f0a1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1008Z-d7f3a9c4 | tests/test_smoke.py
 import ast
 import json
 import re
@@ -1902,8 +1902,13 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
                 self.assertIn(marker, res["body"], f"tab={tab} missing marker")
 
     def test_control_telemetry_ts_and_dump_state_profiles(self) -> None:
+        sync_txt = (ROOT_DIR / ".github" / "workflows" / "sync-notebook-snapshot.yml").read_text(encoding="utf-8")
+        self.assertIn("smart_ic_release_snapshot_${BRANCH_SAFE}.md", sync_txt)
+        self.assertIn("smart-ic-release-snapshot-${BRANCH_SAFE}", sync_txt)
         dump_txt = (ROOT_DIR / "dump-state.ps1").read_text(encoding="utf-8")
         self.assertIn("ic_room_profiles", dump_txt)
+        self.assertIn("[string]$Branch", dump_txt)
+        self.assertIn("${Day}_${BranchSafe}", dump_txt)
         cookie_token = yandex_oauth.pack_token({"user_id": "ic-ctrl-ts", "ts": 1700000000})
         headers = {"Cookie": f"smart_ic_settings_auth={cookie_token}"}
         devs = [{
@@ -2044,4 +2049,4 @@ class SmokeCycleOverrideAndProfilesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0952Z-8e9f0a1b | tests/test_smoke.py | verify clickable profile diff popover and Advanced accordion styling
+# BUILD_END: bld-20261218T1008Z-d7f3a9c4 | tests/test_smoke.py | verify branch-suffixed snapshot and dump-state directory names

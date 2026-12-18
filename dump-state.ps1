@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-d4e5f602 | dump-state.ps1
+# FILE_BUILD: bld-20261218T1008Z-d7f3a9c4 | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
@@ -6,6 +6,7 @@ param(
     [string]$UserId = "",
     [int]$TzOffsetHours = 1,
     [string]$OutDir = "",
+    [string]$Branch = "",
     [string]$Bucket = "prana-co2-config-logs",
     [string]$Endpoint = "grpcs://ydb.serverless.yandexcloud.net:2135",
     [string]$Database = "/ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5"
@@ -20,8 +21,27 @@ if (-not (Get-Command ydb -ErrorAction SilentlyContinue)) {
     throw "ydb CLI not found in PATH."
 }
 
+if (-not $Branch) {
+    $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($gitCmd) {
+        try {
+            $gitBranch = (& git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and $gitBranch -and $gitBranch -ne "HEAD") {
+                $Branch = $gitBranch
+            }
+        }
+        catch {
+            $Branch = ""
+        }
+    }
+}
+$BranchSafe = ($Branch -replace '[^A-Za-z0-9._-]', '_').Trim('_')
+if (-not $BranchSafe) {
+    $BranchSafe = "cloud"
+}
+
 if (-not $OutDir) {
-    $OutDir = Join-Path (Get-Location).Path (Join-Path "dumps" $Day)
+    $OutDir = Join-Path (Get-Location).Path (Join-Path "dumps" "${Day}_${BranchSafe}")
 }
 if (-not (Test-Path -LiteralPath $OutDir)) {
     New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
@@ -211,4 +231,4 @@ else {
 }
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261214T1115Z-d4e5f602 | dump-state.ps1 | export ic_room_profiles table in dump-state.ps1
+# BUILD_END: bld-20261218T1008Z-d7f3a9c4 | dump-state.ps1 | include git branch name in dump output directory
