@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261221T1435Z-e9a4c2b7 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -571,6 +571,91 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("Пара не найдена", r_ren_ac["body"])
         self.assertIn("lg_hall", r_ren_ac["body"])
 
+
+
+    def test_v209_narrow_layout_short_selector_and_3state_dots(self) -> None:
+        from settings_ui import _compute_ac_dot_status, _compute_remote_dot_status
+
+        self.gw.states["infrared.bed_ir"] = {"entity_id": "infrared.bed_ir", "state": "unknown"}
+        self.gw.states["remote.bed_ir"] = {"entity_id": "remote.bed_ir", "state": "on"}
+        self.gw.states["sensor.bed_t"] = {"entity_id": "sensor.bed_t", "state": "20.1"}
+
+        self.store.upsert_remote({
+            "remote_alias": "rem_bed",
+            "remote_name": "Пульт Спальня",
+            "remote_entity": "infrared.bed_ir",
+            "temperature_sensor": "sensor.bed_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "lg_bed",
+            "device_name": "Спальня",
+            "ac_alias": "lg_bed",
+            "ir_device_name": "lg_bed",
+            "remote_alias": "rem_bed",
+            "remote_ha_device_name": "Пульт Спальня",
+            "entity_mapping": {"remote_entity": "infrared.bed_ir", "temperature_sensor": "sensor.bed_t"},
+        })
+
+        # 1. Narrow wrap on control & history, standard wrap on profiles & settings
+        r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
+        self.assertEqual(r_ctrl["statusCode"], 200)
+        self.assertIn("wrap wrap-narrow", r_ctrl["body"])
+        self.assertIn("grid2-ctrl", r_ctrl["body"])
+        self.assertIn(">Пульт Спальня — Спальня</option>", r_ctrl["body"])
+        self.assertNotIn("Пульт Спальня (rem_bed) — Спальня (lg_bed)", r_ctrl["body"])
+
+        r_hist = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "history", "device_id": "lg_bed"})
+        self.assertEqual(r_hist["statusCode"], 200)
+        self.assertIn("wrap wrap-narrow", r_hist["body"])
+
+        r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
+        self.assertEqual(r_prof["statusCode"], 200)
+        self.assertNotIn("wrap wrap-narrow", r_prof["body"])
+        self.assertIn(">Пульт Спальня — Спальня</option>", r_prof["body"])
+
+        # 2. 3-state remote dot (infrared unknown -> on, unavailable -> warn, missing field -> off)
+        r_states = {"infrared.bed_ir": "unknown", "remote.bed_ir": "on"}
+        s_states = {"sensor.bed_t": "20.1"}
+        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "sensor.bed_t", r_states, s_states, True)[0], "on")
+        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "sensor.bed_t", {"infrared.bed_ir": "unavailable"}, s_states, True)[0], "warn")
+        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "", r_states, s_states, True)[0], "off")
+        self.assertEqual(_compute_remote_dot_status("", "", r_states, s_states, True, is_new=True)[0], "off")
+
+        # 3. 3-state AC dot (all ready -> on, missing manual -> off, invalid manual -> warn)
+        ac_ok = self.store.get_air_conditioner("lg_bed")
+        self.assertEqual(_compute_ac_dot_status(ac_ok)[0], "on")
+        ac_missing = {**ac_ok, "ir_cmd_modes_json": json.dumps({"on_winter": "manual"})}
+        self.assertEqual(_compute_ac_dot_status(ac_missing)[0], "off")
+        ac_bad = {**ac_ok, "ir_cmd_modes_json": json.dumps({"on_winter": "manual"}), "ir_pronto_winter": "BAD_HEX"}
+        self.assertEqual(_compute_ac_dot_status(ac_bad)[0], "warn")
+
+        # 4. Prioritization of remote.* over infrared.* in list_available_devices
+        from ha_client import DeviceGateway
+        gw_real = DeviceGateway(ha_url="http://localhost:8123", ha_token="t")
+        gw_real.get_states = lambda: [
+            {"entity_id": "infrared.bed_ir", "state": "unknown", "attributes": {}},
+            {"entity_id": "remote.bed_ir", "state": "on", "attributes": {}},
+            {"entity_id": "sensor.bed_t", "state": "20.1", "attributes": {"device_class": "temperature"}},
+        ]
+        cat = gw_real.list_available_devices(registries={
+            "areas": [],
+            "devices": [{"id": "dev1", "name": "SmartIR Bedroom"}],
+            "entities": [
+                {"entity_id": "infrared.bed_ir", "device_id": "dev1"},
+                {"entity_id": "remote.bed_ir", "device_id": "dev1"},
+                {"entity_id": "sensor.bed_t", "device_id": "dev1"},
+            ],
+        })
+        self.assertEqual(cat["ir_remotes"][0]["default_remote_entity"], "remote.bed_ir")
+        self.assertEqual(cat["sensor_states"].get("sensor.bed_t"), "20.1")
+
+        # 5. Pair editor renders ac-status-dot
+        r_pair = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
+        self.assertEqual(r_pair["statusCode"], 200)
+        self.assertIn("ac-status-dot", r_pair["body"])
+        self.assertIn("rem-status-dot", r_pair["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
+# BUILD_END: bld-20261221T1435Z-e9a4c2b7 | tests/test_smoke.py | add v2.0.9 layout, short selector, priority, and 3-state dot tests

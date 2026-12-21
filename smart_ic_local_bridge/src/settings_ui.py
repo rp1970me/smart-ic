@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from config import SUPPORTED_TIMEZONES
+from ha_client import resolve_ir_b64
 from local_storage import (
     StateStore,
     default_ic_regulation_rule,
@@ -335,7 +336,7 @@ def _render_device_selector(
     extra_html: str = "",
 ) -> str:
     opts = "".join(
-        f'<option value="{html.escape(str(d["device_id"]), quote=True)}" {"selected" if d["device_id"] == sel_id else ""}>{html.escape(_format_pair_label(d))}</option>'
+        f'<option value="{html.escape(str(d["device_id"]), quote=True)}" {"selected" if d["device_id"] == sel_id else ""}>{html.escape(_format_pair_short(d))}</option>'
         for d in devices
     )
     return (
@@ -719,6 +720,80 @@ def _render_ir_config_view(
     """
 
 
+def _compute_remote_dot_status(
+    rem_eid: str,
+    temp_eid: str,
+    remote_states_map: dict[str, str],
+    sensor_states_map: dict[str, str],
+    ha_loaded: bool,
+    *,
+    is_new: bool = False,
+) -> tuple[str, str]:
+    reid = str(rem_eid or "").strip()
+    teid = str(temp_eid or "").strip()
+    if is_new or not reid or not teid:
+        missing = []
+        if not reid:
+            missing.append("сущность пульта")
+        if not teid:
+            missing.append("датчик температуры")
+        return "off", ("Пульт не выбран" if is_new else f"Не заполнено: {', '.join(missing)}")
+    if not ha_loaded:
+        return "warn", "HA недоступен / статус неизвестен"
+    rst = remote_states_map.get(reid)
+    if rst is None:
+        return "warn", f"Сущность пульта {reid} не найдена в HA"
+    if reid.startswith("infrared."):
+        rem_ok = rst != "unavailable"
+    else:
+        rem_ok = rst in ("on", "off")
+    if not rem_ok:
+        return "warn", f"Статус пульта HA ({reid}): {rst}"
+    tst = sensor_states_map.get(teid)
+    if tst is None:
+        return "warn", f"Датчик температуры {teid} не найден в HA"
+    if tst in ("unavailable", "unknown"):
+        return "warn", f"Статус датчика HA ({teid}): {tst}"
+    return "on", f"Пульт ({rst}) и датчик ({tst}) доступны в HA"
+
+
+def _compute_ac_dot_status(ac_obj: dict[str, Any] | None, *, is_new: bool = False) -> tuple[str, str]:
+    if is_new or not ac_obj:
+        return "off", "Кондиционер не выбран"
+    try:
+        modes = json.loads(str(ac_obj.get("ir_cmd_modes_json") or "{}"))
+        if not isinstance(modes, dict):
+            modes = {}
+    except Exception:
+        modes = {}
+    missing: list[str] = []
+    invalid: list[str] = []
+    for cmd_k, label, pf, bf in (
+        ("on_winter", "Обогрев", "ir_pronto_winter", "ir_b64_winter"),
+        ("on_summer", "Охлаждение", "ir_pronto_summer", "ir_b64_summer"),
+        ("off", "Выключение", "ir_pronto_off", "ir_b64_off"),
+    ):
+        pronto = str(ac_obj.get(pf) or "").strip()
+        b64 = str(ac_obj.get(bf) or "").strip()
+        m = str(modes.get(cmd_k) or "").strip().lower()
+        if not m:
+            m = "manual" if (pronto or b64) else "existing"
+        if m == "manual":
+            if not pronto and not b64:
+                missing.append(label)
+            else:
+                try:
+                    if not resolve_ir_b64(pronto_hex=pronto, b64_code=b64):
+                        invalid.append(label)
+                except Exception:
+                    invalid.append(label)
+    if invalid:
+        return "warn", f"Ошибка ИК-кода: {', '.join(invalid)}"
+    if missing:
+        return "off", f"Не заданы команды: {', '.join(missing)}"
+    return "on", "Все ИК-команды (обогрев, охлаждение, выкл) готовы"
+
+
 def _render_pair_form(
     cat: dict[str, Any],
     editing_dev: dict[str, Any] | None,
@@ -853,10 +928,36 @@ def _render_pair_form(
         hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
 
     remote_states_map = cat.get("remote_states") or {}
-    cur_rem_state = str(remote_states_map.get(cur_rem_eid) or "unknown").strip().lower() if (not is_rem_new and cur_rem_eid) else "unknown"
-    cur_rem_state_cls = "on" if cur_rem_state == "on" else ("off" if cur_rem_state == "off" else "warn")
-    cur_rem_state_lbl = cur_rem_state if (not is_rem_new and cur_rem_eid) else "не выбран"
-    cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors, "saved_remotes": remotes_map, "saved_acs": acs_map, "remote_states": remote_states_map}, ensure_ascii=False))
+    sensor_states_map = cat.get("sensor_states") or {}
+    ha_loaded = bool(remote_states_map or sensor_states_map or remotes or sensors)
+    for r_item in remotes_map.values():
+        d_cls, d_lbl = _compute_remote_dot_status(
+            str(r_item.get("remote_entity") or ""),
+            str(r_item.get("temperature_sensor") or ""),
+            remote_states_map,
+            sensor_states_map,
+            ha_loaded,
+            is_new=False,
+        )
+        r_item["_dot_cls"] = d_cls
+        r_item["_dot_title"] = d_lbl
+    for a_item in acs_map.values():
+        a_cls, a_lbl = _compute_ac_dot_status(a_item, is_new=False)
+        a_item["_dot_cls"] = a_cls
+        a_item["_dot_title"] = a_lbl
+    cur_rem_state_cls, cur_rem_state_lbl = _compute_remote_dot_status(
+        cur_rem_eid, cur_temp_eid, remote_states_map, sensor_states_map, ha_loaded, is_new=is_rem_new
+    )
+    cur_ac_state_cls, cur_ac_state_lbl = _compute_ac_dot_status(ac_obj, is_new=is_ac_new)
+    cat_json = html.escape(json.dumps({
+        "remotes": remotes,
+        "sensors": sensors,
+        "saved_remotes": remotes_map,
+        "saved_acs": acs_map,
+        "remote_states": remote_states_map,
+        "sensor_states": sensor_states_map,
+        "ha_loaded": ha_loaded,
+    }, ensure_ascii=False))
     title = "Новая пара" if is_new else f"Пара: {_format_pair_short(editing_dev or {})}"
     val_html = _render_validation_box(validation_result) if validation_result else ""
 
@@ -903,13 +1004,14 @@ def _render_pair_form(
             <label>Пульт:</label>
             <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
               <select name="selected_remote_alias" id="sel-pair-remote" onchange="onPairRemoteSelectChange();" style="flex:1;">{rem_sel_opts}</select>
-              <span id="rem-status-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="Статус пульта HA: {html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
+              <span id="rem-status-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="{html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
             </div>
           </div>
           <div class="pair-sel-group">
             <label>Кондиционер:</label>
             <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
               <select name="selected_ac_alias" id="sel-pair-ac" onchange="onPairAcSelectChange();" style="flex:1;">{ac_sel_opts}</select>
+              <span id="ac-status-dot" class="rem-status-dot st-{html.escape(cur_ac_state_cls)}" title="{html.escape(cur_ac_state_lbl)}" aria-label="Статус кондиционера: {html.escape(cur_ac_state_lbl)}"></span>
             </div>
           </div>
         </div>
@@ -1106,7 +1208,7 @@ def render_settings_page(
               <form method="post" action="/settings?tab=control&device_id={did_q}" style="margin-top:12px;">
                 <input type="hidden" name="action" value="manual_control">
                 <input type="hidden" name="device_id" value="{did_q}">
-                <div class="grid2">
+                <div class="grid2-ctrl">
                   <label>Режим:
                     <select name="season_mode">
                       <option value="winter" {'selected' if season != 'summer' else ''}>Обогрев</option>
@@ -1328,6 +1430,7 @@ def render_settings_page(
 <style>
   body{{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}}
   .wrap{{max-width:980px;margin:0 auto;padding:16px;}}
+  .wrap.wrap-narrow{{max-width:640px;}}
   header{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;}}
   .brand{{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;}}
   .brand img{{width:28px;height:28px;border-radius:6px;}}
@@ -1347,6 +1450,7 @@ def render_settings_page(
   .pair-summary{{display:flex;flex-wrap:wrap;gap:16px;font-size:14px;}}
   h2,h3{{margin:0 0 8px 0;}}
   .grid2{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:end;}}
+  .grid2-ctrl{{display:grid;grid-template-columns:1fr 110px;gap:12px;align-items:end;}}
   .grid3{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}}
   label{{font-size:12px;font-weight:600;color:#24292f;display:flex;flex-direction:column;gap:4px;min-width:0;}}
   label.chk{{flex-direction:row;align-items:center;gap:6px;}}
@@ -1470,10 +1574,9 @@ function onPairRemoteSelectChange() {{
   const remNameInp = document.getElementById('inp-remote-name');
   box.style.display = 'block';
   const dot = document.getElementById('rem-status-dot');
-  const rStates = cat.remote_states || {{}};
   if (val === '__new__' || !saved) {{
     if (delBtn) delBtn.style.display = 'none';
-    if (dot) {{ dot.className = 'rem-status-dot st-warn'; dot.title = 'Статус пульта HA: не выбран'; }}
+    if (dot) {{ dot.className = 'rem-status-dot st-off'; dot.title = 'Пульт не выбран'; }}
     if (remEntWrap) remEntWrap.style.display = 'none';
     if (remNameInp) {{ remNameInp.value = ''; remNameInp.dataset.manual = ''; }}
     document.getElementById('inp-orig-rem-alias').value = '';
@@ -1484,11 +1587,16 @@ function onPairRemoteSelectChange() {{
     document.getElementById('sel-temp-ent').value = '';
     document.getElementById('sel-hum-ent').value = '';
   }} else {{
+    if (acDot) {{
+      const aCls = saved._dot_cls || 'off';
+      acDot.className = 'rem-status-dot st-' + aCls;
+      acDot.title = saved._dot_title || '';
+    }}
     if (delBtn) delBtn.style.display = 'inline-block';
     if (dot) {{
-      const st = (saved.remote_entity && rStates[saved.remote_entity]) ? rStates[saved.remote_entity] : 'unknown';
-      dot.className = 'rem-status-dot ' + (st === 'on' ? 'st-on' : (st === 'off' ? 'st-off' : 'st-warn'));
-      dot.title = 'Статус пульта HA: ' + st;
+      const dCls = saved._dot_cls || 'off';
+      dot.className = 'rem-status-dot st-' + dCls;
+      dot.title = saved._dot_title || '';
     }}
     const remHa = (cat.remotes || []).find(r => r.ha_device_id === (saved.ha_device_id || ''));
     const ents = (remHa && remHa.remote_entities) ? remHa.remote_entities : [];
@@ -1515,9 +1623,11 @@ function onPairAcSelectChange() {{
   const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{{}}');
   const saved = (cat.saved_acs || {{}})[val];
   box.style.display = 'block';
+  const acDot = document.getElementById('ac-status-dot');
   const pairInp = document.querySelector('input[name="orig_device_id"]');
   const curPid = pairInp ? pairInp.value : '';
   if (val === '__new__' || !saved) {{
+    if (acDot) {{ acDot.className = 'rem-status-dot st-off'; acDot.title = 'Кондиционер не выбран'; }}
     if (delBtn) delBtn.style.display = 'none';
     if (detBtn) {{
       detBtn.href = '#';
@@ -1564,11 +1674,30 @@ function onRemoteDeviceChanged() {{
     }}
     const dot = document.getElementById('rem-status-dot');
     const rStates = cat.remote_states || {{}};
+    const sStates = cat.sensor_states || {{}};
+    const haLoaded = Boolean(cat.ha_loaded);
     if (dot) {{
       const eid = rem ? (rem.default_remote_entity || '') : '';
-      const st = (eid && rStates[eid]) ? rStates[eid] : 'unknown';
-      dot.className = 'rem-status-dot ' + (st === 'on' ? 'st-on' : (st === 'off' ? 'st-off' : 'st-warn'));
-      dot.title = 'Статус пульта HA: ' + (eid ? st : 'не выбран');
+      const teid = (document.getElementById('sel-temp-ent') || {{}}).value || '';
+      if (!eid || !teid) {{
+        dot.className = 'rem-status-dot st-off';
+        dot.title = !eid ? 'Пульт не выбран' : 'Не выбран датчик температуры';
+      }} else if (!haLoaded) {{
+        dot.className = 'rem-status-dot st-warn';
+        dot.title = 'HA недоступен / статус неизвестен';
+      }} else {{
+        const rst = rStates[eid];
+        const tst = sStates[teid];
+        const remOk = eid.startsWith('infrared.') ? (rst !== undefined && rst !== 'unavailable') : (rst === 'on' || rst === 'off');
+        const sensOk = (tst !== undefined && tst !== 'unavailable' && tst !== 'unknown');
+        if (remOk && sensOk) {{
+          dot.className = 'rem-status-dot st-on';
+          dot.title = 'Пульт (' + rst + ') и датчик (' + tst + ') доступны в HA';
+        }} else {{
+          dot.className = 'rem-status-dot st-warn';
+          dot.title = !remOk ? ('Статус пульта HA: ' + (rst || 'не найден')) : ('Статус датчика HA: ' + (tst || 'не найден'));
+        }}
+      }}
     }}
   }}
   applyRoomAndDeviceFilters();
@@ -1717,7 +1846,7 @@ document.addEventListener('DOMContentLoaded', () => {{
 </script>
 </head>
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
-  <div class="wrap">
+  <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
       <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge</div>
       <nav class="tabs">{nav_html}</nav>
@@ -1739,4 +1868,4 @@ document.addEventListener('DOMContentLoaded', () => {{
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/settings_ui.py | Сохранить button, report device_id, and dead JS cleanup
+# BUILD_END: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/settings_ui.py | 640px narrow wrap for control/history, grid2-ctrl, short pair selector, 3-state remote & AC status dots

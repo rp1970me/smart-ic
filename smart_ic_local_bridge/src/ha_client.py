@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1355Z-d9f3a2e1 | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -318,6 +318,7 @@ class DeviceGateway:
                         hum_sensors.append(eid)
 
             if remotes:
+                remotes.sort(key=lambda x: (0 if x.startswith("remote.") else 1, x))
                 ir_remotes.append(
                     {
                         "ha_device_id": did,
@@ -347,7 +348,18 @@ class DeviceGateway:
             for eid, st_obj in states.items()
             if eid.startswith(("remote.", "infrared."))
         }
-        return {"ir_remotes": ir_remotes, "climate_sensors": climate_sensors, "areas": regs.get("areas", []), "remote_states": remote_states}
+        sensor_states = {
+            eid: str((st_obj or {}).get("state") or "unknown").strip().lower()
+            for eid, st_obj in states.items()
+            if eid.startswith("sensor.")
+        }
+        return {
+            "ir_remotes": ir_remotes,
+            "climate_sensors": climate_sensors,
+            "areas": regs.get("areas", []),
+            "remote_states": remote_states,
+            "sensor_states": sensor_states,
+        }
 
     def resolve_pair_entities(
         self,
@@ -462,4 +474,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261221T1355Z-d9f3a2e1 | smart_ic_local_bridge/src/ha_client.py | include remote entity states in catalog
+# BUILD_END: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/ha_client.py | prioritize remote.* over infrared.* and expose sensor_states
