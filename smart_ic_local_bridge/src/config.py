@@ -1,0 +1,54 @@
+# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/config.py
+import os
+from datetime import timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
+
+LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/smart_ic_local.db").strip() or "/data/smart_ic_local.db"
+LOCAL_LOG_DIR = os.environ.get("LOCAL_LOG_DIR", "/data/logs").strip() or "/data/logs"
+LOCAL_HTTP_HOST = os.environ.get("LOCAL_HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0"
+LOCAL_HTTP_PORT = int(os.environ.get("LOCAL_HTTP_PORT", "8098"))
+CRON_INTERVAL_SEC = max(30, int(os.environ.get("CRON_INTERVAL_SEC", "300")))
+SETTINGS_PIN = os.environ.get("SETTINGS_PIN", "").strip()
+
+TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
+TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
+TELEMETRY_HEARTBEAT_SEC = int(os.environ.get("TELEMETRY_HEARTBEAT_SEC", "300"))
+TELEMETRY_TEMP_DEADBAND_C = float(os.environ.get("TELEMETRY_TEMP_DEADBAND_C", "0.2"))
+TELEMETRY_HUM_DEADBAND_PCT = float(os.environ.get("TELEMETRY_HUM_DEADBAND_PCT", "3.0"))
+
+TZ_NAME = os.environ.get("TZ_NAME", "Europe/Podgorica").strip() or "Europe/Podgorica"
+SUPPORTED_TIMEZONES = (
+    "Europe/Podgorica",
+    "Europe/Belgrade",
+    "Europe/Moscow",
+    "Europe/Berlin",
+    "Europe/London",
+    "UTC",
+)
+
+
+def resolve_timezone(tz_name: str = "") -> tzinfo:
+    name = str(tz_name or TZ_NAME).strip() or "Europe/Podgorica"
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
+        return timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "1"))))
+
+
+TZ = resolve_timezone(TZ_NAME)
+
+TEMP_MIN_C = 16.0
+TEMP_MAX_C = 30.0
+TEMP_STEP_C = 0.5
+DEFAULT_TARGET_TEMP_C = 24.0
+TEMP_OFFSET_MIN_C = -10.0
+TEMP_OFFSET_MAX_C = 10.0
+HYSTERESIS_MIN_C = 0.1
+HYSTERESIS_MAX_C = 5.0
+
+SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
+SETTINGS_TOKEN_TTL_SEC = 31536000
+# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/config.py | local HAOS configuration for Smart-IC Local Bridge

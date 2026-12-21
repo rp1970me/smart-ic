@@ -1,0 +1,29 @@
+# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/config.yaml
+name: "Smart-IC Local Bridge"
+version: "2.0.0"
+slug: "smart_ic_local_bridge"
+description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
+arch:
+  - aarch64
+  - amd64
+  - armv7
+startup: services
+boot: auto
+init: false
+homeassistant_api: true
+ingress: true
+ingress_port: 8098
+panel_icon: mdi:air-conditioner
+ports:
+  8098/tcp: 8098
+options:
+  settings_pin: "1234"
+  tz_name: "Europe/Podgorica"
+  cron_interval_sec: 300
+  debug: false
+schema:
+  settings_pin: str
+  tz_name: str
+  cron_interval_sec: int(30,3600)
+  debug: bool
+# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/config.yaml | HAOS add-on manifest for Smart-IC Local Bridge on port 8098

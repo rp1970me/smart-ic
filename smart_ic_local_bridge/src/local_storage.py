@@ -1,0 +1,996 @@
+# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/local_storage.py
+import json
+import math
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta, timezone, tzinfo
+from pathlib import Path
+from typing import Any
+
+from config import (
+    DEBUG_MODE,
+    DEFAULT_TARGET_TEMP_C,
+    LOCAL_DB_PATH,
+    LOCAL_LOG_DIR,
+    TELEMETRY_HEARTBEAT_SEC,
+    TELEMETRY_HUM_DEADBAND_PCT,
+    TELEMETRY_MIN_WRITE_SEC,
+    TELEMETRY_TEMP_DEADBAND_C,
+    TELEMETRY_TTL_DAYS,
+    TZ_NAME,
+    resolve_timezone,
+)
+from utils import normalize_hhmm, normalize_target_temp, parse_hhmm_tuple, parse_temp_offset, parse_utc_dt, safe_float, safe_int
+
+_LOG_LOCK = threading.Lock()
+_DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_iso(dt: datetime | None = None) -> str:
+    d = dt or _utc_now()
+    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _log_file_path() -> Path:
+    return Path(LOCAL_LOG_DIR) / "smart_ic.jsonl"
+
+
+def append_log(event: str, data: dict[str, Any] | None = None, level: str = "info") -> None:
+    lvl = str(level or "info").lower()
+    if lvl == "debug" and not DEBUG_MODE:
+        return
+    entry = {
+        "ts": _utc_iso(),
+        "level": lvl,
+        "event": str(event or "log"),
+        "data": data if isinstance(data, dict) else {},
+    }
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    fp = _log_file_path()
+    with _LOG_LOCK:
+        try:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            if fp.exists() and fp.stat().st_size > _DEFAULT_LOG_MAX_BYTES:
+                bak = fp.with_suffix(".jsonl.1")
+                if bak.exists():
+                    bak.unlink(missing_ok=True)
+                fp.replace(bak)
+            with fp.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+        except OSError:
+            pass
+
+
+def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
+    fp = _log_file_path()
+    if not fp.exists():
+        return []
+    n = max(1, min(5000, int(tail)))
+    with _LOG_LOCK:
+        try:
+            lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return []
+    out: list[dict[str, Any]] = []
+    for raw in lines[-n:]:
+        s = raw.strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def read_raw_log_text() -> str:
+    fp = _log_file_path()
+    if not fp.exists():
+        return ""
+    with _LOG_LOCK:
+        try:
+            return fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+
+def default_ic_regulation_rule(device_id: str, device_name: str = "") -> dict[str, Any]:
+    return {
+        "device_id": str(device_id or "").strip(),
+        "device_name": str(device_name or device_id or "").strip(),
+        "profile_id": "custom",
+        "auto_enabled": True,
+        "predictive_enabled": True,
+        "hysteresis_c": 1.0,
+        "overshoot_margin_c": 2.0,
+        "temp_offset_c": 0.0,
+        "temp_offset_winter_c": 0.0,
+        "temp_offset_summer_c": 0.0,
+        "window_start": "22:00",
+        "window_end": "10:00",
+        "min_hold_minutes": 15,
+        "startup_delay_minutes": 5,
+        "max_on_minutes": 90,
+        "max_off_minutes": 0,
+        "plateau_check_minutes": 45,
+        "plateau_slope_c_h": 0.08,
+        "plateau_rest_minutes": 35,
+        "ols_window_minutes": 30,
+        "look_ahead_minutes": 15,
+        "min_r2": 0.55,
+        "min_slope_c_h": 0.15,
+        "min_points": 5,
+        "smooth_points": 3,
+        "gradient_check_min_delta_c": 0.1,
+        "max_retry_count": 3,
+    }
+
+
+def resolve_seasonal_temp_offset(rule: dict[str, Any] | None, season_mode: str) -> float:
+    r = rule if isinstance(rule, dict) else {}
+    season = "summer" if str(season_mode or "").strip().lower() in ("summer", "cool") else "winter"
+    key = "temp_offset_summer_c" if season == "summer" else "temp_offset_winter_c"
+    raw = r.get(key)
+    if raw is not None and not isinstance(raw, bool):
+        val = safe_float(raw, float("nan"))
+        if math.isfinite(val):
+            return parse_temp_offset(val, 0.0)
+    return parse_temp_offset(r.get("temp_offset_c"), 0.0)
+
+
+def compute_window_status(
+    rule: dict[str, Any] | None,
+    now_local: datetime,
+    ctrl: dict[str, Any] | None = None,
+    now_utc: datetime | None = None,
+) -> tuple[bool, bool]:
+    """Returns (in_window, clear_override)."""
+    r = rule if isinstance(rule, dict) else {}
+    c = ctrl if isinstance(ctrl, dict) else {}
+    utc_ref = now_utc or now_local.astimezone(timezone.utc)
+
+    ov_mode = str(c.get("window_override_mode") or "").strip().lower()
+    ov_until = parse_utc_dt(c.get("window_override_until"))
+    if ov_mode in ("force_in", "force_out"):
+        if ov_until is None or utc_ref < ov_until:
+            return (ov_mode == "force_in"), False
+        clear_ov = True
+    else:
+        clear_ov = False
+
+    ws = parse_hhmm_tuple(r.get("window_start"))
+    we = parse_hhmm_tuple(r.get("window_end"))
+    if ws is None or we is None:
+        return True, clear_ov
+    start_min = ws[0] * 60 + ws[1]
+    end_min = we[0] * 60 + we[1]
+    if start_min == end_min:
+        return True, clear_ov
+    now_min = now_local.hour * 60 + now_local.minute
+    if start_min < end_min:
+        return (start_min <= now_min < end_min), clear_ov
+    return (now_min >= start_min or now_min < end_min), clear_ov
+
+
+def _parse_json_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                return obj
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
+    return {}
+
+
+def device_row_to_ui_dict(row: dict[str, Any]) -> dict[str, Any]:
+    d = dict(row or {})
+    d["entity_mapping"] = _parse_json_dict(d.get("entity_mapping_json"))
+    d["ir_tested"] = _parse_json_dict(d.get("ir_tested_json"))
+    d["assumed_is_on"] = bool(d.get("assumed_is_on", False))
+    d["vacation_mode"] = bool(d.get("vacation_mode", False))
+    d["target_temp_c"] = normalize_target_temp(d.get("target_temp_c"), DEFAULT_TARGET_TEMP_C)
+    temp = d.get("temperature_c")
+    d["temperature_c"] = round(float(temp), 2) if temp is not None and math.isfinite(float(temp)) else None
+    hum = d.get("humidity_pct")
+    d["humidity_pct"] = round(float(hum), 1) if hum is not None and math.isfinite(float(hum)) else None
+    return d
+
+
+def _parse_ndjson_or_json_rows(raw_text: str) -> list[dict[str, Any]]:
+    text = str(raw_text or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            arr = json.loads(text)
+            if isinstance(arr, list):
+                return [x for x in arr if isinstance(x, dict)]
+        except json.JSONDecodeError:
+            pass
+    rows: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                if isinstance(obj.get("rows"), list):
+                    rows.extend([x for x in obj["rows"] if isinstance(x, dict)])
+                else:
+                    rows.append(obj)
+        except json.JSONDecodeError:
+            continue
+    return rows
+
+
+class StateStore:
+    def __init__(self, db_path: str = LOCAL_DB_PATH) -> None:
+        self.db_path = str(db_path or LOCAL_DB_PATH)
+        self._lock = threading.RLock()
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15.0)
+        self._conn.row_factory = sqlite3.Row
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.execute("PRAGMA busy_timeout=5000;")
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS local_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ic_devices (
+                    device_id TEXT PRIMARY KEY,
+                    device_name TEXT NOT NULL,
+                    remote_ha_device_id TEXT NOT NULL DEFAULT '',
+                    remote_ha_device_name TEXT NOT NULL DEFAULT '',
+                    sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                    sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                    entity_mapping_json TEXT NOT NULL DEFAULT '{}',
+                    ir_mode TEXT NOT NULL DEFAULT 'learn',
+                    ir_device_name TEXT NOT NULL DEFAULT '',
+                    ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                    ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                    ir_pronto_off TEXT NOT NULL DEFAULT '',
+                    ir_b64_winter TEXT NOT NULL DEFAULT '',
+                    ir_b64_summer TEXT NOT NULL DEFAULT '',
+                    ir_b64_off TEXT NOT NULL DEFAULT '',
+                    ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                    cloud_ir_hub_id TEXT NOT NULL DEFAULT '',
+                    cloud_sensor_id TEXT NOT NULL DEFAULT '',
+                    assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                    season_mode TEXT NOT NULL DEFAULT 'winter',
+                    target_temp_c REAL NOT NULL DEFAULT 24.0,
+                    vacation_mode INTEGER NOT NULL DEFAULT 0,
+                    temperature_c REAL,
+                    humidity_pct REAL,
+                    last_command_at TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ic_room_profiles (
+                    profile_id TEXT PRIMARY KEY,
+                    profile_name TEXT NOT NULL,
+                    params_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ic_regulation_rules (
+                    device_id TEXT PRIMARY KEY,
+                    device_name TEXT NOT NULL DEFAULT '',
+                    profile_id TEXT NOT NULL DEFAULT 'custom',
+                    auto_enabled INTEGER NOT NULL DEFAULT 1,
+                    predictive_enabled INTEGER NOT NULL DEFAULT 1,
+                    hysteresis_c REAL NOT NULL DEFAULT 1.0,
+                    overshoot_margin_c REAL NOT NULL DEFAULT 2.0,
+                    temp_offset_c REAL NOT NULL DEFAULT 0.0,
+                    temp_offset_winter_c REAL NOT NULL DEFAULT 0.0,
+                    temp_offset_summer_c REAL NOT NULL DEFAULT 0.0,
+                    window_start TEXT NOT NULL DEFAULT '22:00',
+                    window_end TEXT NOT NULL DEFAULT '10:00',
+                    min_hold_minutes INTEGER NOT NULL DEFAULT 15,
+                    startup_delay_minutes INTEGER NOT NULL DEFAULT 5,
+                    max_on_minutes INTEGER NOT NULL DEFAULT 90,
+                    max_off_minutes INTEGER NOT NULL DEFAULT 0,
+                    plateau_check_minutes INTEGER NOT NULL DEFAULT 45,
+                    plateau_slope_c_h REAL NOT NULL DEFAULT 0.08,
+                    plateau_rest_minutes INTEGER NOT NULL DEFAULT 35,
+                    ols_window_minutes INTEGER NOT NULL DEFAULT 30,
+                    look_ahead_minutes INTEGER NOT NULL DEFAULT 15,
+                    min_r2 REAL NOT NULL DEFAULT 0.55,
+                    min_slope_c_h REAL NOT NULL DEFAULT 0.15,
+                    min_points INTEGER NOT NULL DEFAULT 5,
+                    smooth_points INTEGER NOT NULL DEFAULT 3,
+                    gradient_check_min_delta_c REAL NOT NULL DEFAULT 0.1,
+                    max_retry_count INTEGER NOT NULL DEFAULT 3,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ic_control_state (
+                    device_id TEXT PRIMARY KEY,
+                    fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF',
+                    hold_until TEXT,
+                    hold_started_at TEXT,
+                    hold_start_temp_c REAL,
+                    retry_count INTEGER NOT NULL DEFAULT 0,
+                    command_mismatch INTEGER NOT NULL DEFAULT 0,
+                    window_reset_at TEXT,
+                    window_override_mode TEXT,
+                    window_override_until TEXT,
+                    last_slope_c_h REAL,
+                    last_r2 REAL,
+                    last_predicted_temp_c REAL,
+                    last_reason TEXT NOT NULL DEFAULT '',
+                    pending_window_off INTEGER NOT NULL DEFAULT 0,
+                    remote_unavailable_since TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ic_telemetry_points (
+                    device_id TEXT NOT NULL,
+                    ts TEXT NOT NULL,
+                    device_name TEXT NOT NULL DEFAULT '',
+                    raw_temp_c REAL,
+                    temperature_c REAL,
+                    humidity_pct REAL,
+                    assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                    fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF',
+                    season_mode TEXT NOT NULL DEFAULT 'winter',
+                    slope_c_h REAL,
+                    status TEXT NOT NULL DEFAULT 'ok',
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY (device_id, ts)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_ic_telemetry_expires
+                    ON ic_telemetry_points(expires_at);
+                """
+            )
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except sqlite3.Error:
+                pass
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                pass
+
+    def health_check(self) -> bool:
+        with self._lock:
+            try:
+                row = self._conn.execute("SELECT 1").fetchone()
+                return row is not None and int(row[0]) == 1
+            except sqlite3.Error:
+                return False
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT value FROM local_settings WHERE key = ?",
+                (str(key),),
+            ).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        now_iso = _utc_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO local_settings(key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (str(key), str(value), now_iso),
+            )
+            self._conn.commit()
+
+    def get_active_tz_name(self) -> str:
+        return self.get_setting("tz_name", TZ_NAME) or TZ_NAME
+
+    def get_active_tz(self) -> tzinfo:
+        return resolve_timezone(self.get_active_tz_name())
+
+    def is_empty_setup(self) -> bool:
+        with self._lock:
+            dev_cnt = int(self._conn.execute("SELECT COUNT(*) FROM ic_devices").fetchone()[0])
+            return dev_cnt == 0
+
+    def list_device_states(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM ic_devices ORDER BY device_name, device_id").fetchall()
+            return [dict(r) for r in rows]
+
+    def get_device_state(self, device_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ic_devices WHERE device_id = ?",
+                (str(device_id or "").strip(),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_device(self, data: dict[str, Any]) -> None:
+        dev_id = str(data.get("device_id") or "").strip()
+        if not dev_id:
+            raise ValueError("device_id is required")
+        existing = self.get_device_state(dev_id) or {}
+        now_iso = _utc_iso()
+        entity_mapping = data.get("entity_mapping")
+        if isinstance(entity_mapping, dict):
+            em_json = json.dumps(entity_mapping, ensure_ascii=False)
+        else:
+            em_json = str(data.get("entity_mapping_json") or existing.get("entity_mapping_json") or "{}")
+        ir_tested = data.get("ir_tested")
+        if isinstance(ir_tested, dict):
+            it_json = json.dumps(ir_tested, ensure_ascii=False)
+        else:
+            it_json = str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
+
+        season_raw = str(data.get("season_mode") or existing.get("season_mode") or "winter").strip().lower()
+        season = "summer" if season_raw in ("summer", "cool") else "winter"
+        ir_mode_raw = str(data.get("ir_mode") or existing.get("ir_mode") or "learn").strip().lower()
+        ir_mode = ir_mode_raw if ir_mode_raw in ("learn", "existing", "file") else "learn"
+
+        temp_val = data["temperature_c"] if "temperature_c" in data else existing.get("temperature_c")
+        if temp_val is not None and not math.isfinite(safe_float(temp_val, float("nan"))):
+            temp_val = None
+        hum_val = data["humidity_pct"] if "humidity_pct" in data else existing.get("humidity_pct")
+        if hum_val is not None and not math.isfinite(safe_float(hum_val, float("nan"))):
+            hum_val = None
+
+        params = (
+            dev_id,
+            str(data.get("device_name") or existing.get("device_name") or dev_id).strip(),
+            str(data.get("remote_ha_device_id", existing.get("remote_ha_device_id", "")) or "").strip(),
+            str(data.get("remote_ha_device_name", existing.get("remote_ha_device_name", "")) or "").strip(),
+            str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip(),
+            str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip(),
+            em_json,
+            ir_mode,
+            str(data.get("ir_device_name", existing.get("ir_device_name", "")) or "").strip(),
+            str(data.get("ir_pronto_winter", existing.get("ir_pronto_winter", "")) or "").strip(),
+            str(data.get("ir_pronto_summer", existing.get("ir_pronto_summer", "")) or "").strip(),
+            str(data.get("ir_pronto_off", existing.get("ir_pronto_off", "")) or "").strip(),
+            str(data.get("ir_b64_winter", existing.get("ir_b64_winter", "")) or "").strip(),
+            str(data.get("ir_b64_summer", existing.get("ir_b64_summer", "")) or "").strip(),
+            str(data.get("ir_b64_off", existing.get("ir_b64_off", "")) or "").strip(),
+            it_json,
+            str(data.get("cloud_ir_hub_id", existing.get("cloud_ir_hub_id", "")) or "").strip(),
+            str(data.get("cloud_sensor_id", existing.get("cloud_sensor_id", "")) or "").strip(),
+            1 if bool(data.get("assumed_is_on", existing.get("assumed_is_on", False))) else 0,
+            season,
+            normalize_target_temp(data.get("target_temp_c", existing.get("target_temp_c")), DEFAULT_TARGET_TEMP_C),
+            1 if bool(data.get("vacation_mode", existing.get("vacation_mode", False))) else 0,
+            float(temp_val) if temp_val is not None else None,
+            float(hum_val) if hum_val is not None else None,
+            data.get("last_command_at", existing.get("last_command_at")),
+            now_iso,
+        )
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ic_devices (
+                    device_id, device_name, remote_ha_device_id, remote_ha_device_name,
+                    sensor_ha_device_id, sensor_ha_device_name, entity_mapping_json,
+                    ir_mode, ir_device_name, ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
+                    ir_b64_winter, ir_b64_summer, ir_b64_off, ir_tested_json,
+                    cloud_ir_hub_id, cloud_sensor_id, assumed_is_on, season_mode,
+                    target_temp_c, vacation_mode, temperature_c, humidity_pct,
+                    last_command_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    device_name=excluded.device_name,
+                    remote_ha_device_id=excluded.remote_ha_device_id,
+                    remote_ha_device_name=excluded.remote_ha_device_name,
+                    sensor_ha_device_id=excluded.sensor_ha_device_id,
+                    sensor_ha_device_name=excluded.sensor_ha_device_name,
+                    entity_mapping_json=excluded.entity_mapping_json,
+                    ir_mode=excluded.ir_mode,
+                    ir_device_name=excluded.ir_device_name,
+                    ir_pronto_winter=excluded.ir_pronto_winter,
+                    ir_pronto_summer=excluded.ir_pronto_summer,
+                    ir_pronto_off=excluded.ir_pronto_off,
+                    ir_b64_winter=excluded.ir_b64_winter,
+                    ir_b64_summer=excluded.ir_b64_summer,
+                    ir_b64_off=excluded.ir_b64_off,
+                    ir_tested_json=excluded.ir_tested_json,
+                    cloud_ir_hub_id=excluded.cloud_ir_hub_id,
+                    cloud_sensor_id=excluded.cloud_sensor_id,
+                    assumed_is_on=excluded.assumed_is_on,
+                    season_mode=excluded.season_mode,
+                    target_temp_c=excluded.target_temp_c,
+                    vacation_mode=excluded.vacation_mode,
+                    temperature_c=excluded.temperature_c,
+                    humidity_pct=excluded.humidity_pct,
+                    last_command_at=excluded.last_command_at,
+                    updated_at=excluded.updated_at
+                """,
+                params,
+            )
+            self._conn.commit()
+
+    def update_device_power(self, device_id: str, assumed_is_on: bool, mark_command: bool = True) -> None:
+        now_iso = _utc_iso()
+        with self._lock:
+            if mark_command:
+                self._conn.execute(
+                    "UPDATE ic_devices SET assumed_is_on=?, last_command_at=?, updated_at=? WHERE device_id=?",
+                    (1 if assumed_is_on else 0, now_iso, now_iso, str(device_id)),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE ic_devices SET assumed_is_on=?, updated_at=? WHERE device_id=?",
+                    (1 if assumed_is_on else 0, now_iso, str(device_id)),
+                )
+            self._conn.commit()
+
+    def update_device_readings(self, device_id: str, temp_c: float | None, hum_pct: float | None) -> None:
+        now_iso = _utc_iso()
+        t_val = float(temp_c) if temp_c is not None and math.isfinite(float(temp_c)) else None
+        h_val = float(hum_pct) if hum_pct is not None and math.isfinite(float(hum_pct)) else None
+        with self._lock:
+            self._conn.execute(
+                "UPDATE ic_devices SET temperature_c=?, humidity_pct=?, updated_at=? WHERE device_id=?",
+                (t_val, h_val, now_iso, str(device_id)),
+            )
+            self._conn.commit()
+
+    def delete_device(self, device_id: str) -> None:
+        did = str(device_id or "").strip()
+        with self._lock:
+            self._conn.execute("DELETE FROM ic_devices WHERE device_id=?", (did,))
+            self._conn.execute("DELETE FROM ic_regulation_rules WHERE device_id=?", (did,))
+            self._conn.execute("DELETE FROM ic_control_state WHERE device_id=?", (did,))
+            self._conn.commit()
+
+    def list_room_profiles(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM ic_room_profiles ORDER BY profile_name, profile_id").fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                d["params"] = _parse_json_dict(d.get("params_json"))
+                out.append(d)
+            return out
+
+    def upsert_room_profile(self, profile_id: str, profile_name: str, params: dict[str, Any]) -> None:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            raise ValueError("profile_id is required")
+        now_iso = _utc_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ic_room_profiles(profile_id, profile_name, params_json, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(profile_id) DO UPDATE SET
+                    profile_name=excluded.profile_name,
+                    params_json=excluded.params_json,
+                    updated_at=excluded.updated_at
+                """,
+                (pid, str(profile_name or pid).strip(), json.dumps(params or {}, ensure_ascii=False), now_iso),
+            )
+            self._conn.commit()
+
+    def delete_room_profile(self, profile_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM ic_room_profiles WHERE profile_id=?", (str(profile_id),))
+            self._conn.commit()
+
+    def get_regulation_rule(self, device_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ic_regulation_rules WHERE device_id = ?",
+                (str(device_id or "").strip(),),
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["auto_enabled"] = bool(d.get("auto_enabled", 1))
+            d["predictive_enabled"] = bool(d.get("predictive_enabled", 1))
+            return d
+
+    def upsert_regulation_rule(self, rule: dict[str, Any]) -> None:
+        did = str(rule.get("device_id") or "").strip()
+        if not did:
+            raise ValueError("device_id is required")
+        base = default_ic_regulation_rule(did, str(rule.get("device_name") or did))
+        merged = {**base, **{k: v for k, v in rule.items() if v is not None}}
+        now_iso = _utc_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ic_regulation_rules (
+                    device_id, device_name, profile_id, auto_enabled, predictive_enabled,
+                    hysteresis_c, overshoot_margin_c, temp_offset_c, temp_offset_winter_c,
+                    temp_offset_summer_c, window_start, window_end, min_hold_minutes,
+                    startup_delay_minutes, max_on_minutes, max_off_minutes, plateau_check_minutes,
+                    plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes, look_ahead_minutes,
+                    min_r2, min_slope_c_h, min_points, smooth_points, gradient_check_min_delta_c,
+                    max_retry_count, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    device_name=excluded.device_name,
+                    profile_id=excluded.profile_id,
+                    auto_enabled=excluded.auto_enabled,
+                    predictive_enabled=excluded.predictive_enabled,
+                    hysteresis_c=excluded.hysteresis_c,
+                    overshoot_margin_c=excluded.overshoot_margin_c,
+                    temp_offset_c=excluded.temp_offset_c,
+                    temp_offset_winter_c=excluded.temp_offset_winter_c,
+                    temp_offset_summer_c=excluded.temp_offset_summer_c,
+                    window_start=excluded.window_start,
+                    window_end=excluded.window_end,
+                    min_hold_minutes=excluded.min_hold_minutes,
+                    startup_delay_minutes=excluded.startup_delay_minutes,
+                    max_on_minutes=excluded.max_on_minutes,
+                    max_off_minutes=excluded.max_off_minutes,
+                    plateau_check_minutes=excluded.plateau_check_minutes,
+                    plateau_slope_c_h=excluded.plateau_slope_c_h,
+                    plateau_rest_minutes=excluded.plateau_rest_minutes,
+                    ols_window_minutes=excluded.ols_window_minutes,
+                    look_ahead_minutes=excluded.look_ahead_minutes,
+                    min_r2=excluded.min_r2,
+                    min_slope_c_h=excluded.min_slope_c_h,
+                    min_points=excluded.min_points,
+                    smooth_points=excluded.smooth_points,
+                    gradient_check_min_delta_c=excluded.gradient_check_min_delta_c,
+                    max_retry_count=excluded.max_retry_count,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    did,
+                    str(merged["device_name"]),
+                    str(merged["profile_id"] or "custom"),
+                    1 if bool(merged["auto_enabled"]) else 0,
+                    1 if bool(merged["predictive_enabled"]) else 0,
+                    safe_float(merged["hysteresis_c"], 1.0),
+                    safe_float(merged["overshoot_margin_c"], 2.0),
+                    parse_temp_offset(merged["temp_offset_c"], 0.0),
+                    parse_temp_offset(merged["temp_offset_winter_c"], 0.0),
+                    parse_temp_offset(merged["temp_offset_summer_c"], 0.0),
+                    normalize_hhmm(merged["window_start"]) or "22:00",
+                    normalize_hhmm(merged["window_end"]) or "10:00",
+                    max(1, safe_int(merged["min_hold_minutes"], 15)),
+                    max(0, safe_int(merged["startup_delay_minutes"], 5)),
+                    max(0, safe_int(merged["max_on_minutes"], 90)),
+                    max(0, safe_int(merged["max_off_minutes"], 0)),
+                    max(0, safe_int(merged["plateau_check_minutes"], 45)),
+                    max(0.0, safe_float(merged["plateau_slope_c_h"], 0.08)),
+                    max(1, safe_int(merged["plateau_rest_minutes"], 35)),
+                    max(10, safe_int(merged["ols_window_minutes"], 30)),
+                    max(0, safe_int(merged["look_ahead_minutes"], 15)),
+                    min(1.0, max(0.0, safe_float(merged["min_r2"], 0.55))),
+                    max(0.0, safe_float(merged["min_slope_c_h"], 0.15)),
+                    max(3, safe_int(merged["min_points"], 5)),
+                    max(1, safe_int(merged["smooth_points"], 3)),
+                    max(0.0, safe_float(merged["gradient_check_min_delta_c"], 0.1)),
+                    max(0, safe_int(merged["max_retry_count"], 3)),
+                    now_iso,
+                ),
+            )
+            self._conn.commit()
+
+    def get_control_state(self, device_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ic_control_state WHERE device_id = ?",
+                (str(device_id or "").strip(),),
+            ).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["command_mismatch"] = bool(d.get("command_mismatch", 0))
+            d["pending_window_off"] = bool(d.get("pending_window_off", 0))
+            return d
+
+    def upsert_control_state(self, device_id: str, ctrl: dict[str, Any]) -> None:
+        did = str(device_id or "").strip()
+        now_iso = _utc_iso()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ic_control_state (
+                    device_id, fsm_state, hold_until, hold_started_at, hold_start_temp_c,
+                    retry_count, command_mismatch, window_reset_at, window_override_mode,
+                    window_override_until, last_slope_c_h, last_r2, last_predicted_temp_c,
+                    last_reason, pending_window_off, remote_unavailable_since, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(device_id) DO UPDATE SET
+                    fsm_state=excluded.fsm_state,
+                    hold_until=excluded.hold_until,
+                    hold_started_at=excluded.hold_started_at,
+                    hold_start_temp_c=excluded.hold_start_temp_c,
+                    retry_count=excluded.retry_count,
+                    command_mismatch=excluded.command_mismatch,
+                    window_reset_at=excluded.window_reset_at,
+                    window_override_mode=excluded.window_override_mode,
+                    window_override_until=excluded.window_override_until,
+                    last_slope_c_h=excluded.last_slope_c_h,
+                    last_r2=excluded.last_r2,
+                    last_predicted_temp_c=excluded.last_predicted_temp_c,
+                    last_reason=excluded.last_reason,
+                    pending_window_off=excluded.pending_window_off,
+                    remote_unavailable_since=excluded.remote_unavailable_since,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    did,
+                    str(ctrl.get("fsm_state") or "IDLE_OFF"),
+                    ctrl.get("hold_until"),
+                    ctrl.get("hold_started_at"),
+                    ctrl.get("hold_start_temp_c"),
+                    max(0, safe_int(ctrl.get("retry_count"), 0)),
+                    1 if bool(ctrl.get("command_mismatch", False)) else 0,
+                    ctrl.get("window_reset_at"),
+                    ctrl.get("window_override_mode"),
+                    ctrl.get("window_override_until"),
+                    ctrl.get("last_slope_c_h"),
+                    ctrl.get("last_r2"),
+                    ctrl.get("last_predicted_temp_c"),
+                    str(ctrl.get("last_reason") or ""),
+                    1 if bool(ctrl.get("pending_window_off", False)) else 0,
+                    ctrl.get("remote_unavailable_since"),
+                    now_iso,
+                ),
+            )
+            self._conn.commit()
+
+    def write_telemetry_point_if_needed(
+        self,
+        *,
+        device_id: str,
+        device_name: str,
+        raw_temp_c: float | None,
+        t_eff: float | None,
+        humidity_pct: float | None,
+        assumed_is_on: bool,
+        fsm_state: str,
+        season_mode: str,
+        slope_c_h: float | None,
+        status: str = "ok",
+        now_utc: datetime | None = None,
+    ) -> bool:
+        now_dt = now_utc or _utc_now()
+        with self._lock:
+            last = self._conn.execute(
+                "SELECT * FROM ic_telemetry_points WHERE device_id=? ORDER BY ts DESC LIMIT 1",
+                (device_id,),
+            ).fetchone()
+            should_write = last is None
+            if last is not None:
+                last_dt = parse_utc_dt(last["ts"])
+                elapsed = (now_dt - last_dt).total_seconds() if last_dt else 999999.0
+                if elapsed < TELEMETRY_MIN_WRITE_SEC:
+                    return False
+                if elapsed >= TELEMETRY_HEARTBEAT_SEC:
+                    should_write = True
+                elif bool(last["assumed_is_on"]) != bool(assumed_is_on) or str(last["fsm_state"]) != str(fsm_state):
+                    should_write = True
+                elif str(last["status"]) != str(status):
+                    should_write = True
+                elif t_eff is not None and last["temperature_c"] is not None:
+                    if abs(float(t_eff) - float(last["temperature_c"])) >= TELEMETRY_TEMP_DEADBAND_C:
+                        should_write = True
+                elif humidity_pct is not None and last["humidity_pct"] is not None:
+                    if abs(float(humidity_pct) - float(last["humidity_pct"])) >= TELEMETRY_HUM_DEADBAND_PCT:
+                        should_write = True
+
+            if not should_write:
+                return False
+
+            exp_ts = int(now_dt.timestamp()) + max(1, TELEMETRY_TTL_DAYS) * 86400
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO ic_telemetry_points (
+                    device_id, ts, device_name, raw_temp_c, temperature_c,
+                    humidity_pct, assumed_is_on, fsm_state, season_mode,
+                    slope_c_h, status, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    device_id,
+                    _utc_iso(now_dt),
+                    device_name,
+                    float(raw_temp_c) if raw_temp_c is not None and math.isfinite(float(raw_temp_c)) else None,
+                    float(t_eff) if t_eff is not None and math.isfinite(float(t_eff)) else None,
+                    float(humidity_pct) if humidity_pct is not None and math.isfinite(float(humidity_pct)) else None,
+                    1 if assumed_is_on else 0,
+                    str(fsm_state),
+                    str(season_mode),
+                    float(slope_c_h) if slope_c_h is not None and math.isfinite(float(slope_c_h)) else None,
+                    str(status),
+                    exp_ts,
+                ),
+            )
+            self._conn.execute("DELETE FROM ic_telemetry_points WHERE expires_at < ?", (int(time.time()),))
+            self._conn.commit()
+            return True
+
+    def load_recent_temp_points(
+        self,
+        device_id: str,
+        window_minutes: int,
+        *,
+        min_ts: str | None = None,
+        now_utc: datetime | None = None,
+    ) -> list[tuple[datetime, float]]:
+        now_dt = now_utc or _utc_now()
+        cutoff_dt = now_dt - timedelta(minutes=max(5, int(window_minutes)))
+        min_dt = parse_utc_dt(min_ts)
+        if min_dt is not None and min_dt > cutoff_dt:
+            cutoff_dt = min_dt
+        cutoff_iso = _utc_iso(cutoff_dt)
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT ts, temperature_c FROM ic_telemetry_points
+                WHERE device_id = ? AND ts >= ? AND temperature_c IS NOT NULL
+                ORDER BY ts ASC
+                """,
+                (device_id, cutoff_iso),
+            ).fetchall()
+        pts: list[tuple[datetime, float]] = []
+        for r in rows:
+            dt = parse_utc_dt(r["ts"])
+            val = safe_float(r["temperature_c"], float("nan"))
+            if dt is not None and math.isfinite(val):
+                pts.append((dt, val))
+        return pts
+
+    def query_telemetry_history(
+        self,
+        device_id: str,
+        hours: int = 24,
+        now_utc: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        now_dt = now_utc or _utc_now()
+        cutoff_iso = _utc_iso(now_dt - timedelta(hours=max(1, int(hours))))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM ic_telemetry_points
+                WHERE device_id = ? AND ts >= ?
+                ORDER BY ts ASC
+                """,
+                (device_id, cutoff_iso),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                d["assumed_is_on"] = bool(d.get("assumed_is_on", 0))
+                out.append(d)
+            return out
+
+    def import_cloud_dump(self, files_map: dict[str, str]) -> dict[str, int]:
+        """Import NDJSON/JSON dump files produced by dump-state.ps1 without hardcoded rooms."""
+        counts = {"profiles": 0, "devices": 0, "rules": 0, "control_states": 0, "telemetry_points": 0}
+        buckets: dict[str, list[dict[str, Any]]] = {
+            "profiles": [],
+            "devices": [],
+            "rules": [],
+            "control": [],
+            "telemetry": [],
+        }
+        for fname, content in (files_map or {}).items():
+            low = str(fname or "").lower()
+            rows = _parse_ndjson_or_json_rows(content)
+            if not rows:
+                continue
+            if "room_profiles" in low or "profiles" in low:
+                buckets["profiles"].extend(rows)
+            elif "regulation_rules" in low or "rules" in low:
+                buckets["rules"].extend(rows)
+            elif "control_state" in low or "control" in low:
+                buckets["control"].extend(rows)
+            elif "telemetry" in low:
+                buckets["telemetry"].extend(rows)
+            elif "devices" in low:
+                buckets["devices"].extend(rows)
+
+        for r in buckets["profiles"]:
+            pid = str(r.get("profile_id") or "").strip()
+            if not pid:
+                continue
+            pname = str(r.get("profile_name") or pid).strip()
+            params = {k: v for k, v in r.items() if k not in ("user_id", "profile_id", "profile_name", "updated_at")}
+            self.upsert_room_profile(pid, pname, params)
+            counts["profiles"] += 1
+
+        for r in buckets["devices"]:
+            did = str(r.get("device_id") or "").strip()
+            if not did:
+                continue
+            existing = self.get_device_state(did) or {}
+            self.upsert_device(
+                {
+                    "device_id": did,
+                    "device_name": str(r.get("device_name") or existing.get("device_name") or did),
+                    "cloud_ir_hub_id": str(r.get("ir_hub_id") or existing.get("cloud_ir_hub_id") or ""),
+                    "cloud_sensor_id": str(r.get("sensor_id") or existing.get("cloud_sensor_id") or ""),
+                    "assumed_is_on": bool(r.get("assumed_is_on", existing.get("assumed_is_on", False))),
+                    "season_mode": str(r.get("season_mode") or existing.get("season_mode") or "winter"),
+                    "target_temp_c": r.get("target_temp_c", existing.get("target_temp_c", DEFAULT_TARGET_TEMP_C)),
+                    "vacation_mode": bool(r.get("vacation_mode", existing.get("vacation_mode", False))),
+                    "temperature_c": r.get("temperature_c", existing.get("temperature_c")),
+                    "humidity_pct": r.get("humidity_pct", existing.get("humidity_pct")),
+                    "last_command_at": r.get("last_command_at", existing.get("last_command_at")),
+                }
+            )
+            counts["devices"] += 1
+
+        for r in buckets["rules"]:
+            did = str(r.get("device_id") or "").strip()
+            if not did:
+                continue
+            cleaned = {k: v for k, v in r.items() if k not in ("user_id", "updated_at")}
+            self.upsert_regulation_rule(cleaned)
+            counts["rules"] += 1
+
+        for r in buckets["control"]:
+            did = str(r.get("device_id") or "").strip()
+            if not did:
+                continue
+            cleaned = {k: v for k, v in r.items() if k not in ("user_id", "updated_at")}
+            self.upsert_control_state(did, cleaned)
+            counts["control_states"] += 1
+
+        if buckets["telemetry"]:
+            now_ts = int(time.time())
+            with self._lock:
+                for r in buckets["telemetry"]:
+                    did = str(r.get("device_id") or "").strip()
+                    ts = str(r.get("ts") or "").strip()
+                    if not did or not ts:
+                        continue
+                    exp_ts = safe_int(r.get("expires_at"), now_ts + TELEMETRY_TTL_DAYS * 86400)
+                    self._conn.execute(
+                        """
+                        INSERT OR IGNORE INTO ic_telemetry_points (
+                            device_id, ts, device_name, raw_temp_c, temperature_c,
+                            humidity_pct, assumed_is_on, fsm_state, season_mode,
+                            slope_c_h, status, expires_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            did,
+                            ts,
+                            str(r.get("device_name") or did),
+                            r.get("raw_temp_c"),
+                            r.get("temperature_c"),
+                            r.get("humidity_pct"),
+                            1 if bool(r.get("assumed_is_on", False)) else 0,
+                            str(r.get("fsm_state") or "IDLE_OFF"),
+                            str(r.get("season_mode") or "winter"),
+                            r.get("slope_c_h"),
+                            str(r.get("status") or "ok"),
+                            exp_ts,
+                        ),
+                    )
+                    counts["telemetry_points"] += 1
+                self._conn.commit()
+
+        append_log("ic_cloud_dump_imported", counts, level="info")
+        return counts
+# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/local_storage.py | SQLite WAL storage and non-hardcoded cloud dump importer

@@ -1,0 +1,332 @@
+# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/runner.py
+import argparse
+import base64
+import json
+import signal
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from automation import apply_manual_command, run_cron_cycle
+from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT
+from ha_client import DeviceGateway
+from local_auth import is_request_authenticated
+from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs
+from report import build_markdown_report, build_report_filename
+from utils import extract_ingress_path
+from validator import validate_room_settings
+from web_ui import handle_settings_get, handle_settings_post
+
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+
+def _build_manifest_json(base_path: str = "") -> str:
+    bp = str(base_path or "").strip().rstrip("/")
+    return json.dumps(
+        {
+            "name": "Smart-IC Local",
+            "short_name": "Smart-IC",
+            "start_url": f"{bp}/settings?tab=control",
+            "display": "standalone",
+            "background_color": "#f7f8fa",
+            "theme_color": "#1f6feb",
+            "icons": [
+                {"src": f"{bp}/smart-ic-192.png", "sizes": "192x192", "type": "image/png"},
+                {"src": f"{bp}/smart-ic-512.png", "sizes": "512x512", "type": "image/png"},
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+
+_SW_JS = (
+    "self.addEventListener('install', () => self.skipWaiting());\n"
+    "self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\n"
+)
+
+
+def _json_response(data: Any, status_code: int = 200) -> dict[str, Any]:
+    return {
+        "statusCode": status_code,
+        "headers": {"Content-Type": "application/json; charset=utf-8"},
+        "body": json.dumps(data, ensure_ascii=False),
+    }
+
+
+def _asset_response(filename: str, content_type: str) -> dict[str, Any]:
+    fp = ASSETS_DIR / filename
+    if not fp.exists():
+        return {"statusCode": 404, "headers": {"Content-Type": "text/plain"}, "body": "Not found"}
+    raw = fp.read_bytes()
+    return {
+        "statusCode": 200,
+        "headers": {"Content-Type": content_type, "Cache-Control": "public, max-age=86400"},
+        "body": base64.b64encode(raw).decode("ascii"),
+        "isBase64Encoded": True,
+    }
+
+
+def dispatch_http_request(
+    store: StateStore,
+    gateway: DeviceGateway,
+    method: str,
+    path: str,
+    query_params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    body_text: str = "",
+    cron_status: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    m = str(method or "GET").upper()
+    clean_path = "/" + str(path or "/").strip().lstrip("/")
+    q = query_params or {}
+    hdrs = headers or {}
+    base_path = extract_ingress_path(hdrs)
+
+    if clean_path == "/":
+        return {
+            "statusCode": 302,
+            "headers": {"Location": f"{base_path}/settings", "Content-Type": "text/plain; charset=utf-8"},
+            "body": "",
+        }
+
+    if clean_path == "/health":
+        db_ok = store.health_check()
+        ha_ok = False
+        try:
+            ha_ok = gateway.ping()
+        except Exception:
+            ha_ok = False
+        rooms_cnt = len(store.list_device_states())
+        cs = cron_status or {}
+        return _json_response(
+            {
+                "ok": bool(db_ok),
+                "db_ok": db_ok,
+                "ha_ok": ha_ok,
+                "rooms": rooms_cnt,
+                "last_cron_at": cs.get("last_cron_at"),
+                "last_cron_ok": cs.get("last_cron_ok"),
+            },
+            status_code=200 if db_ok else 503,
+        )
+
+    if clean_path == "/manifest.json":
+        return {"statusCode": 200, "headers": {"Content-Type": "application/manifest+json; charset=utf-8"}, "body": _build_manifest_json(base_path)}
+    if clean_path == "/sw.js":
+        return {"statusCode": 200, "headers": {"Content-Type": "application/javascript; charset=utf-8"}, "body": _SW_JS}
+    if clean_path in ("/favicon.ico", "/smart-ic.ico"):
+        return _asset_response("smart-ic.ico", "image/x-icon")
+    if clean_path == "/smart-ic-192.png":
+        return _asset_response("smart-ic-192.png", "image/png")
+    if clean_path == "/smart-ic-512.png":
+        return _asset_response("smart-ic-512.png", "image/png")
+
+    if clean_path == "/settings":
+        if m == "POST":
+            return handle_settings_post(store, gateway, body_text, q, hdrs)
+        return handle_settings_get(store, gateway, q, hdrs)
+
+    if clean_path.startswith("/api/v1/"):
+        if not is_request_authenticated(hdrs):
+            return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
+        if clean_path == "/api/v1/rooms" and m == "GET":
+            rooms = [device_row_to_ui_dict(r) for r in store.list_device_states()]
+            return _json_response({"ok": True, "rooms": rooms})
+        if clean_path == "/api/v1/ha/devices" and m == "GET":
+            try:
+                cat = gateway.list_available_devices()
+                return _json_response({"ok": True, **cat})
+            except Exception as exc:
+                return _json_response({"ok": False, "error": str(exc)}, status_code=502)
+        if clean_path.startswith("/api/v1/rooms/") and clean_path.endswith("/validate") and m == "GET":
+            parts = clean_path.split("/")
+            room_id = parts[4] if len(parts) >= 6 else ""
+            res = validate_room_settings(store, gateway, room_id)
+            return _json_response(res)
+        if clean_path.startswith("/api/v1/rooms/") and clean_path.endswith("/command") and m == "POST":
+            parts = clean_path.split("/")
+            room_id = parts[4] if len(parts) >= 6 else ""
+            try:
+                payload = json.loads(body_text) if body_text.strip() else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+            if not isinstance(payload, dict):
+                return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+            res = apply_manual_command(
+                store,
+                gateway,
+                room_id,
+                turn_on=payload.get("turn_on"),
+                season_mode=payload.get("season_mode"),
+                target_temp_c=payload.get("target_temp_c"),
+                vacation_mode=payload.get("vacation_mode"),
+            )
+            return _json_response(res, status_code=200 if res.get("ok") else 400)
+        if clean_path == "/api/v1/cron/run" and m == "POST":
+            res = run_cron_cycle(store, gateway)
+            if cron_status is not None:
+                cron_status["last_cron_at"] = res.get("ts")
+                cron_status["last_cron_ok"] = bool(res.get("ok"))
+            return _json_response(res, status_code=200 if res.get("ok") else 500)
+        if clean_path == "/api/v1/report" and m == "GET":
+            dl = str(q.get("download") or "").strip().lower()
+            try:
+                hours_n = int(q.get("hours") or 24)
+            except (TypeError, ValueError):
+                hours_n = 24
+            try:
+                tail_n = int(q.get("tail") or 200)
+            except (TypeError, ValueError):
+                tail_n = 200
+            fname = build_report_filename(store)
+            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n)
+            if dl in ("1", "true", "yes"):
+                return {
+                    "statusCode": 200,
+                    "headers": {
+                        "Content-Type": "text/markdown; charset=utf-8",
+                        "Content-Disposition": f'attachment; filename="{fname}"',
+                    },
+                    "body": md_body,
+                }
+            return {
+                "statusCode": 200,
+                "headers": {
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "Content-Disposition": f'inline; filename="{fname}"',
+                },
+                "body": md_body,
+            }
+        if clean_path == "/api/v1/logs" and m == "GET":
+            dl = str(q.get("download") or "").strip().lower()
+            if dl in ("1", "true", "yes"):
+                return {
+                    "statusCode": 200,
+                    "headers": {
+                        "Content-Type": "application/x-ndjson; charset=utf-8",
+                        "Content-Disposition": 'attachment; filename="smart_ic.jsonl"',
+                    },
+                    "body": read_raw_log_text(),
+                }
+            try:
+                tail_n = int(q.get("tail") or 200)
+            except (TypeError, ValueError):
+                tail_n = 200
+            entries = read_recent_logs(tail=tail_n)
+            return _json_response({"ok": True, "count": len(entries), "entries": entries})
+        return _json_response({"ok": False, "error": "not_found"}, status_code=404)
+
+    return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "Not found"}
+
+
+def make_http_handler(
+    store: StateStore,
+    gateway: DeviceGateway,
+    cron_status: dict[str, Any],
+) -> type[BaseHTTPRequestHandler]:
+    class LocalRequestHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _handle(self, method: str) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            q_raw = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            q_params = {k: v[0] if v else "" for k, v in q_raw.items()}
+            hdrs = {k: v for k, v in self.headers.items()}
+            content_len = int(self.headers.get("Content-Length", "0") or "0")
+            body_text = ""
+            if content_len > 0:
+                body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
+
+            res = dispatch_http_request(
+                store=store,
+                gateway=gateway,
+                method=method,
+                path=parsed.path,
+                query_params=q_params,
+                headers=hdrs,
+                body_text=body_text,
+                cron_status=cron_status,
+            )
+            status = int(res.get("statusCode", 200))
+            self.send_response(status)
+            for hk, hv in (res.get("headers") or {}).items():
+                self.send_header(str(hk), str(hv))
+            self.end_headers()
+            body = res.get("body", "")
+            if res.get("isBase64Encoded"):
+                self.wfile.write(base64.b64decode(body))
+            elif isinstance(body, bytes):
+                self.wfile.write(body)
+            else:
+                self.wfile.write(str(body).encode("utf-8"))
+
+        def do_GET(self) -> None:
+            self._handle("GET")
+
+        def do_POST(self) -> None:
+            self._handle("POST")
+
+    return LocalRequestHandler
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Smart-IC Local Runner")
+    parser.add_argument("--once", action="store_true", help="Run a single cron cycle and exit")
+    args = parser.parse_args(argv)
+
+    store = StateStore(LOCAL_DB_PATH)
+    gateway = DeviceGateway()
+    if args.once:
+        try:
+            res = run_cron_cycle(store, gateway)
+            print(json.dumps(res, ensure_ascii=False))
+        finally:
+            store.close()
+        return
+
+    cron_status: dict[str, Any] = {"last_cron_at": None, "last_cron_ok": None}
+    cron_lock = threading.Lock()
+    stop_event = threading.Event()
+
+    def _cron_loop() -> None:
+        while not stop_event.is_set():
+            with cron_lock:
+                try:
+                    res = run_cron_cycle(store, gateway)
+                    cron_status["last_cron_at"] = res.get("ts")
+                    cron_status["last_cron_ok"] = bool(res.get("ok"))
+                except Exception as exc:
+                    cron_status["last_cron_ok"] = False
+                    append_log("cron_loop_error", {"error": str(exc)}, level="error")
+            stop_event.wait(CRON_INTERVAL_SEC)
+
+    cron_thread = threading.Thread(target=_cron_loop, name="smart-ic-cron", daemon=True)
+    cron_thread.start()
+
+    handler_cls = make_http_handler(store, gateway, cron_status)
+    server = ThreadingHTTPServer((LOCAL_HTTP_HOST, LOCAL_HTTP_PORT), handler_cls)
+
+    def _shutdown(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
+
+    append_log("smart_ic_local_started", {"host": LOCAL_HTTP_HOST, "port": LOCAL_HTTP_PORT, "cron_sec": CRON_INTERVAL_SEC})
+    try:
+        server.serve_forever()
+    finally:
+        stop_event.set()
+        server.server_close()
+        cron_thread.join(timeout=15.0)
+        store.close()
+        append_log("smart_ic_local_stopped", {})
+
+
+if __name__ == "__main__":
+    main()
+# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/runner.py | HTTP server, Ingress routing, API v1, and background cron loop on port 8098
