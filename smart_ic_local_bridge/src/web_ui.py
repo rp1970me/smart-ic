@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -24,7 +24,7 @@ from utils import (
     safe_float,
     safe_int,
 )
-from validator import validate_room_settings
+from validator import validate_remote_object, validate_room_settings
 
 _CMD_FIELDS = {
     "on_winter": ("ir_pronto_winter", "ir_b64_winter"),
@@ -126,6 +126,7 @@ def handle_settings_get(
     dev_id = str(q.get("device_id") or "").strip()
     pair_id = str(q.get("pair_id") or "").strip()
     view = str(q.get("view") or "").strip()
+    ac_alias = str(q.get("ac_alias") or "").strip()
     show_help = str(q.get("help") or "").strip() == "1"
 
     if not is_request_authenticated(hdrs):
@@ -144,6 +145,7 @@ def handle_settings_get(
         selected_device_id=dev_id,
         pair_id=pair_id,
         view=view,
+        ac_alias=ac_alias,
         show_help=show_help,
         ha_catalog=cat,
         flash_msg=str(q.get("msg") or ""),
@@ -182,8 +184,13 @@ def handle_settings_post(
 
     tab = str(q.get("tab") or "settings").strip()
     dev_id = str(form.get("device_id") or q.get("device_id") or "").strip()
-    pair_id = str(q.get("pair_id") or "").strip()
+    pair_id = str(form.get("pair_id") or q.get("pair_id") or "").strip()
     view = str(q.get("view") or "").strip()
+    ac_alias = str(form.get("ac_alias") or q.get("ac_alias") or "").strip()
+    selected_remote_alias = str(form.get("selected_remote_alias") or "").strip()
+    selected_ac_alias = str(form.get("selected_ac_alias") or "").strip()
+    open_remote_box = False
+    open_ac_box = False
     msg = ""
     lvl = "ok"
     val_res = None
@@ -208,17 +215,11 @@ def handle_settings_post(
         lvl = "ok" if res.get("ok") else "err"
         tab = "control"
 
-    elif action == "save_pair":
-        ir_alias = str(form.get("ir_device_name") or "").strip()
+    elif action in ("save_remote", "validate_remote", "delete_remote", "save_ac", "delete_ac", "save_pair"):
         orig_did = str(form.get("orig_device_id") or "").strip()
-        did = ir_alias or str(form.get("device_id") or "").strip()
-        if not did:
-            msg = "Укажите алиас кондиционера."
-            lvl = "err"
-            pair_id = orig_did or "__new__"
-        else:
-            dname = str(form.get("device_name") or did).strip()
-            ir_vendor = str(form.get("ir_vendor") or "").strip()
+        pair_id = orig_did or "__new__"
+
+        def _extract_remote_payload() -> dict[str, Any]:
             rem_ha = str(form.get("remote_ha_device_id") or "").strip()
             rem_name = str(form.get("remote_ha_device_name") or "").strip()
             rem_alias = str(form.get("remote_alias") or "").strip()
@@ -232,65 +233,197 @@ def handle_settings_post(
                 em = gateway.resolve_pair_entities(rem_ha, sens_ha, entity_mapping=em_raw)
             except Exception:
                 em = em_raw
+            if not rem_alias:
+                reid = str(em.get("remote_entity") or "").strip()
+                rem_alias = reid.split(".", 1)[-1] if reid else rem_ha
+            if not rem_name:
+                rem_name = rem_alias
+            return {
+                "remote_alias": rem_alias,
+                "remote_name": rem_name,
+                "ha_device_id": rem_ha,
+                "remote_entity": str(em.get("remote_entity") or ""),
+                "sensor_ha_device_id": sens_ha,
+                "temperature_sensor": str(em.get("temperature_sensor") or ""),
+                "humidity_sensor": str(em.get("humidity_sensor") or ""),
+            }
 
-            conflict = False
-            if orig_did and orig_did != did:
-                if not store.rename_device_id(orig_did, did):
-                    msg = f"Алиас «{did}» уже используется другой парой."
-                    lvl = "err"
-                    pair_id = orig_did
-                    conflict = True
-            elif not orig_did and store.get_device_state(did) is not None:
-                msg = f"Пара с алиасом «{did}» уже существует."
+        if action == "save_remote":
+            rdata = _extract_remote_payload()
+            orig_ra = str(form.get("orig_remote_alias") or "").strip()
+            if not rdata["remote_alias"]:
+                msg = "Выберите ИК-пульт HA, чтобы определить алиас пульта."
                 lvl = "err"
-                pair_id = "__new__"
-                conflict = True
+                open_remote_box = True
+            else:
+                try:
+                    saved_ra = store.upsert_remote(rdata, old_alias=orig_ra)
+                    selected_remote_alias = saved_ra
+                    msg = f"Пульт «{rdata['remote_name']}» ({saved_ra}) сохранён."
+                except ValueError as exc:
+                    msg = str(exc)
+                    lvl = "err"
+                open_remote_box = True
 
-            if not conflict:
-                existing_dev = store.get_device_state(did)
-                store.upsert_device(
-                    {
-                        "device_id": did,
-                        "device_name": dname,
-                        "ir_device_name": did,
-                        "ir_vendor": ir_vendor,
-                        "remote_ha_device_id": rem_ha,
-                        "remote_ha_device_name": rem_name,
-                        "remote_alias": rem_alias,
-                        "sensor_ha_device_id": sens_ha,
-                        "entity_mapping": em,
-                        "ir_cmd_modes_json": (
-                            existing_dev.get("ir_cmd_modes_json")
-                            if existing_dev
-                            else json.dumps({"on_winter": "existing", "on_summer": "existing", "off": "existing"})
-                        ),
-                    }
-                )
-                if not store.get_regulation_rule(did):
-                    store.upsert_regulation_rule(default_ic_regulation_rule(did, dname))
-                dev_id = did
-                msg = f"Пара «{dname}» сохранена."
-                pair_id = ""
+        elif action == "validate_remote":
+            rdata = _extract_remote_payload()
+            val_res = validate_remote_object(gateway, rdata)
+            msg = "Проверка пульта выполнена." if val_res.get("ok") else "Обнаружены ошибки в настройках пульта."
+            lvl = "ok" if val_res.get("ok") else "warn"
+            open_remote_box = True
+
+        elif action == "delete_remote":
+            target_ra = str(form.get("orig_remote_alias") or selected_remote_alias or "").strip()
+            if target_ra == "__new__":
+                target_ra = ""
+            ok, dmsg = store.delete_remote(target_ra)
+            msg = dmsg
+            lvl = "ok" if ok else "err"
+            if ok:
+                selected_remote_alias = "__new__"
+            open_remote_box = True
+
+        elif action == "save_ac":
+            orig_aa = str(form.get("orig_ac_alias") or "").strip()
+            aa = str(form.get("ir_device_name") or "").strip()
+            aname = str(form.get("device_name") or aa).strip()
+            vendor = str(form.get("ir_vendor") or "").strip()
+            if not aa:
+                msg = "Укажите алиас кондиционера."
+                lvl = "err"
+                open_ac_box = True
+            else:
+                try:
+                    saved_aa = store.upsert_air_conditioner(
+                        {"ac_alias": aa, "ac_name": aname, "ir_vendor": vendor},
+                        old_alias=orig_aa,
+                    )
+                    selected_ac_alias = saved_aa
+                    msg = f"Кондиционер «{aname}» ({saved_aa}) сохранён."
+                except ValueError as exc:
+                    msg = str(exc)
+                    lvl = "err"
+                open_ac_box = True
+
+        elif action == "delete_ac":
+            target_aa = str(form.get("orig_ac_alias") or selected_ac_alias or "").strip()
+            if target_aa == "__new__":
+                target_aa = ""
+            ok, dmsg = store.delete_air_conditioner(target_aa)
+            msg = dmsg
+            lvl = "ok" if ok else "err"
+            if ok:
+                selected_ac_alias = "__new__"
+            open_ac_box = True
+
+        elif action == "save_pair":
+            # Auto-save remote if "__new__" selected
+            ra = selected_remote_alias
+            if ra == "__new__" or not ra:
+                rdata = _extract_remote_payload()
+                if not rdata["remote_alias"]:
+                    msg = "Выберите сохранённый пульт или заполните новый пульт."
+                    lvl = "err"
+                    open_remote_box = True
+                else:
+                    try:
+                        ra = store.upsert_remote(rdata)
+                        selected_remote_alias = ra
+                    except ValueError as exc:
+                        msg = str(exc)
+                        lvl = "err"
+                        open_remote_box = True
+
+            # Auto-save AC if "__new__" selected
+            aa = selected_ac_alias
+            if lvl == "ok" and (aa == "__new__" or not aa):
+                cand_aa = str(form.get("ir_device_name") or "").strip()
+                cand_aname = str(form.get("device_name") or cand_aa).strip()
+                cand_vendor = str(form.get("ir_vendor") or "").strip()
+                if not cand_aa:
+                    msg = "Выберите сохранённый кондиционер или укажите алиас нового."
+                    lvl = "err"
+                    open_ac_box = True
+                else:
+                    try:
+                        aa = store.upsert_air_conditioner(
+                            {"ac_alias": cand_aa, "ac_name": cand_aname, "ir_vendor": cand_vendor}
+                        )
+                        selected_ac_alias = aa
+                    except ValueError as exc:
+                        msg = str(exc)
+                        lvl = "err"
+                        open_ac_box = True
+
+            if lvl == "ok":
+                rem_obj = store.get_remote(ra)
+                ac_obj = store.get_air_conditioner(aa)
+                if not rem_obj or not ac_obj:
+                    msg = "Не найден выбранный пульт или кондиционер."
+                    lvl = "err"
+                else:
+                    did = aa
+                    conflict = False
+                    if orig_did and orig_did != did:
+                        if not store.rename_device_id(orig_did, did):
+                            msg = f"Пара с алиасом «{did}» уже существует."
+                            lvl = "err"
+                            conflict = True
+                    elif not orig_did and store.get_device_state(did) is not None:
+                        msg = f"Пара для кондиционера «{did}» уже существует."
+                        lvl = "err"
+                        conflict = True
+
+                    if not conflict:
+                        store.upsert_device(
+                            {
+                                "device_id": did,
+                                "device_name": str(ac_obj.get("ac_name") or did),
+                                "ac_alias": aa,
+                                "ir_device_name": aa,
+                                "ir_vendor": str(ac_obj.get("ir_vendor") or ""),
+                                "remote_alias": ra,
+                                "remote_ha_device_id": str(rem_obj.get("ha_device_id") or ""),
+                                "remote_ha_device_name": str(rem_obj.get("remote_name") or ra),
+                                "sensor_ha_device_id": str(rem_obj.get("sensor_ha_device_id") or ""),
+                                "entity_mapping": {
+                                    "remote_entity": str(rem_obj.get("remote_entity") or ""),
+                                    "temperature_sensor": str(rem_obj.get("temperature_sensor") or ""),
+                                    "humidity_sensor": str(rem_obj.get("humidity_sensor") or ""),
+                                },
+                            }
+                        )
+                        if not store.get_regulation_rule(did):
+                            store.upsert_regulation_rule(default_ic_regulation_rule(did, str(ac_obj.get("ac_name") or did)))
+                        dev_id = did
+                        msg = f"Пара «{rem_obj.get('remote_name') or ra} — {ac_obj.get('ac_name') or aa}» сохранена."
+                        pair_id = ""
         tab = "settings"
 
     elif action == "delete_pair":
-        if dev_id:
-            store.delete_device(dev_id)
-            msg = f"Пара «{dev_id}» удалена."
+        target_did = dev_id or str(form.get("orig_device_id") or "").strip()
+        if target_did:
+            store.delete_device(target_did)
+            msg = f"Пара «{target_did}» удалена (пульт и кондиционер с ИК-кодами сохранены)."
         tab = "settings"
         pair_id = ""
 
     elif action == "save_ir_button":
         cmd_name = str(form.get("cmd_name") or "").strip()
-        if cmd_name not in _CMD_FIELDS:
-            msg = "Неизвестная команда кнопки."
+        target_ac = ac_alias or (str((store.get_device_state(dev_id) or {}).get("ac_alias") or (store.get_device_state(dev_id) or {}).get("ir_device_name") or dev_id).strip() if dev_id else "")
+        ac_obj = store.get_air_conditioner(target_ac) if target_ac else None
+        if cmd_name not in _CMD_FIELDS or not ac_obj:
+            msg = "Неизвестная команда или кондиционер не найден."
             lvl = "err"
         else:
-            dev = store.get_device_state(dev_id) or {}
-            ui_dev = device_row_to_ui_dict(dev)
-            modes = dict(ui_dev.get("ir_cmd_modes") or {})
+            try:
+                modes = json.loads(ac_obj.get("ir_cmd_modes_json") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                modes = {}
+            if not isinstance(modes, dict):
+                modes = {}
             btn_mode = str(form.get("btn_mode") or "existing").strip().lower()
-            if btn_mode not in ("existing", "learn", "manual"):
+            if btn_mode not in ("existing", "learn", "manual", "preset", "clone"):
                 btn_mode = "existing"
             modes[cmd_name] = btn_mode
             pf, bf = _CMD_FIELDS[cmd_name]
@@ -303,62 +436,72 @@ def handle_settings_post(
                     msg = f"Ошибка Pronto Hex ({cmd_name}): {exc}"
                     lvl = "err"
             if lvl == "ok":
-                store.upsert_device(
-                    {
-                        "device_id": dev_id,
-                        pf: pronto,
-                        bf: b64,
-                        "ir_cmd_modes": modes,
-                    }
-                )
+                upd = {"ac_alias": target_ac, "ir_cmd_modes": modes}
+                if btn_mode == "manual":
+                    upd[pf] = pronto
+                    upd[bf] = b64
+                store.upsert_air_conditioner(upd)
                 msg = f"Настройки кнопки «{cmd_name}» сохранены."
         tab = "settings"
         view = "ir"
+        ac_alias = target_ac
 
     elif action == "ir_button_learn":
         cmd_name = str(form.get("cmd_name") or "").strip()
-        dev = store.get_device_state(dev_id) or {}
-        ui_dev = device_row_to_ui_dict(dev)
-        em = ui_dev.get("entity_mapping") or {}
-        rem_eid = str(form.get("learn_remote_entity") or em.get("remote_entity") or "").strip()
-        ir_dev = str(dev.get("ir_device_name") or "").strip()
-        res = gateway.learn_ir_command(rem_eid, ir_dev, cmd_name)
+        target_ac = ac_alias or (str((store.get_device_state(dev_id) or {}).get("ac_alias") or (store.get_device_state(dev_id) or {}).get("ir_device_name") or dev_id).strip() if dev_id else "")
+        rem_eid = str(form.get("learn_remote_entity") or "").strip()
+        res = gateway.learn_ir_command(rem_eid, target_ac, cmd_name)
         if res.get("ok"):
-            modes = dict(ui_dev.get("ir_cmd_modes") or {})
+            ac_obj = store.get_air_conditioner(target_ac) or {}
+            try:
+                modes = json.loads(ac_obj.get("ir_cmd_modes_json") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                modes = {}
+            if not isinstance(modes, dict):
+                modes = {}
             modes[cmd_name] = "learn"
-            store.upsert_device({"device_id": dev_id, "ir_cmd_modes": modes})
-            msg = f"Запущено обучение «{cmd_name}» на {rem_eid} (алиас: {ir_dev})."
+            store.upsert_air_conditioner({"ac_alias": target_ac, "ir_cmd_modes": modes})
+            msg = f"Запущено обучение «{cmd_name}» на {rem_eid} (алиас: {target_ac})."
         else:
             msg = f"Ошибка обучения «{cmd_name}»: {res.get('error')}"
             lvl = "err"
         tab = "settings"
         view = "ir"
+        ac_alias = target_ac
 
     elif action == "ir_button_test":
         cmd_name = str(form.get("cmd_name") or "").strip()
-        if cmd_name not in _CMD_FIELDS:
-            msg = "Неизвестная команда кнопки."
+        target_ac = ac_alias or (str((store.get_device_state(dev_id) or {}).get("ac_alias") or (store.get_device_state(dev_id) or {}).get("ir_device_name") or dev_id).strip() if dev_id else "")
+        ac_obj = store.get_air_conditioner(target_ac) if target_ac else None
+        if cmd_name not in _CMD_FIELDS or not ac_obj:
+            msg = "Неизвестная команда или кондиционер не найден."
             lvl = "err"
         else:
-            dev = store.get_device_state(dev_id) or {}
-            ui_dev = device_row_to_ui_dict(dev)
-            em = ui_dev.get("entity_mapping") or {}
-            rem_eid = str(form.get("learn_remote_entity") or em.get("remote_entity") or "").strip()
-            ir_dev = str(dev.get("ir_device_name") or "").strip()
-            modes = ui_dev.get("ir_cmd_modes") or {}
+            rem_eid = str(form.get("learn_remote_entity") or "").strip()
+            if not rem_eid and pair_id:
+                pdev = store.get_device_state(pair_id) or {}
+                rem_eid = str((device_row_to_ui_dict(pdev).get("entity_mapping") or {}).get("remote_entity") or "")
+            try:
+                modes = json.loads(ac_obj.get("ir_cmd_modes_json") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                modes = {}
+            if not isinstance(modes, dict):
+                modes = {}
             btn_mode = str(form.get("btn_mode") or modes.get(cmd_name) or "existing").strip().lower()
             pf, bf = _CMD_FIELDS[cmd_name]
-            pronto = "" if btn_mode in ("existing", "learn") else str(form.get("pronto_code") or dev.get(pf) or "").strip()
-            b64 = "" if btn_mode in ("existing", "learn") else str(form.get("b64_code") or dev.get(bf) or "").strip()
-            res = gateway.send_ir_command(rem_eid, ir_dev, cmd_name, pronto_hex=pronto, b64_code=b64)
+            pronto = "" if btn_mode in ("existing", "learn") else str(form.get("pronto_code") or ac_obj.get(pf) or "").strip()
+            b64 = "" if btn_mode in ("existing", "learn") else str(form.get("b64_code") or ac_obj.get(bf) or "").strip()
+            res = gateway.send_ir_command(rem_eid, target_ac, cmd_name, pronto_hex=pronto, b64_code=b64)
             msg = f"Тест «{cmd_name}» отправлен." if res.get("ok") else f"Ошибка теста «{cmd_name}»: {res.get('error')}"
             lvl = "ok" if res.get("ok") else "err"
         tab = "settings"
         view = "ir"
+        ac_alias = target_ac
 
     elif action == "apply_ir_preset_button":
         cmd_name = str(form.get("cmd_name") or "").strip()
-        if cmd_name not in _CMD_FIELDS:
+        target_ac = ac_alias or (str((store.get_device_state(dev_id) or {}).get("ac_alias") or (store.get_device_state(dev_id) or {}).get("ir_device_name") or dev_id).strip() if dev_id else "")
+        if cmd_name not in _CMD_FIELDS or not target_ac:
             msg = "Неизвестная команда кнопки."
             lvl = "err"
         else:
@@ -398,14 +541,18 @@ def handle_settings_post(
                 if not pronto and not b64:
                     raise ValueError("В выбранном алиасе пресета пустой код")
 
-                dev = store.get_device_state(dev_id) or {}
-                ui_dev = device_row_to_ui_dict(dev)
-                modes = dict(ui_dev.get("ir_cmd_modes") or {})
+                ac_obj = store.get_air_conditioner(target_ac) or {}
+                try:
+                    modes = json.loads(ac_obj.get("ir_cmd_modes_json") or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    modes = {}
+                if not isinstance(modes, dict):
+                    modes = {}
                 modes[cmd_name] = "manual"
                 pf, bf = _CMD_FIELDS[cmd_name]
-                store.upsert_device(
+                store.upsert_air_conditioner(
                     {
-                        "device_id": dev_id,
+                        "ac_alias": target_ac,
                         pf: pronto,
                         bf: b64,
                         "ir_cmd_modes": modes,
@@ -417,18 +564,21 @@ def handle_settings_post(
                 lvl = "err"
         tab = "settings"
         view = "ir"
+        ac_alias = target_ac
 
     elif action == "clone_ir_button":
         cmd_name = str(form.get("cmd_name") or "").strip()
+        target_ac = ac_alias or (str((store.get_device_state(dev_id) or {}).get("ac_alias") or (store.get_device_state(dev_id) or {}).get("ir_device_name") or dev_id).strip() if dev_id else "")
         src_pair = str(form.get("source_button") or "").strip()
-        src_dev, _, src_cmd = src_pair.partition(":")
-        if store.clone_ir_button(dev_id, cmd_name, src_dev, src_cmd):
-            msg = f"Кнопка «{cmd_name}» клонирована из «{src_dev}:{src_cmd}»."
+        src_ac, _, src_cmd = src_pair.partition(":")
+        if store.clone_ir_button_for_ac(target_ac, cmd_name, src_ac, src_cmd):
+            msg = f"Pronto-код для «{cmd_name}» клонирован из «{src_ac}:{src_cmd}»."
         else:
             msg = "Не удалось клонировать: у выбранной кнопки отсутствует Pronto-код."
             lvl = "err"
         tab = "settings"
         view = "ir"
+        ac_alias = target_ac
 
     elif action == "control_apply_profile":
         pid = str(form.get("profile_id") or "").strip()
@@ -533,6 +683,11 @@ def handle_settings_post(
         selected_device_id=dev_id,
         pair_id=pair_id,
         view=view,
+        ac_alias=ac_alias,
+        selected_remote_alias=selected_remote_alias,
+        selected_ac_alias=selected_ac_alias,
+        open_remote_box=open_remote_box,
+        open_ac_box=open_ac_box,
         ha_catalog=cat,
         flash_msg=msg,
         flash_level=lvl,
@@ -540,4 +695,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/web_ui.py | pair, per-button IR, and cloud-aligned profiles handlers
+# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/web_ui.py | pair, per-button IR, and cloud-aligned profiles handlers

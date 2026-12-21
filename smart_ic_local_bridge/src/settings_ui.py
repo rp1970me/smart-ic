@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -125,7 +125,7 @@ def _format_pair_label(d: dict[str, Any]) -> str:
     rem_name = str(d.get("remote_ha_device_name") or em.get("remote_entity") or "—").strip()
     rem_alias = str(d.get("remote_alias") or em.get("remote_entity") or "").strip()
     ac_name = str(d.get("device_name") or d.get("device_id") or "—").strip()
-    ac_alias = str(d.get("ir_device_name") or d.get("device_id") or "").strip()
+    ac_alias = str(d.get("ac_alias") or d.get("ir_device_name") or d.get("device_id") or "").strip()
     rem_part = f"{rem_name} ({rem_alias})" if rem_alias else rem_name
     ac_part = f"{ac_name} ({ac_alias})" if ac_alias else ac_name
     return f"{rem_part} — {ac_part}"
@@ -356,35 +356,42 @@ def _render_profiles_tab(
 
 
 def _render_ir_config_view(
-    dev: dict[str, Any],
-    all_devices: list[dict[str, Any]],
+    ac_obj: dict[str, Any],
+    all_acs: list[dict[str, Any]],
     ha_catalog: dict[str, Any] | None = None,
+    *,
+    pair_id: str = "",
+    pair_remote_eid: str = "",
 ) -> str:
-    did = str(dev.get("device_id") or "")
-    did_q = html.escape(did, quote=True)
-    ir_alias = str(dev.get("ir_device_name") or did).strip()
-    em = dev.get("entity_mapping") or {}
-    pair_remote = str(em.get("remote_entity") or "").strip()
-    cmd_modes = dev.get("ir_cmd_modes") or {}
+    ac_alias = str(ac_obj.get("ac_alias") or "").strip()
+    ac_name = str(ac_obj.get("ac_name") or ac_alias).strip()
+    ac_q = html.escape(ac_alias, quote=True)
+    pair_q = html.escape(pair_id, quote=True)
+    try:
+        cmd_modes = json.loads(ac_obj.get("ir_cmd_modes_json") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        cmd_modes = {}
+    if not isinstance(cmd_modes, dict):
+        cmd_modes = {}
 
     cat = ha_catalog or {"ir_remotes": []}
     remote_choices: list[tuple[str, str]] = []
-    if pair_remote:
-        remote_choices.append((pair_remote, f"{pair_remote} (пульт пары)"))
+    if pair_remote_eid:
+        remote_choices.append((pair_remote_eid, f"{pair_remote_eid} (пульт пары)"))
     for r in cat.get("ir_remotes") or []:
         r_name = str(r.get("name") or "")
         for reid in r.get("remote_entities") or []:
-            if reid and reid != pair_remote:
+            if reid and reid != pair_remote_eid:
                 remote_choices.append((reid, f"{r_name} ({reid})"))
 
     pronto_sources: list[tuple[str, str]] = []
-    for d in all_devices:
-        sdid = str(d.get("device_id") or "")
-        sname = str(d.get("device_name") or sdid)
+    for a in all_acs:
+        sa = str(a.get("ac_alias") or "").strip()
+        sname = str(a.get("ac_name") or sa).strip()
         for c_alias, c_title in _IR_BUTTONS:
             pf = {"on_winter": "ir_pronto_winter", "on_summer": "ir_pronto_summer", "off": "ir_pronto_off"}[c_alias]
-            if str(d.get(pf) or "").strip():
-                pronto_sources.append((f"{sdid}:{c_alias}", f"{sname} — {c_title} ({c_alias})"))
+            if str(a.get(pf) or "").strip():
+                pronto_sources.append((f"{sa}:{c_alias}", f"{sname} ({sa}) — {c_title} ({c_alias})"))
 
     grouped_presets = load_builtin_ir_presets_grouped()
     preset_items: list[tuple[str, str]] = []
@@ -395,22 +402,25 @@ def _render_ir_config_view(
                 if isinstance(c_obj, dict) and (c_obj.get("pronto") or c_obj.get("b64")):
                     preset_items.append((f"{f_stem}:{p_key}:{a_key}", f"{f_data['filename']} / {p_label} / {a_key}"))
 
+    back_href = f"/settings?tab=settings&pair_id={pair_q}" if pair_id else "/settings?tab=settings"
+    post_url = f"/settings?tab=settings&view=ir&ac_alias={ac_q}" + (f"&pair_id={pair_q}" if pair_id else "")
+
     blocks_html: list[str] = []
     for cmd_alias, cmd_title in _IR_BUTTONS:
         pf = {"on_winter": "ir_pronto_winter", "on_summer": "ir_pronto_summer", "off": "ir_pronto_off"}[cmd_alias]
         bf = {"on_winter": "ir_b64_winter", "on_summer": "ir_b64_summer", "off": "ir_b64_off"}[cmd_alias]
         cur_mode = str(cmd_modes.get(cmd_alias) or "existing").strip().lower()
-        if cur_mode not in ("existing", "learn", "manual"):
+        if cur_mode not in ("existing", "learn", "manual", "preset", "clone"):
             cur_mode = "existing"
-        cur_pronto = str(dev.get(pf) or "")
-        cur_b64 = str(dev.get(bf) or "")
+        cur_pronto = str(ac_obj.get(pf) or "")
+        cur_b64 = str(ac_obj.get(bf) or "")
 
         rem_opts = "".join(
-            f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == pair_remote else ""}>{html.escape(lbl)}</option>'
+            f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == pair_remote_eid else ""}>{html.escape(lbl)}</option>'
             for eid, lbl in remote_choices
         ) or '<option value="">— нет доступных пультов —</option>'
 
-        builtin_opts = '<option value="">— не выбран —</option>' + "".join(
+        builtin_opts = "".join(
             f'<option value="{html.escape(val, quote=True)}" {"selected" if val.endswith(":" + cmd_alias) else ""}>{html.escape(lbl)}</option>'
             for val, lbl in preset_items
         )
@@ -418,23 +428,20 @@ def _render_ir_config_view(
         clone_opts = "".join(
             f'<option value="{html.escape(val, quote=True)}">{html.escape(lbl)}</option>'
             for val, lbl in pronto_sources
-            if val != f"{did}:{cmd_alias}"
-        )
-        clone_body = (
-            f'<div class="inline-row"><span class="inline-lbl">Донор с Pronto:</span>'
-            f'<select name="source_button" style="width:auto;min-width:240px;">{clone_opts}</select></div>'
-            if clone_opts
-            else '<p class="muted" style="margin:0;">Пока нет кнопок с сохранённым Pronto-кодом.</p>'
+            if val != f"{ac_alias}:{cmd_alias}"
         )
 
         blocks_html.append(
             f"""
             <div class="card">
-              <h3 style="font-size:17px;margin-bottom:10px;">Команда: {html.escape(cmd_title)} ({cmd_alias})</h3>
+              <div class="card-head">
+                <h3>Команда: {html.escape(cmd_title)} ({cmd_alias})</h3>
+              </div>
 
-              <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" id="ir-form-{cmd_alias}" data-default-alias="{cmd_alias}" onsubmit="return prepareIrCommandSubmit(this, '{cmd_alias}');">
+              <form method="post" action="{post_url}" id="ir-form-{cmd_alias}" data-default-alias="{cmd_alias}">
                 <input type="hidden" name="action" id="ir-act-{cmd_alias}" value="save_ir_button">
-                <input type="hidden" name="device_id" value="{did_q}">
+                <input type="hidden" name="ac_alias" value="{ac_q}">
+                <input type="hidden" name="pair_id" value="{pair_q}">
                 <input type="hidden" name="cmd_name" value="{cmd_alias}">
                 <input type="hidden" name="custom_preset_cmd_json" value="">
 
@@ -442,8 +449,8 @@ def _render_ir_config_view(
                   <label class="chk"><input type="radio" name="btn_mode" value="existing" {'checked' if cur_mode == 'existing' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Уже обучен</label>
                   <label class="chk"><input type="radio" name="btn_mode" value="learn" {'checked' if cur_mode == 'learn' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Обучить с пульта</label>
                   <label class="chk"><input type="radio" name="btn_mode" value="manual" {'checked' if cur_mode == 'manual' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Настроить вручную</label>
-                  <label class="chk"><input type="radio" name="btn_mode" value="load" onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Загрузить</label>
-                  <label class="chk"><input type="radio" name="btn_mode" value="clone" onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Клонировать</label>
+                  <label class="chk"><input type="radio" name="btn_mode" value="preset" {'checked' if cur_mode == 'preset' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Загрузить</label>
+                  <label class="chk"><input type="radio" name="btn_mode" value="clone" {'checked' if cur_mode == 'clone' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Клонировать</label>
                 </div>
 
                 <div id="ir-learn-{cmd_alias}" style="{'display:block;' if cur_mode == 'learn' else 'display:none;'}margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
@@ -454,6 +461,10 @@ def _render_ir_config_view(
                   </div>
                 </div>
 
+                <div id="ir-existing-{cmd_alias}" style="{'display:block;' if cur_mode == 'existing' else 'display:none;'}margin-bottom:10px;">
+                  <span class="muted">Команда уже обучена на пульте под алиасом кондиционера <code>{ac_q}</code>.</span>
+                </div>
+
                 <div id="ir-manual-{cmd_alias}" style="{'display:block;' if cur_mode == 'manual' else 'display:none;'}margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
                   <div class="grid2">
                     <label>Pronto: <textarea name="pronto_code" rows="2">{html.escape(cur_pronto)}</textarea></label>
@@ -461,25 +472,35 @@ def _render_ir_config_view(
                   </div>
                 </div>
 
-                <div id="ir-load-{cmd_alias}" style="display:none;margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+                <div id="ir-preset-{cmd_alias}" style="{'display:block;' if cur_mode == 'preset' else 'display:none;'}margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+                  {f'''
                   <div class="inline-row" style="margin-bottom:8px;">
                     <span class="inline-lbl">Встроенный пресет:</span>
                     <select name="builtin_preset_select" style="width:auto;min-width:260px;">{builtin_opts}</select>
+                    <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='apply_ir_preset_button';">Загрузить из пресета</button>
                   </div>
+                  ''' if builtin_opts else ''}
                   <div class="inline-row">
-                    <span class="inline-lbl">Или файл:</span>
-                    <input type="file" accept=".json" style="width:auto;max-width:210px;" onchange="loadButtonPresetFile(this);">
+                    <span class="inline-lbl">Файл JSON:</span>
+                    <input type="file" accept=".json" style="width:auto;max-width:200px;" onchange="loadButtonPresetFile(this);">
                     <select class="btn-preset-sel" style="width:auto;min-width:150px;" onchange="syncButtonPresetAliases(this);"><option value="">— пресет —</option></select>
                     <select class="btn-alias-sel" style="width:auto;min-width:120px;"><option value="">— алиас —</option></select>
+                    <button type="submit" class="btn" onclick="if(!prepareButtonPresetSubmit(this.form))return false;document.getElementById('ir-act-{cmd_alias}').value='apply_ir_preset_button';">Загрузить из файла</button>
                   </div>
                 </div>
 
-                <div id="ir-clone-{cmd_alias}" style="display:none;margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
-                  {clone_body}
+                <div id="ir-clone-{cmd_alias}" style="{'display:block;' if cur_mode == 'clone' else 'display:none;'}margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+                  {f'''
+                  <div class="inline-row">
+                    <span class="inline-lbl">Клонировать с кнопки:</span>
+                    <select name="source_button" style="width:auto;min-width:260px;">{clone_opts}</select>
+                    <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='clone_ir_button';">Клонировать</button>
+                  </div>
+                  ''' if clone_opts else '<span class="muted">Клонирование недоступно: пока нет кнопок с сохранённым Pronto-кодом.</span>'}
                 </div>
 
-                <div class="row">
-                  <button type="submit" class="btn primary" onclick="setIrSaveAction('{cmd_alias}');">Сохранить</button>
+                <div class="row" style="margin-top:8px;">
+                  <button type="submit" class="btn primary" onclick="document.getElementById('ir-act-{cmd_alias}').value='save_ir_button';">Сохранить</button>
                   <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
                 </div>
               </form>
@@ -492,9 +513,9 @@ def _render_ir_config_view(
       <div class="card-head">
         <div>
           <h3>Настройка ИК-кодов</h3>
-          <div class="muted">Кондиционер: <strong>{html.escape(str(dev.get("device_name") or did))}</strong> · Алиас: <code>{html.escape(ir_alias)}</code></div>
+          <div class="muted">Кондиционер: <strong>{html.escape(ac_name)}</strong> · Алиас: <code>{ac_q}</code></div>
         </div>
-        <a class="btn" href="/settings?tab=settings&pair_id={did_q}">&larr; Назад к паре</a>
+        <a class="btn" href="{back_href}">&larr; Назад к паре</a>
       </div>
     </div>
     {"".join(blocks_html)}
@@ -504,8 +525,14 @@ def _render_ir_config_view(
 def _render_pair_form(
     cat: dict[str, Any],
     editing_dev: dict[str, Any] | None,
+    saved_remotes: list[dict[str, Any]],
+    saved_acs: list[dict[str, Any]],
     *,
     is_new: bool,
+    selected_remote_alias: str = "",
+    selected_ac_alias: str = "",
+    open_remote_box: bool = False,
+    open_ac_box: bool = False,
     validation_result: dict[str, Any] | None = None,
 ) -> str:
     remotes = cat.get("ir_remotes") or []
@@ -513,17 +540,53 @@ def _render_pair_form(
     areas = cat.get("areas") or []
 
     cur_did = str(editing_dev.get("device_id") or "") if editing_dev else ""
-    cur_name = str(editing_dev.get("device_name") or "") if editing_dev else ""
-    cur_alias = str(editing_dev.get("ir_device_name") or cur_did) if editing_dev else ""
-    cur_vendor = str(editing_dev.get("ir_vendor") or "") if editing_dev else ""
-    cur_rem_dev = str(editing_dev.get("remote_ha_device_id") or "") if editing_dev else ""
-    cur_rem_name = str(editing_dev.get("remote_ha_device_name") or "") if editing_dev else ""
-    cur_rem_alias = str(editing_dev.get("remote_alias") or "") if editing_dev else ""
-    cur_sens_dev = str(editing_dev.get("sensor_ha_device_id") or "") if editing_dev else ""
-    em = (editing_dev.get("entity_mapping") or {}) if editing_dev else {}
-    cur_rem_eid = str(em.get("remote_entity") or "")
-    cur_temp_eid = str(em.get("temperature_sensor") or "")
-    cur_hum_eid = str(em.get("humidity_sensor") or "")
+    cur_rem_alias = selected_remote_alias or (str(editing_dev.get("remote_alias") or "").strip() if editing_dev else "")
+    cur_ac_alias = selected_ac_alias or (str(editing_dev.get("ac_alias") or editing_dev.get("ir_device_name") or "").strip() if editing_dev else "")
+
+    if not cur_rem_alias and is_new:
+        cur_rem_alias = "__new__" if not saved_remotes else str(saved_remotes[0].get("remote_alias") or "__new__")
+    if not cur_ac_alias and is_new:
+        cur_ac_alias = "__new__" if not saved_acs else str(saved_acs[0].get("ac_alias") or "__new__")
+
+    rem_obj = next((r for r in saved_remotes if str(r.get("remote_alias") or "") == cur_rem_alias), None)
+    ac_obj = next((a for a in saved_acs if str(a.get("ac_alias") or "") == cur_ac_alias), None)
+
+    is_rem_new = cur_rem_alias == "__new__" or rem_obj is None
+    is_ac_new = cur_ac_alias == "__new__" or ac_obj is None
+
+    show_rem_box = is_rem_new or open_remote_box
+    show_ac_box = is_ac_new or open_ac_box
+
+    # Remote object fields
+    cur_rem_dev = str(rem_obj.get("ha_device_id") or "") if rem_obj else ""
+    cur_rem_name = str(rem_obj.get("remote_name") or "") if rem_obj else ""
+    cur_rem_alias_val = str(rem_obj.get("remote_alias") or "") if rem_obj else ""
+    cur_rem_eid = str(rem_obj.get("remote_entity") or "") if rem_obj else ""
+    cur_sens_dev = str(rem_obj.get("sensor_ha_device_id") or "") if rem_obj else ""
+    cur_temp_eid = str(rem_obj.get("temperature_sensor") or "") if rem_obj else ""
+    cur_hum_eid = str(rem_obj.get("humidity_sensor") or "") if rem_obj else ""
+
+    # AC object fields
+    cur_ac_name = str(ac_obj.get("ac_name") or "") if ac_obj else ""
+    cur_ac_alias_val = str(ac_obj.get("ac_alias") or "") if ac_obj else ""
+    cur_ac_vendor = str(ac_obj.get("ir_vendor") or "") if ac_obj else ""
+
+    # Dropdown options for saved remotes + "Новый"
+    rem_sel_opts = "".join(
+        f'<option value="{html.escape(str(r["remote_alias"]), quote=True)}" {"selected" if str(r["remote_alias"]) == cur_rem_alias else ""}>'
+        f'{html.escape(str(r.get("remote_name") or r["remote_alias"]))} ({html.escape(str(r["remote_alias"]))})</option>'
+        for r in saved_remotes
+    ) + f'<option value="__new__" {"selected" if is_rem_new else ""}>Новый</option>'
+
+    # Dropdown options for saved ACs + "Новый"
+    ac_sel_opts = "".join(
+        f'<option value="{html.escape(str(a["ac_alias"]), quote=True)}" {"selected" if str(a["ac_alias"]) == cur_ac_alias else ""}>'
+        f'{html.escape(str(a.get("ac_name") or a["ac_alias"]))} ({html.escape(str(a["ac_alias"]))})</option>'
+        for a in saved_acs
+    ) + f'<option value="__new__" {"selected" if is_ac_new else ""}>Новый</option>'
+
+    remotes_map = {str(r["remote_alias"]): r for r in saved_remotes}
+    acs_map = {str(a["ac_alias"]): a for a in saved_acs}
 
     area_opts = '<option value="">Все комнаты</option>' + "".join(
         f'<option value="{html.escape(str(a.get("name") or ""), quote=True)}">{html.escape(str(a.get("name") or ""))}</option>'
@@ -545,12 +608,12 @@ def _render_pair_form(
         )
     rem_opts = "".join(rem_opts_parts)
 
-    sens_opts_parts = ['<option value="">— Авто / с пульта —</option>']
+    sens_opts_parts = ['<option value="">Авто / пульт</option>']
     for s in sensors:
         s_did = str(s.get("ha_device_id") or "")
         s_area = str(s.get("area_name") or "")
         s_label = f"{s['name']} [{s_area}]" if s_area else str(s["name"])
-        sel = "selected" if s_did == cur_sens_dev else ""
+        sel = "selected" if (not is_rem_new and s_did == cur_sens_dev) else ""
         sens_opts_parts.append(
             f'<option value="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {sel}>{html.escape(s_label)}</option>'
         )
@@ -579,30 +642,45 @@ def _render_pair_form(
         for e in s.get("temperature_entities") or []:
             seen_temp.add(e)
             temp_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if e == cur_temp_eid else ""}>{html.escape(e)}</option>'
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if (not is_rem_new and e == cur_temp_eid) else ""}>{html.escape(e)}</option>'
             )
         for e in s.get("humidity_entities") or []:
             seen_hum.add(e)
             hum_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if e == cur_hum_eid else ""}>{html.escape(e)}</option>'
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if (not is_rem_new and e == cur_hum_eid) else ""}>{html.escape(e)}</option>'
             )
-    if cur_temp_eid and cur_temp_eid not in seen_temp:
+    if not is_rem_new and cur_temp_eid and cur_temp_eid not in seen_temp:
         temp_ent_parts.append(f'<option value="{html.escape(cur_temp_eid, quote=True)}" selected>{html.escape(cur_temp_eid)}</option>')
-    if cur_hum_eid and cur_hum_eid not in seen_hum:
+    if not is_rem_new and cur_hum_eid and cur_hum_eid not in seen_hum:
         hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
 
-    cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors}, ensure_ascii=False))
-    title = "Новая пара" if is_new else f"Пара: {cur_name or cur_did}"
-    val_html = _render_validation_box(validation_result) if (validation_result and not is_new) else ""
+    cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors, "saved_remotes": remotes_map, "saved_acs": acs_map}, ensure_ascii=False))
+    title = "Новая пара" if is_new else f"Пара: {_format_pair_label(editing_dev or {})}"
+    val_html = _render_validation_box(validation_result) if validation_result else ""
+
+    ac_q = html.escape(cur_ac_alias_val, quote=True)
+    did_q = html.escape(cur_did, quote=True)
     det_btn = (
-        f'<a class="btn" href="/settings?tab=settings&view=ir&device_id={html.escape(cur_did, quote=True)}">Детально</a>'
-        if not is_new
-        else '<button type="button" class="btn" disabled title="Сначала сохраните пару">Детально</button>'
+        f'<a class="btn" id="btn-ac-detail" href="/settings?tab=settings&view=ir&ac_alias={ac_q}'
+        + (f'&pair_id={did_q}' if cur_did else '')
+        + '">Детально</a>'
+        if not is_ac_new
+        else '<button type="button" class="btn" id="btn-ac-detail" disabled title="Сначала сохраните кондиционер">Детально</button>'
     )
-    chk_btn = (
-        "<button type=\"submit\" class=\"btn\" onclick=\"document.getElementById('pair-action').value='validate_room';\">Проверить</button>"
-        if not is_new
-        else '<button type="button" class="btn" disabled title="Сначала сохраните пару">Проверить</button>'
+    del_rem_btn = (
+        '<button type="submit" class="btn danger" id="btn-rem-del" onclick="if(!confirm(\'Удалить этот пульт?\'))return false;document.getElementById(\'pair-action\').value=\'delete_remote\';">Удалить</button>'
+        if not is_rem_new
+        else ""
+    )
+    del_ac_btn = (
+        '<button type="submit" class="btn danger" id="btn-ac-del" onclick="if(!confirm(\'Удалить этот кондиционер и все его сохранённые ИК-коды?\'))return false;document.getElementById(\'pair-action\').value=\'delete_ac\';">Удалить</button>'
+        if not is_ac_new
+        else ""
+    )
+    del_pair_btn = (
+        '<button type="submit" class="btn danger" onclick="if(!confirm(\'Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе.\'))return false;document.getElementById(\'pair-action\').value=\'delete_pair\';">Удалить</button>'
+        if not is_new and cur_did
+        else ""
     )
 
     return f"""
@@ -614,24 +692,42 @@ def _render_pair_form(
       {val_html}
       <form method="post" action="/settings?tab=settings" id="pair-form">
         <input type="hidden" name="action" id="pair-action" value="save_pair">
-        <input type="hidden" name="orig_device_id" value="{html.escape(cur_did, quote=True)}">
-        <input type="hidden" name="device_id" value="{html.escape(cur_did, quote=True)}">
-        <input type="hidden" name="from_pair" value="1">
+        <input type="hidden" name="orig_device_id" value="{did_q}">
+        <input type="hidden" name="device_id" value="{did_q}">
+        <input type="hidden" name="orig_remote_alias" id="inp-orig-rem-alias" value="{html.escape(cur_rem_alias_val, quote=True)}">
+        <input type="hidden" name="orig_ac_alias" id="inp-orig-ac-alias" value="{ac_q}">
 
-        <div class="section-box">
+        <div class="grid2" style="margin-bottom:12px;">
+          <div>
+            <label>Пульт:</label>
+            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;">
+              <select name="selected_remote_alias" id="sel-pair-remote" onchange="onPairRemoteSelectChange();" style="flex:1;">{rem_sel_opts}</select>
+              <button type="button" class="btn" id="btn-toggle-remote" onclick="toggleObjBox('remote-obj-box');" style="{'display:none;' if is_rem_new else ''}">Изменить</button>
+            </div>
+          </div>
+          <div>
+            <label>Кондиционер:</label>
+            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;">
+              <select name="selected_ac_alias" id="sel-pair-ac" onchange="onPairAcSelectChange();" style="flex:1;">{ac_sel_opts}</select>
+              <button type="button" class="btn" id="btn-toggle-ac" onclick="toggleObjBox('ac-obj-box');" style="{'display:none;' if is_ac_new else ''}">Изменить</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-box" id="remote-obj-box" style="{'display:block;' if show_rem_box else 'display:none;'}margin-bottom:12px;">
           <div class="section-title">Пульт и датчики</div>
           <div class="grid2">
             <label>Комната:
               <select id="sel-room-area" onchange="applyRoomAndDeviceFilters();">{area_opts}</select>
             </label>
-            <label>ИК-пульт:
+            <label>ИК-пульт HA:
               <select name="remote_ha_device_id" id="sel-remote-dev" onchange="onRemoteDeviceChanged();">{rem_opts}</select>
             </label>
             <label>Название пульта:
-              <input type="text" name="remote_ha_device_name" id="inp-remote-name" value="{html.escape(cur_rem_name)}" placeholder="SmartIR Living">
+              <input type="text" name="remote_ha_device_name" id="inp-remote-name" value="{html.escape(cur_rem_name)}" placeholder="Например: ИК-пульт Спальня">
             </label>
             <label>Алиас пульта:
-              <input type="text" name="remote_alias" id="inp-remote-alias" value="{html.escape(cur_rem_alias)}" placeholder="living_ir">
+              <input type="text" name="remote_alias" id="inp-remote-alias" value="{html.escape(cur_rem_alias_val)}" placeholder="smartir_bedroom" readonly style="background:#eaeef2;color:#57606a;">
             </label>
             <label id="wrap-remote-ent" style="{'display:flex;' if cur_rem_multi else 'display:none;'}">Сущность пульта:
               <select name="remote_entity" id="sel-remote-ent">{"".join(rem_ent_parts)}</select>
@@ -646,21 +742,30 @@ def _render_pair_form(
               <select name="humidity_sensor" id="sel-hum-ent">{"".join(hum_ent_parts)}</select>
             </label>
           </div>
+          <div class="row" style="margin-top:10px;">
+            <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_remote';">Сохранить</button>
+            <button type="submit" class="btn" onclick="document.getElementById('pair-action').value='validate_remote';">Проверить</button>
+            {del_rem_btn}
+          </div>
         </div>
 
-        <div class="section-box" style="margin-top:12px;">
+        <div class="section-box" id="ac-obj-box" style="{'display:block;' if show_ac_box else 'display:none;'}margin-bottom:12px;">
           <div class="section-title">Кондиционер</div>
           <div class="grid3">
-            <label>Название: <input type="text" name="device_name" value="{html.escape(cur_name)}" placeholder="Спальня" required></label>
-            <label>Алиас: <input type="text" name="ir_device_name" value="{html.escape(cur_alias)}" placeholder="lg_bedroom" required></label>
-            <label>Вендор: <input type="text" name="ir_vendor" value="{html.escape(cur_vendor)}" placeholder="LG"></label>
+            <label>Название: <input type="text" name="device_name" id="inp-ac-name" value="{html.escape(cur_ac_name)}" placeholder="Спальня"></label>
+            <label>Алиас: <input type="text" name="ir_device_name" id="inp-ac-alias" value="{html.escape(cur_ac_alias_val)}" placeholder="lg_bedroom"></label>
+            <label>Вендор: <input type="text" name="ir_vendor" id="inp-ac-vendor" value="{html.escape(cur_ac_vendor)}" placeholder="LG"></label>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_ac';">Сохранить</button>
+            {det_btn}
+            {del_ac_btn}
           </div>
         </div>
 
         <div class="row" style="margin-top:12px;">
           <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_pair';">Сохранить</button>
-          {chk_btn}
-          {det_btn}
+          {del_pair_btn}
         </div>
       </form>
     </div>
@@ -674,6 +779,11 @@ def render_settings_page(
     selected_device_id: str = "",
     pair_id: str = "",
     view: str = "",
+    ac_alias: str = "",
+    selected_remote_alias: str = "",
+    selected_ac_alias: str = "",
+    open_remote_box: bool = False,
+    open_ac_box: bool = False,
     show_help: bool = False,
     ha_catalog: dict[str, Any] | None = None,
     flash_msg: str = "",
@@ -832,15 +942,54 @@ def render_settings_page(
 
     elif active_tab == "settings":
         cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
-        if view == "ir" and sel_dev:
-            body_html = _render_ir_config_view(sel_dev, devices, cat)
+        saved_remotes = store.list_remotes()
+        saved_acs = store.list_air_conditioners()
+        if view == "ir":
+            target_ac_alias = ac_alias or (str(sel_dev.get("ac_alias") or sel_dev.get("ir_device_name") or "") if sel_dev else "")
+            ac_obj = store.get_air_conditioner(target_ac_alias)
+            if ac_obj:
+                pair_rem_eid = ""
+                if pair_id:
+                    pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
+                    if pdev:
+                        pair_rem_eid = str((pdev.get("entity_mapping") or {}).get("remote_entity") or "")
+                body_html = _render_ir_config_view(
+                    ac_obj,
+                    saved_acs,
+                    cat,
+                    pair_id=pair_id,
+                    pair_remote_eid=pair_rem_eid,
+                )
+            else:
+                body_html = '<div class="card"><p class="muted">Кондиционер для настройки ИК-кодов не найден.</p></div>'
         elif pair_id == "__new__":
-            body_html = _render_pair_form(cat, None, is_new=True)
+            body_html = _render_pair_form(
+                cat,
+                None,
+                saved_remotes,
+                saved_acs,
+                is_new=True,
+                selected_remote_alias=selected_remote_alias,
+                selected_ac_alias=selected_ac_alias,
+                open_remote_box=open_remote_box,
+                open_ac_box=open_ac_box,
+                validation_result=validation_result,
+            )
         elif pair_id:
             target = next((d for d in devices if d.get("device_id") == pair_id), None)
             if target:
-                v_res = validation_result if (validation_result and validation_result.get("device_id") == pair_id) else None
-                body_html = _render_pair_form(cat, target, is_new=False, validation_result=v_res)
+                body_html = _render_pair_form(
+                    cat,
+                    target,
+                    saved_remotes,
+                    saved_acs,
+                    is_new=False,
+                    selected_remote_alias=selected_remote_alias,
+                    selected_ac_alias=selected_ac_alias,
+                    open_remote_box=open_remote_box,
+                    open_ac_box=open_ac_box,
+                    validation_result=validation_result,
+                )
             else:
                 body_html = '<div class="card"><p class="muted">Пара не найдена.</p></div>'
         else:
@@ -850,21 +999,7 @@ def render_settings_page(
                 did_q = html.escape(did, quote=True)
                 pair_lbl = _format_pair_label(d)
                 pair_rows.append(
-                    f"""
-                    <div class="pair-item">
-                      <div class="card-head" style="margin-bottom:0;">
-                        <div class="pair-summary">{html.escape(pair_lbl)}</div>
-                        <div class="row">
-                          <a class="btn" href="/settings?tab=settings&pair_id={did_q}">Изменить</a>
-                          <form method="post" action="/settings?tab=settings" style="margin:0;" onsubmit="return confirm('Удалить пару?');">
-                            <input type="hidden" name="action" value="delete_pair">
-                            <input type="hidden" name="device_id" value="{did_q}">
-                            <button type="submit" class="btn danger">Удалить</button>
-                          </form>
-                        </div>
-                      </div>
-                    </div>
-                    """
+                    f'<a class="pair-row-link" href="/settings?tab=settings&pair_id={did_q}">{html.escape(pair_lbl)}</a>'
                 )
             pairs_list_html = "".join(pair_rows) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
 
@@ -913,7 +1048,11 @@ def render_settings_page(
   .card-head{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;}}
   .section-box{{padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;}}
   .section-title{{font-size:13px;font-weight:700;color:#24292f;margin-bottom:10px;}}
+  .grid3{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}}
   .pair-item{{border-top:1px solid #eaeef2;padding:12px 0;}}
+  .pair-row-link{{display:block;padding:12px 10px;border-top:1px solid #eaeef2;text-decoration:none;color:#1f2328;font-size:14px;font-weight:500;border-radius:6px;transition:background .12s;}}
+  .pair-row-link:first-of-type{{border-top:none;}}
+  .pair-row-link:hover{{background:#f3f6fa;color:#0969da;}}
   .pair-item:first-of-type{{border-top:none;padding-top:4px;}}
   .pair-summary{{display:flex;flex-wrap:wrap;gap:16px;font-size:14px;}}
   h2,h3{{margin:0 0 8px 0;}}
@@ -986,6 +1125,70 @@ function onProfileSelectChange(sel) {{
   }});
   const ren = document.getElementById('inp-prof-rename');
   if (ren && hasVal) ren.placeholder = x.name || 'Новое название';
+}}
+function toggleObjBox(id) {{
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.display = (el.style.display === 'none' || !el.style.display) ? 'block' : 'none';
+}}
+function onPairRemoteSelectChange() {{
+  const sel = document.getElementById('sel-pair-remote');
+  const box = document.getElementById('remote-obj-box');
+  const btn = document.getElementById('btn-toggle-remote');
+  const ed = document.getElementById('pair-editor');
+  if (!sel || !box || !ed) return;
+  const val = sel.value;
+  const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{{}}');
+  const saved = (cat.saved_remotes || {{}})[val];
+  if (val === '__new__' || !saved) {{
+    box.style.display = 'block';
+    if (btn) btn.style.display = 'none';
+    document.getElementById('inp-orig-rem-alias').value = '';
+    document.getElementById('sel-remote-dev').value = '';
+    document.getElementById('inp-remote-name').value = '';
+    document.getElementById('inp-remote-alias').value = '';
+    document.getElementById('sel-remote-ent').value = '';
+    document.getElementById('sel-sensor-dev').value = '';
+    document.getElementById('sel-temp-ent').value = '';
+    document.getElementById('sel-hum-ent').value = '';
+  }} else {{
+    box.style.display = 'none';
+    if (btn) btn.style.display = 'inline-block';
+    document.getElementById('inp-orig-rem-alias').value = saved.remote_alias || '';
+    document.getElementById('sel-remote-dev').value = saved.ha_device_id || '';
+    document.getElementById('inp-remote-name').value = saved.remote_name || '';
+    document.getElementById('inp-remote-alias').value = saved.remote_alias || '';
+    document.getElementById('sel-remote-ent').value = saved.remote_entity || '';
+    document.getElementById('sel-sensor-dev').value = saved.sensor_ha_device_id || '';
+    document.getElementById('sel-temp-ent').value = saved.temperature_sensor || '';
+    document.getElementById('sel-hum-ent').value = saved.humidity_sensor || '';
+  }}
+  applyRoomAndDeviceFilters();
+}}
+function onPairAcSelectChange() {{
+  const sel = document.getElementById('sel-pair-ac');
+  const box = document.getElementById('ac-obj-box');
+  const btn = document.getElementById('btn-toggle-ac');
+  const ed = document.getElementById('pair-editor');
+  if (!sel || !box || !ed) return;
+  const val = sel.value;
+  const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{{}}');
+  const saved = (cat.saved_acs || {{}})[val];
+  if (val === '__new__' || !saved) {{
+    box.style.display = 'block';
+    if (btn) btn.style.display = 'none';
+    document.getElementById('inp-orig-ac-alias').value = '';
+    document.getElementById('inp-ac-name').value = '';
+    document.getElementById('inp-ac-alias').value = '';
+    document.getElementById('inp-ac-vendor').value = '';
+  }} else {{
+    box.style.display = 'none';
+    if (btn) btn.style.display = 'inline-block';
+    document.getElementById('inp-orig-ac-alias').value = saved.ac_alias || '';
+    document.getElementById('inp-ac-name').value = saved.ac_name || '';
+    document.getElementById('inp-ac-alias').value = saved.ac_alias || '';
+    document.getElementById('inp-ac-vendor').value = saved.ir_vendor || '';
+  }}
 }}
 function onRemoteDeviceChanged() {{
   const box = document.getElementById('pair-editor');
@@ -1107,4 +1310,4 @@ document.addEventListener('DOMContentLoaded', () => {{
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/settings_ui.py | pair editor, 3-block IR detail view, and cloud-aligned profiles UI
+# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/settings_ui.py | pair editor, 3-block IR detail view, and cloud-aligned profiles UI

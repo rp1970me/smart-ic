@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -383,6 +383,36 @@ class StateStore:
                     ON ic_telemetry_points(expires_at);
                 """
             )
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS ic_remotes (
+                    remote_alias TEXT PRIMARY KEY,
+                    remote_name TEXT NOT NULL DEFAULT '',
+                    ha_device_id TEXT NOT NULL DEFAULT '',
+                    remote_entity TEXT NOT NULL DEFAULT '',
+                    sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                    sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                    temperature_sensor TEXT NOT NULL DEFAULT '',
+                    humidity_sensor TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ic_air_conditioners (
+                    ac_alias TEXT PRIMARY KEY,
+                    ac_name TEXT NOT NULL DEFAULT '',
+                    ir_vendor TEXT NOT NULL DEFAULT '',
+                    ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                    ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                    ir_pronto_off TEXT NOT NULL DEFAULT '',
+                    ir_b64_winter TEXT NOT NULL DEFAULT '',
+                    ir_b64_summer TEXT NOT NULL DEFAULT '',
+                    ir_b64_off TEXT NOT NULL DEFAULT '',
+                    ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
+                    ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
             cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
             if "ir_vendor" not in cols:
                 self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_vendor TEXT NOT NULL DEFAULT ''")
@@ -390,7 +420,75 @@ class StateStore:
                 self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}'")
             if "remote_alias" not in cols:
                 self._conn.execute("ALTER TABLE ic_devices ADD COLUMN remote_alias TEXT NOT NULL DEFAULT ''")
+            if "ac_alias" not in cols:
+                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ac_alias TEXT NOT NULL DEFAULT ''")
+            self._migrate_split_objects_locked()
             self._conn.commit()
+
+    def _migrate_split_objects_locked(self) -> None:
+        now_iso = _utc_iso()
+        rows = self._conn.execute("SELECT * FROM ic_devices").fetchall()
+        for r in rows:
+            d = dict(r)
+            did = str(d.get("device_id") or "").strip()
+            em = _parse_json_dict(d.get("entity_mapping_json"))
+            ac_alias = str(d.get("ac_alias") or d.get("ir_device_name") or did).strip()
+            if ac_alias:
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO ic_air_conditioners (
+                        ac_alias, ac_name, ir_vendor,
+                        ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
+                        ir_b64_winter, ir_b64_summer, ir_b64_off,
+                        ir_cmd_modes_json, ir_tested_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ac_alias,
+                        str(d.get("device_name") or ac_alias).strip(),
+                        str(d.get("ir_vendor") or "").strip(),
+                        str(d.get("ir_pronto_winter") or "").strip(),
+                        str(d.get("ir_pronto_summer") or "").strip(),
+                        str(d.get("ir_pronto_off") or "").strip(),
+                        str(d.get("ir_b64_winter") or "").strip(),
+                        str(d.get("ir_b64_summer") or "").strip(),
+                        str(d.get("ir_b64_off") or "").strip(),
+                        str(d.get("ir_cmd_modes_json") or "{}"),
+                        str(d.get("ir_tested_json") or "{}"),
+                        str(d.get("updated_at") or now_iso),
+                    ),
+                )
+                if not str(d.get("ac_alias") or "").strip():
+                    self._conn.execute("UPDATE ic_devices SET ac_alias=? WHERE device_id=?", (ac_alias, did))
+
+            rem_eid = str(em.get("remote_entity") or "").strip()
+            rem_ha_id = str(d.get("remote_ha_device_id") or "").strip()
+            rem_alias = str(d.get("remote_alias") or "").strip()
+            if not rem_alias and (rem_ha_id or rem_eid):
+                rem_alias = rem_eid.split(".", 1)[-1] if rem_eid else rem_ha_id
+            if rem_alias:
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO ic_remotes (
+                        remote_alias, remote_name, ha_device_id, remote_entity,
+                        sensor_ha_device_id, sensor_ha_device_name,
+                        temperature_sensor, humidity_sensor, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        rem_alias,
+                        str(d.get("remote_ha_device_name") or rem_alias).strip(),
+                        rem_ha_id,
+                        rem_eid,
+                        str(d.get("sensor_ha_device_id") or "").strip(),
+                        str(d.get("sensor_ha_device_name") or "").strip(),
+                        str(em.get("temperature_sensor") or "").strip(),
+                        str(em.get("humidity_sensor") or "").strip(),
+                        str(d.get("updated_at") or now_iso),
+                    ),
+                )
+                if not str(d.get("remote_alias") or "").strip():
+                    self._conn.execute("UPDATE ic_devices SET remote_alias=? WHERE device_id=?", (rem_alias, did))
 
     def close(self) -> None:
         with self._lock:
@@ -443,10 +541,45 @@ class StateStore:
             dev_cnt = int(self._conn.execute("SELECT COUNT(*) FROM ic_devices").fetchone()[0])
             return dev_cnt == 0
 
+    def _enrich_pair_row_locked(self, d: dict[str, Any]) -> dict[str, Any]:
+        rem_alias = str(d.get("remote_alias") or "").strip()
+        ac_alias = str(d.get("ac_alias") or d.get("ir_device_name") or "").strip()
+        em = _parse_json_dict(d.get("entity_mapping_json"))
+        if rem_alias:
+            r_row = self._conn.execute("SELECT * FROM ic_remotes WHERE remote_alias=?", (rem_alias,)).fetchone()
+            if r_row:
+                rr = dict(r_row)
+                d["remote_ha_device_id"] = str(rr.get("ha_device_id") or "")
+                d["remote_ha_device_name"] = str(rr.get("remote_name") or rem_alias)
+                d["sensor_ha_device_id"] = str(rr.get("sensor_ha_device_id") or "")
+                d["sensor_ha_device_name"] = str(rr.get("sensor_ha_device_name") or "")
+                em["remote_entity"] = str(rr.get("remote_entity") or "")
+                em["temperature_sensor"] = str(rr.get("temperature_sensor") or "")
+                em["humidity_sensor"] = str(rr.get("humidity_sensor") or "")
+                d["entity_mapping_json"] = json.dumps(em, ensure_ascii=False)
+        if ac_alias:
+            a_row = self._conn.execute("SELECT * FROM ic_air_conditioners WHERE ac_alias=?", (ac_alias,)).fetchone()
+            if a_row:
+                ar = dict(a_row)
+                d["ac_alias"] = ac_alias
+                d["ir_device_name"] = ac_alias
+                if ar.get("ac_name"):
+                    d["device_name"] = str(ar["ac_name"])
+                d["ir_vendor"] = str(ar.get("ir_vendor") or "")
+                d["ir_pronto_winter"] = str(ar.get("ir_pronto_winter") or "")
+                d["ir_pronto_summer"] = str(ar.get("ir_pronto_summer") or "")
+                d["ir_pronto_off"] = str(ar.get("ir_pronto_off") or "")
+                d["ir_b64_winter"] = str(ar.get("ir_b64_winter") or "")
+                d["ir_b64_summer"] = str(ar.get("ir_b64_summer") or "")
+                d["ir_b64_off"] = str(ar.get("ir_b64_off") or "")
+                d["ir_cmd_modes_json"] = str(ar.get("ir_cmd_modes_json") or "{}")
+                d["ir_tested_json"] = str(ar.get("ir_tested_json") or "{}")
+        return d
+
     def list_device_states(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM ic_devices ORDER BY device_name, device_id").fetchall()
-            return [dict(r) for r in rows]
+            return [self._enrich_pair_row_locked(dict(r)) for r in rows]
 
     def get_device_state(self, device_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -454,7 +587,203 @@ class StateStore:
                 "SELECT * FROM ic_devices WHERE device_id = ?",
                 (str(device_id or "").strip(),),
             ).fetchone()
+            return self._enrich_pair_row_locked(dict(row)) if row else None
+
+    def list_remotes(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM ic_remotes ORDER BY remote_name, remote_alias").fetchall()
+            return [dict(r) for r in rows]
+
+    def get_remote(self, remote_alias: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ic_remotes WHERE remote_alias = ?",
+                (str(remote_alias or "").strip(),),
+            ).fetchone()
             return dict(row) if row else None
+
+    def upsert_remote(self, data: dict[str, Any], old_alias: str = "") -> str:
+        alias = str(data.get("remote_alias") or "").strip()
+        if not alias:
+            raise ValueError("remote_alias is required")
+        old_a = str(old_alias or "").strip()
+        existing = self.get_remote(old_a or alias) or {}
+        now_iso = _utc_iso()
+        rname = str(data.get("remote_name") or existing.get("remote_name") or alias).strip()
+        ha_did = str(data.get("ha_device_id", existing.get("ha_device_id", "")) or "").strip()
+        rem_eid = str(data.get("remote_entity", existing.get("remote_entity", "")) or "").strip()
+        sens_did = str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip()
+        sens_name = str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip()
+        temp_s = str(data.get("temperature_sensor", existing.get("temperature_sensor", "")) or "").strip()
+        hum_s = str(data.get("humidity_sensor", existing.get("humidity_sensor", "")) or "").strip()
+        with self._lock:
+            if old_a and old_a != alias:
+                if self._conn.execute("SELECT 1 FROM ic_remotes WHERE remote_alias=?", (alias,)).fetchone():
+                    raise ValueError(f"Пульт с алиасом '{alias}' уже существует.")
+                self._conn.execute("DELETE FROM ic_remotes WHERE remote_alias=?", (old_a,))
+                self._conn.execute("UPDATE ic_devices SET remote_alias=?, remote_ha_device_name=? WHERE remote_alias=?", (alias, rname, old_a))
+            self._conn.execute(
+                """
+                INSERT INTO ic_remotes (
+                    remote_alias, remote_name, ha_device_id, remote_entity,
+                    sensor_ha_device_id, sensor_ha_device_name,
+                    temperature_sensor, humidity_sensor, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(remote_alias) DO UPDATE SET
+                    remote_name=excluded.remote_name,
+                    ha_device_id=excluded.ha_device_id,
+                    remote_entity=excluded.remote_entity,
+                    sensor_ha_device_id=excluded.sensor_ha_device_id,
+                    sensor_ha_device_name=excluded.sensor_ha_device_name,
+                    temperature_sensor=excluded.temperature_sensor,
+                    humidity_sensor=excluded.humidity_sensor,
+                    updated_at=excluded.updated_at
+                """,
+                (alias, rname, ha_did, rem_eid, sens_did, sens_name, temp_s, hum_s, now_iso),
+            )
+            self._conn.commit()
+        return alias
+
+    def delete_remote(self, remote_alias: str) -> tuple[bool, str]:
+        alias = str(remote_alias or "").strip()
+        if not alias:
+            return False, "Не указан алиас пульта."
+        with self._lock:
+            used = self._conn.execute(
+                "SELECT device_name, device_id FROM ic_devices WHERE remote_alias=?",
+                (alias,),
+            ).fetchall()
+            if used:
+                names = ", ".join(str(r["device_name"] or r["device_id"]) for r in used)
+                return False, f"Нельзя удалить пульт «{alias}»: он используется в паре ({names})."
+            self._conn.execute("DELETE FROM ic_remotes WHERE remote_alias=?", (alias,))
+            self._conn.commit()
+        return True, f"Пульт «{alias}» удалён."
+
+    def list_air_conditioners(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM ic_air_conditioners ORDER BY ac_name, ac_alias").fetchall()
+            return [dict(r) for r in rows]
+
+    def get_air_conditioner(self, ac_alias: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM ic_air_conditioners WHERE ac_alias = ?",
+                (str(ac_alias or "").strip(),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_air_conditioner(self, data: dict[str, Any], old_alias: str = "") -> str:
+        alias = str(data.get("ac_alias") or data.get("ir_device_name") or "").strip()
+        if not alias:
+            raise ValueError("ac_alias is required")
+        old_a = str(old_alias or "").strip()
+        existing = self.get_air_conditioner(old_a or alias) or {}
+        now_iso = _utc_iso()
+        ac_name = str(data.get("ac_name") or data.get("device_name") or existing.get("ac_name") or alias).strip()
+        vendor = str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip()
+        ir_cmd_modes = data.get("ir_cmd_modes")
+        modes_json = json.dumps(ir_cmd_modes, ensure_ascii=False) if isinstance(ir_cmd_modes, dict) else str(data.get("ir_cmd_modes_json") or existing.get("ir_cmd_modes_json") or "{}")
+        ir_tested = data.get("ir_tested")
+        tested_json = json.dumps(ir_tested, ensure_ascii=False) if isinstance(ir_tested, dict) else str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
+        with self._lock:
+            if old_a and old_a != alias:
+                if self._conn.execute("SELECT 1 FROM ic_air_conditioners WHERE ac_alias=?", (alias,)).fetchone():
+                    raise ValueError(f"Кондиционер с алиасом '{alias}' уже существует.")
+                self._conn.execute("DELETE FROM ic_air_conditioners WHERE ac_alias=?", (old_a,))
+                self._conn.execute(
+                    "UPDATE ic_devices SET ac_alias=?, ir_device_name=?, device_name=? WHERE ac_alias=?",
+                    (alias, alias, ac_name, old_a),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE ic_devices SET device_name=? WHERE ac_alias=?",
+                    (ac_name, alias),
+                )
+            self._conn.execute(
+                """
+                INSERT INTO ic_air_conditioners (
+                    ac_alias, ac_name, ir_vendor,
+                    ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
+                    ir_b64_winter, ir_b64_summer, ir_b64_off,
+                    ir_cmd_modes_json, ir_tested_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(ac_alias) DO UPDATE SET
+                    ac_name=excluded.ac_name,
+                    ir_vendor=excluded.ir_vendor,
+                    ir_pronto_winter=excluded.ir_pronto_winter,
+                    ir_pronto_summer=excluded.ir_pronto_summer,
+                    ir_pronto_off=excluded.ir_pronto_off,
+                    ir_b64_winter=excluded.ir_b64_winter,
+                    ir_b64_summer=excluded.ir_b64_summer,
+                    ir_b64_off=excluded.ir_b64_off,
+                    ir_cmd_modes_json=excluded.ir_cmd_modes_json,
+                    ir_tested_json=excluded.ir_tested_json,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    alias,
+                    ac_name,
+                    vendor,
+                    str(data.get("ir_pronto_winter", existing.get("ir_pronto_winter", "")) or "").strip(),
+                    str(data.get("ir_pronto_summer", existing.get("ir_pronto_summer", "")) or "").strip(),
+                    str(data.get("ir_pronto_off", existing.get("ir_pronto_off", "")) or "").strip(),
+                    str(data.get("ir_b64_winter", existing.get("ir_b64_winter", "")) or "").strip(),
+                    str(data.get("ir_b64_summer", existing.get("ir_b64_summer", "")) or "").strip(),
+                    str(data.get("ir_b64_off", existing.get("ir_b64_off", "")) or "").strip(),
+                    modes_json,
+                    tested_json,
+                    now_iso,
+                ),
+            )
+            self._conn.commit()
+        return alias
+
+    def delete_air_conditioner(self, ac_alias: str) -> tuple[bool, str]:
+        alias = str(ac_alias or "").strip()
+        if not alias:
+            return False, "Не указан алиас кондиционера."
+        with self._lock:
+            used = self._conn.execute(
+                "SELECT device_name, device_id FROM ic_devices WHERE ac_alias=?",
+                (alias,),
+            ).fetchall()
+            if used:
+                names = ", ".join(str(r["device_name"] or r["device_id"]) for r in used)
+                return False, f"Нельзя удалить кондиционер «{alias}»: он используется в паре ({names})."
+            self._conn.execute("DELETE FROM ic_air_conditioners WHERE ac_alias=?", (alias,))
+            self._conn.commit()
+        return True, f"Кондиционер «{alias}» удалён."
+
+    def clone_ir_button_for_ac(self, target_ac_alias: str, target_cmd: str, source_ac_alias: str, source_cmd: str) -> bool:
+        cmd_fields = {
+            "on_winter": ("ir_pronto_winter", "ir_b64_winter"),
+            "on_summer": ("ir_pronto_summer", "ir_b64_summer"),
+            "off": ("ir_pronto_off", "ir_b64_off"),
+        }
+        if target_cmd not in cmd_fields or source_cmd not in cmd_fields:
+            return False
+        src = self.get_air_conditioner(source_ac_alias)
+        tgt = self.get_air_conditioner(target_ac_alias)
+        if not src or not tgt:
+            return False
+        sp_f, sb_f = cmd_fields[source_cmd]
+        tp_f, tb_f = cmd_fields[target_cmd]
+        pronto = str(src.get(sp_f) or "").strip()
+        if not pronto:
+            return False
+        b64 = str(src.get(sb_f) or "").strip()
+        modes = _parse_json_dict(tgt.get("ir_cmd_modes_json"))
+        modes[target_cmd] = "manual"
+        self.upsert_air_conditioner(
+            {
+                "ac_alias": target_ac_alias,
+                tp_f: pronto,
+                tb_f: b64,
+                "ir_cmd_modes": modes,
+            }
+        )
+        return True
 
     def upsert_device(self, data: dict[str, Any]) -> None:
         dev_id = str(data.get("device_id") or "").strip()
@@ -490,9 +819,11 @@ class StateStore:
         if hum_val is not None and not math.isfinite(safe_float(hum_val, float("nan"))):
             hum_val = None
 
+        ac_alias_val = str(data["ac_alias"] if "ac_alias" in data else (data["ir_device_name"] if "ir_device_name" in data else (existing.get("ac_alias") or existing.get("ir_device_name") or ""))).strip()
         params = (
             dev_id,
             str(data.get("device_name") or existing.get("device_name") or dev_id).strip(),
+            ac_alias_val,
             str(data.get("remote_ha_device_id", existing.get("remote_ha_device_id", "")) or "").strip(),
             str(data.get("remote_ha_device_name", existing.get("remote_ha_device_name", "")) or "").strip(),
             str(data.get("remote_alias", existing.get("remote_alias", "")) or "").strip(),
@@ -525,16 +856,17 @@ class StateStore:
             self._conn.execute(
                 """
                 INSERT INTO ic_devices (
-                    device_id, device_name, remote_ha_device_id, remote_ha_device_name, remote_alias,
+                    device_id, device_name, ac_alias, remote_ha_device_id, remote_ha_device_name, remote_alias,
                     sensor_ha_device_id, sensor_ha_device_name, entity_mapping_json,
                     ir_mode, ir_device_name, ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
                     ir_b64_winter, ir_b64_summer, ir_b64_off, ir_vendor, ir_cmd_modes_json, ir_tested_json,
                     cloud_ir_hub_id, cloud_sensor_id, assumed_is_on, season_mode,
                     target_temp_c, vacation_mode, temperature_c, humidity_pct,
                     last_command_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name=excluded.device_name,
+                    ac_alias=excluded.ac_alias,
                     remote_ha_device_id=excluded.remote_ha_device_id,
                     remote_ha_device_name=excluded.remote_ha_device_name,
                     remote_alias=excluded.remote_alias,
@@ -565,6 +897,31 @@ class StateStore:
                 """,
                 params,
             )
+            if ac_alias_val:
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO ic_air_conditioners (
+                        ac_alias, ac_name, ir_vendor,
+                        ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
+                        ir_b64_winter, ir_b64_summer, ir_b64_off,
+                        ir_cmd_modes_json, ir_tested_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ac_alias_val,
+                        str(data.get("device_name") or existing.get("device_name") or ac_alias_val).strip(),
+                        str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip(),
+                        str(data.get("ir_pronto_winter", existing.get("ir_pronto_winter", "")) or "").strip(),
+                        str(data.get("ir_pronto_summer", existing.get("ir_pronto_summer", "")) or "").strip(),
+                        str(data.get("ir_pronto_off", existing.get("ir_pronto_off", "")) or "").strip(),
+                        str(data.get("ir_b64_winter", existing.get("ir_b64_winter", "")) or "").strip(),
+                        str(data.get("ir_b64_summer", existing.get("ir_b64_summer", "")) or "").strip(),
+                        str(data.get("ir_b64_off", existing.get("ir_b64_off", "")) or "").strip(),
+                        modes_json,
+                        it_json,
+                        now_iso,
+                    ),
+                )
             self._conn.commit()
 
     def update_device_power(self, device_id: str, assumed_is_on: bool, mark_command: bool = True) -> None:
@@ -1346,4 +1703,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/local_storage.py | SQLite storage with ir_vendor, per-button IR modes, and append-only profile restore
+# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/local_storage.py | SQLite storage with ir_vendor, per-button IR modes, and append-only profile restore

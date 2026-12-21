@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | tests/test_smoke.py
+# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -312,6 +312,98 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Команда: Обогрев (зима) (on_winter)", r_ir["body"])
         self.assertIn("Клонировать", r_ir["body"])
 
+
+    def test_three_tier_objects_preserve_ir_and_humidity_validation(self) -> None:
+        self.gw.states["remote.smartir_guest"] = {"entity_id": "remote.smartir_guest", "state": "on"}
+        self.gw.states["sensor.guest_t"] = {"entity_id": "sensor.guest_t", "state": "23.4"}
+        self.gw.states["sensor.guest_h"] = {"entity_id": "sensor.guest_h", "state": "44.0"}
+
+        # 1. Save remote object and validate with humidity readout
+        r_rem = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=save_remote&orig_device_id=__new__&remote_ha_device_id=&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%93%D0%BE%D1%81%D1%82%D0%B5%D0%B2%D0%B0%D1%8F&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
+        )
+        self.assertEqual(r_rem["statusCode"], 200)
+        self.assertIsNotNone(self.store.get_remote("smartir_guest"))
+
+        r_val = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=validate_remote&orig_device_id=__new__&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
+        )
+        self.assertEqual(r_val["statusCode"], 200)
+        self.assertIn("23.4", r_val["body"])
+        self.assertIn("44.0 %", r_val["body"])
+
+        # 2. Save AC object and save IR code
+        r_ac = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=save_ac&orig_device_id=__new__&device_name=%D0%93%D0%BE%D1%81%D1%82%D0%B5%D0%B2%D0%B0%D1%8F&ir_device_name=lg_guest&ir_vendor=LG",
+        )
+        self.assertEqual(r_ac["statusCode"], 200)
+        self.assertIsNotNone(self.store.get_air_conditioner("lg_guest"))
+
+        r_ir = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest"},
+            body_text="action=apply_ir_preset_button&ac_alias=lg_guest&cmd_name=on_winter&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aon_winter",
+        )
+        self.assertEqual(r_ir["statusCode"], 200)
+
+        # 3. Link into pair
+        r_pair = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=save_pair&orig_device_id=&selected_remote_alias=smartir_guest&selected_ac_alias=lg_guest",
+        )
+        self.assertEqual(r_pair["statusCode"], 200)
+        self.assertIn("pair-row-link", r_pair["body"])
+        self.assertIn("Пульт Гостевая (smartir_guest) — Гостевая (lg_guest)", r_pair["body"])
+
+        # Cannot delete remote or AC while in pair
+        ok_r, _ = self.store.delete_remote("smartir_guest")
+        ok_a, _ = self.store.delete_air_conditioner("lg_guest")
+        self.assertFalse(ok_r)
+        self.assertFalse(ok_a)
+
+        # Check readonly remote_alias on pair form
+        r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_guest"})
+        self.assertEqual(r_edit["statusCode"], 200)
+        self.assertIn("readonly", r_edit["body"])
+
+        # 4. Delete pair -> pair gone, remote & AC with IR codes preserved!
+        r_del = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=delete_pair&device_id=lg_guest",
+        )
+        self.assertEqual(r_del["statusCode"], 200)
+        self.assertIsNone(self.store.get_device_state("lg_guest"))
+        self.assertIsNotNone(self.store.get_remote("smartir_guest"))
+        ac_after = self.store.get_air_conditioner("lg_guest")
+        self.assertIsNotNone(ac_after)
+        self.assertTrue(str(ac_after["ir_b64_winter"]).startswith("b64:"))
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
+# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
