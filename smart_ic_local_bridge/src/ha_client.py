@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -92,8 +92,9 @@ def _ws_send_frame(sock: socket.socket, payload: bytes, opcode: int = 0x1) -> No
     sock.sendall(bytes(header) + masked)
 
 
-def _ws_recv_frame(sock: socket.socket) -> tuple[int, bytes]:
+def _ws_recv_frame(sock: socket.socket) -> tuple[bool, int, bytes]:
     b1, b2 = _ws_read_exact(sock, 2)
+    fin = bool(b1 & 0x80)
     opcode = b1 & 0x0F
     masked = bool(b2 & 0x80)
     length = b2 & 0x7F
@@ -105,13 +106,13 @@ def _ws_recv_frame(sock: socket.socket) -> tuple[int, bytes]:
     payload = _ws_read_exact(sock, length) if length > 0 else b""
     if masked and mask_key:
         payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
-    return opcode, payload
+    return fin, opcode, payload
 
 
 def _ws_recv_text(sock: socket.socket) -> str:
     chunks: list[bytes] = []
     while True:
-        opcode, payload = _ws_recv_frame(sock)
+        fin, opcode, payload = _ws_recv_frame(sock)
         if opcode == 0x8:
             raise ConnectionError("WebSocket closed by server")
         if opcode == 0x9:
@@ -119,9 +120,10 @@ def _ws_recv_text(sock: socket.socket) -> str:
             continue
         if opcode == 0xA:
             continue
-        chunks.append(payload)
-        if opcode in (0x1, 0x2):
-            return b"".join(chunks).decode("utf-8", errors="replace")
+        if opcode in (0x0, 0x1, 0x2):
+            chunks.append(payload)
+            if fin:
+                return b"".join(chunks).decode("utf-8", errors="replace")
 
 
 class DeviceGateway:
@@ -455,4 +457,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/ha_client.py | HA REST/WebSocket gateway with auto-from-remote sensor resolution
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/ha_client.py | handle fragmented WebSocket frames via FIN bit

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -849,7 +849,6 @@ def apply_manual_command(
 
     em = {}
     try:
-        import json
         em = json.loads(dev.get("entity_mapping_json") or "{}")
     except Exception:
         em = {}
@@ -906,7 +905,6 @@ def run_cron_cycle(
         dev_id = str(dev.get("device_id") or "").strip()
         if not dev_id:
             continue
-        import json
         try:
             em = json.loads(dev.get("entity_mapping_json") or "{}")
         except Exception:
@@ -978,4 +976,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/automation.py | per-button IR command resolution
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/automation.py | remove redundant local json imports

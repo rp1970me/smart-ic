@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -170,7 +170,8 @@ def handle_settings_post(
 
     if action == "pin_login":
         pin = form.get("pin", "")
-        next_url = form.get("next") or "/settings"
+        raw_next = str(form.get("next") or "/settings").strip()
+        next_url = raw_next if (raw_next.startswith("/") and not raw_next.startswith("//")) else "/settings"
         if not verify_pin(pin):
             return _html_response(
                 render_pin_login_page(error_msg="Неверный PIN-код", next_url=next_url, base_path=base_path),
@@ -200,19 +201,23 @@ def handle_settings_post(
         return _redirect_response(f"{base_path}/settings?tab=settings")
 
     if action == "manual_control":
-        power_cmd = str(form.get("power_cmd") or "save")
-        turn_on = True if power_cmd == "on" else (False if power_cmd == "off" else None)
-        res = apply_manual_command(
-            store,
-            gateway,
-            dev_id,
-            turn_on=turn_on,
-            season_mode=form.get("season_mode"),
-            target_temp_c=safe_float(form.get("target_temp_c"), 24.0),
-            vacation_mode=(form.get("vacation_mode") == "1"),
-        )
-        msg = ("Команда выполнена." if turn_on is not None else "Температура сохранена.") if res.get("ok") else f"Ошибка: {res.get('error')}"
-        lvl = "ok" if res.get("ok") else "err"
+        if not dev_id or not store.get_device_state(dev_id):
+            msg = "Выберите или создайте пару."
+            lvl = "err"
+        else:
+            power_cmd = str(form.get("power_cmd") or "save")
+            turn_on = True if power_cmd == "on" else (False if power_cmd == "off" else None)
+            res = apply_manual_command(
+                store,
+                gateway,
+                dev_id,
+                turn_on=turn_on,
+                season_mode=form.get("season_mode"),
+                target_temp_c=safe_float(form.get("target_temp_c"), 24.0),
+                vacation_mode=(form.get("vacation_mode") == "1"),
+            )
+            msg = ("Команда выполнена." if turn_on is not None else "Температура сохранена.") if res.get("ok") else f"Ошибка: {res.get('error')}"
+            lvl = "ok" if res.get("ok") else "err"
         tab = "control"
 
     elif action in ("save_remote", "validate_remote", "delete_remote", "save_ac", "delete_ac", "save_pair"):
@@ -255,6 +260,10 @@ def handle_settings_post(
                 msg = "Выберите ИК-пульт HA, чтобы определить алиас пульта."
                 lvl = "err"
                 open_remote_box = True
+            elif not orig_ra and store.get_remote(rdata["remote_alias"]) is not None:
+                msg = f"Пульт с алиасом «{rdata['remote_alias']}» уже существует. Выберите его из списка или используйте другое устройство."
+                lvl = "err"
+                open_remote_box = True
             else:
                 try:
                     saved_ra = store.upsert_remote(rdata, old_alias=orig_ra)
@@ -292,6 +301,10 @@ def handle_settings_post(
                 msg = "Укажите алиас кондиционера."
                 lvl = "err"
                 open_ac_box = True
+            elif not orig_aa and store.get_air_conditioner(aa) is not None:
+                msg = f"Кондиционер с алиасом «{aa}» уже существует. Выберите его из списка или укажите другой алиас."
+                lvl = "err"
+                open_ac_box = True
             else:
                 try:
                     saved_aa = store.upsert_air_conditioner(
@@ -325,6 +338,10 @@ def handle_settings_post(
                     msg = "Выберите сохранённый пульт или заполните новый пульт."
                     lvl = "err"
                     open_remote_box = True
+                elif ra == "__new__" and store.get_remote(rdata["remote_alias"]) is not None:
+                    msg = f"Пульт с алиасом «{rdata['remote_alias']}» уже существует. Выберите его из списка «Пульт»."
+                    lvl = "err"
+                    open_remote_box = True
                 else:
                     try:
                         ra = store.upsert_remote(rdata)
@@ -342,6 +359,10 @@ def handle_settings_post(
                 cand_vendor = str(form.get("ir_vendor") or "").strip()
                 if not cand_aa:
                     msg = "Выберите сохранённый кондиционер или укажите алиас нового."
+                    lvl = "err"
+                    open_ac_box = True
+                elif aa == "__new__" and store.get_air_conditioner(cand_aa) is not None:
+                    msg = f"Кондиционер с алиасом «{cand_aa}» уже существует. Выберите его из списка «Кондиционер»."
                     lvl = "err"
                     open_ac_box = True
                 else:
@@ -583,7 +604,10 @@ def handle_settings_post(
     elif action == "control_apply_profile":
         pid = str(form.get("profile_id") or "").strip()
         prof = store.get_room_profile(pid)
-        if not prof:
+        if not dev_id or not store.get_device_state(dev_id):
+            msg = "Выберите или создайте пару."
+            lvl = "err"
+        elif not prof:
             msg = "Профиль не найден."
             lvl = "err"
         else:
@@ -622,38 +646,43 @@ def handle_settings_post(
         tab = "profiles"
 
     elif action == "control_params":
-        dev = store.get_device_state(dev_id) or {}
-        existing = store.get_regulation_rule(dev_id) or default_ic_regulation_rule(
-            dev_id, str(dev.get("device_name") or dev_id)
-        )
-        season = "summer" if str(form.get("season_mode") or "").strip().lower() == "summer" else "winter"
-        target_t = normalize_target_temp(form.get("target_temp_c"), safe_float(dev.get("target_temp_c"), 24.0))
-        store.upsert_device({"device_id": dev_id, "season_mode": season, "target_temp_c": target_t})
-        updated = _rule_updates_from_form(existing, dev_id, form)
-
-        if form.get("sub_action") == "create_profile":
-            pname = str(form.get("new_profile_name") or "").strip()
-            pdesc = str(form.get("new_profile_description") or "").strip()
-            if not pname:
-                store.upsert_regulation_rule(updated)
-                msg = "Укажите название для нового профиля."
-                lvl = "err"
-            else:
-                pid = str(uuid.uuid4())
-                params = {
-                    **{k: v for k, v in updated.items() if k not in ("device_id", "device_name", "profile_id", "updated_at")},
-                    "target_temp_c": target_t,
-                    "season_mode": season,
-                    "description": pdesc or f"T={target_t}°C, {season}, hyst={updated.get('hysteresis_c', 1.0)}°C",
-                }
-                store.upsert_room_profile(pid, pname, params)
-                updated["profile_id"] = pid
-                store.upsert_regulation_rule(updated)
-                msg = f"Профиль «{pname}» создан и привязан к паре."
+        dev = store.get_device_state(dev_id)
+        if not dev_id or not dev:
+            msg = "Выберите или создайте пару."
+            lvl = "err"
+            tab = "profiles"
         else:
-            store.upsert_regulation_rule(updated)
-            msg = "Параметры регулирования сохранены."
-        tab = "profiles"
+            existing = store.get_regulation_rule(dev_id) or default_ic_regulation_rule(
+                dev_id, str(dev.get("device_name") or dev_id)
+            )
+            season = "summer" if str(form.get("season_mode") or "").strip().lower() == "summer" else "winter"
+            target_t = normalize_target_temp(form.get("target_temp_c"), safe_float(dev.get("target_temp_c"), 24.0))
+            store.upsert_device({"device_id": dev_id, "season_mode": season, "target_temp_c": target_t})
+            updated = _rule_updates_from_form(existing, dev_id, form)
+
+            if form.get("sub_action") == "create_profile":
+                pname = str(form.get("new_profile_name") or "").strip()
+                pdesc = str(form.get("new_profile_description") or "").strip()
+                if not pname:
+                    store.upsert_regulation_rule(updated)
+                    msg = "Укажите название для нового профиля."
+                    lvl = "err"
+                else:
+                    pid = str(uuid.uuid4())
+                    params = {
+                        **{k: v for k, v in updated.items() if k not in ("device_id", "device_name", "profile_id", "updated_at")},
+                        "target_temp_c": target_t,
+                        "season_mode": season,
+                        "description": pdesc or f"T={target_t}°C, {season}, hyst={updated.get('hysteresis_c', 1.0)}°C",
+                    }
+                    store.upsert_room_profile(pid, pname, params)
+                    updated["profile_id"] = pid
+                    store.upsert_regulation_rule(updated)
+                    msg = f"Профиль «{pname}» создан и привязан к паре."
+            else:
+                store.upsert_regulation_rule(updated)
+                msg = "Параметры регулирования сохранены."
+            tab = "profiles"
 
     elif action == "validate_room":
         val_res = validate_room_settings(store, gateway, dev_id)
@@ -695,4 +724,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/web_ui.py | pair, per-button IR, and cloud-aligned profiles handlers
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/web_ui.py | prevent silent overwrites, guard empty device_id, and guard pin_login redirect

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -607,16 +607,16 @@ class StateStore:
         if not alias:
             raise ValueError("remote_alias is required")
         old_a = str(old_alias or "").strip()
-        existing = self.get_remote(old_a or alias) or {}
         now_iso = _utc_iso()
-        rname = str(data.get("remote_name") or existing.get("remote_name") or alias).strip()
-        ha_did = str(data.get("ha_device_id", existing.get("ha_device_id", "")) or "").strip()
-        rem_eid = str(data.get("remote_entity", existing.get("remote_entity", "")) or "").strip()
-        sens_did = str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip()
-        sens_name = str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip()
-        temp_s = str(data.get("temperature_sensor", existing.get("temperature_sensor", "")) or "").strip()
-        hum_s = str(data.get("humidity_sensor", existing.get("humidity_sensor", "")) or "").strip()
         with self._lock:
+            existing = self.get_remote(old_a or alias) or {}
+            rname = str(data.get("remote_name") or existing.get("remote_name") or alias).strip()
+            ha_did = str(data.get("ha_device_id", existing.get("ha_device_id", "")) or "").strip()
+            rem_eid = str(data.get("remote_entity", existing.get("remote_entity", "")) or "").strip()
+            sens_did = str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip()
+            sens_name = str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip()
+            temp_s = str(data.get("temperature_sensor", existing.get("temperature_sensor", "")) or "").strip()
+            hum_s = str(data.get("humidity_sensor", existing.get("humidity_sensor", "")) or "").strip()
             if old_a and old_a != alias:
                 if self._conn.execute("SELECT 1 FROM ic_remotes WHERE remote_alias=?", (alias,)).fetchone():
                     raise ValueError(f"Пульт с алиасом '{alias}' уже существует.")
@@ -678,15 +678,15 @@ class StateStore:
         if not alias:
             raise ValueError("ac_alias is required")
         old_a = str(old_alias or "").strip()
-        existing = self.get_air_conditioner(old_a or alias) or {}
         now_iso = _utc_iso()
-        ac_name = str(data.get("ac_name") or data.get("device_name") or existing.get("ac_name") or alias).strip()
-        vendor = str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip()
-        ir_cmd_modes = data.get("ir_cmd_modes")
-        modes_json = json.dumps(ir_cmd_modes, ensure_ascii=False) if isinstance(ir_cmd_modes, dict) else str(data.get("ir_cmd_modes_json") or existing.get("ir_cmd_modes_json") or "{}")
-        ir_tested = data.get("ir_tested")
-        tested_json = json.dumps(ir_tested, ensure_ascii=False) if isinstance(ir_tested, dict) else str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
         with self._lock:
+            existing = self.get_air_conditioner(old_a or alias) or {}
+            ac_name = str(data.get("ac_name") or data.get("device_name") or existing.get("ac_name") or alias).strip()
+            vendor = str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip()
+            ir_cmd_modes = data.get("ir_cmd_modes")
+            modes_json = json.dumps(ir_cmd_modes, ensure_ascii=False) if isinstance(ir_cmd_modes, dict) else str(data.get("ir_cmd_modes_json") or existing.get("ir_cmd_modes_json") or "{}")
+            ir_tested = data.get("ir_tested")
+            tested_json = json.dumps(ir_tested, ensure_ascii=False) if isinstance(ir_tested, dict) else str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
             if old_a and old_a != alias:
                 if self._conn.execute("SELECT 1 FROM ic_air_conditioners WHERE ac_alias=?", (alias,)).fetchone():
                     raise ValueError(f"Кондиционер с алиасом '{alias}' уже существует.")
@@ -695,6 +695,14 @@ class StateStore:
                     "UPDATE ic_devices SET ac_alias=?, ir_device_name=?, device_name=? WHERE ac_alias=?",
                     (alias, alias, ac_name, old_a),
                 )
+                if (
+                    self._conn.execute("SELECT 1 FROM ic_devices WHERE device_id=?", (old_a,)).fetchone()
+                    and not self._conn.execute("SELECT 1 FROM ic_devices WHERE device_id=?", (alias,)).fetchone()
+                ):
+                    self._conn.execute("UPDATE ic_devices SET device_id=? WHERE device_id=?", (alias, old_a))
+                    self._conn.execute("UPDATE ic_regulation_rules SET device_id=? WHERE device_id=?", (alias, old_a))
+                    self._conn.execute("UPDATE ic_control_state SET device_id=? WHERE device_id=?", (alias, old_a))
+                    self._conn.execute("UPDATE ic_telemetry_points SET device_id=? WHERE device_id=?", (alias, old_a))
             else:
                 self._conn.execute(
                     "UPDATE ic_devices SET device_name=? WHERE ac_alias=?",
@@ -789,69 +797,70 @@ class StateStore:
         dev_id = str(data.get("device_id") or "").strip()
         if not dev_id:
             raise ValueError("device_id is required")
-        existing = self.get_device_state(dev_id) or {}
         now_iso = _utc_iso()
-        entity_mapping = data.get("entity_mapping")
-        if isinstance(entity_mapping, dict):
-            em_json = json.dumps(entity_mapping, ensure_ascii=False)
-        else:
-            em_json = str(data.get("entity_mapping_json") or existing.get("entity_mapping_json") or "{}")
-        ir_tested = data.get("ir_tested")
-        if isinstance(ir_tested, dict):
-            it_json = json.dumps(ir_tested, ensure_ascii=False)
-        else:
-            it_json = str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
-        ir_cmd_modes = data.get("ir_cmd_modes")
-        if isinstance(ir_cmd_modes, dict):
-            modes_json = json.dumps(ir_cmd_modes, ensure_ascii=False)
-        else:
-            modes_json = str(data.get("ir_cmd_modes_json") or existing.get("ir_cmd_modes_json") or "{}")
+        with self._lock:
+            existing = self.get_device_state(dev_id) or {}
+            entity_mapping = data.get("entity_mapping")
+            if isinstance(entity_mapping, dict):
+                em_json = json.dumps(entity_mapping, ensure_ascii=False)
+            else:
+                em_json = str(data.get("entity_mapping_json") or existing.get("entity_mapping_json") or "{}")
+            ir_tested = data.get("ir_tested")
+            if isinstance(ir_tested, dict):
+                it_json = json.dumps(ir_tested, ensure_ascii=False)
+            else:
+                it_json = str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
+            ir_cmd_modes = data.get("ir_cmd_modes")
+            if isinstance(ir_cmd_modes, dict):
+                modes_json = json.dumps(ir_cmd_modes, ensure_ascii=False)
+            else:
+                modes_json = str(data.get("ir_cmd_modes_json") or existing.get("ir_cmd_modes_json") or "{}")
 
-        season_raw = str(data.get("season_mode") or existing.get("season_mode") or "winter").strip().lower()
-        season = "summer" if season_raw in ("summer", "cool") else "winter"
-        ir_mode_raw = str(data.get("ir_mode") or existing.get("ir_mode") or "learn").strip().lower()
-        ir_mode = ir_mode_raw if ir_mode_raw in ("learn", "existing", "file") else "learn"
+            season_raw = str(data.get("season_mode") or existing.get("season_mode") or "winter").strip().lower()
+            season = "summer" if season_raw in ("summer", "cool") else "winter"
+            ir_mode_raw = str(data.get("ir_mode") or existing.get("ir_mode") or "learn").strip().lower()
+            ir_mode = ir_mode_raw if ir_mode_raw in ("learn", "existing", "file") else "learn"
 
-        temp_val = data["temperature_c"] if "temperature_c" in data else existing.get("temperature_c")
-        if temp_val is not None and not math.isfinite(safe_float(temp_val, float("nan"))):
-            temp_val = None
-        hum_val = data["humidity_pct"] if "humidity_pct" in data else existing.get("humidity_pct")
-        if hum_val is not None and not math.isfinite(safe_float(hum_val, float("nan"))):
-            hum_val = None
+            temp_val = data["temperature_c"] if "temperature_c" in data else existing.get("temperature_c")
+            if temp_val is not None and not math.isfinite(safe_float(temp_val, float("nan"))):
+                temp_val = None
+            hum_val = data["humidity_pct"] if "humidity_pct" in data else existing.get("humidity_pct")
+            if hum_val is not None and not math.isfinite(safe_float(hum_val, float("nan"))):
+                hum_val = None
 
-        ac_alias_val = str(data["ac_alias"] if "ac_alias" in data else (data["ir_device_name"] if "ir_device_name" in data else (existing.get("ac_alias") or existing.get("ir_device_name") or ""))).strip()
-        params = (
-            dev_id,
-            str(data.get("device_name") or existing.get("device_name") or dev_id).strip(),
-            ac_alias_val,
-            str(data.get("remote_ha_device_id", existing.get("remote_ha_device_id", "")) or "").strip(),
-            str(data.get("remote_ha_device_name", existing.get("remote_ha_device_name", "")) or "").strip(),
-            str(data.get("remote_alias", existing.get("remote_alias", "")) or "").strip(),
-            str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip(),
-            str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip(),
-            em_json,
-            ir_mode,
-            str(data.get("ir_device_name", existing.get("ir_device_name", "")) or "").strip(),
-            str(data.get("ir_pronto_winter", existing.get("ir_pronto_winter", "")) or "").strip(),
-            str(data.get("ir_pronto_summer", existing.get("ir_pronto_summer", "")) or "").strip(),
-            str(data.get("ir_pronto_off", existing.get("ir_pronto_off", "")) or "").strip(),
-            str(data.get("ir_b64_winter", existing.get("ir_b64_winter", "")) or "").strip(),
-            str(data.get("ir_b64_summer", existing.get("ir_b64_summer", "")) or "").strip(),
-            str(data.get("ir_b64_off", existing.get("ir_b64_off", "")) or "").strip(),
-            str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip(),
-            modes_json,
-            it_json,
-            str(data.get("cloud_ir_hub_id", existing.get("cloud_ir_hub_id", "")) or "").strip(),
-            str(data.get("cloud_sensor_id", existing.get("cloud_sensor_id", "")) or "").strip(),
-            1 if bool(data.get("assumed_is_on", existing.get("assumed_is_on", False))) else 0,
-            season,
-            normalize_target_temp(data.get("target_temp_c", existing.get("target_temp_c")), DEFAULT_TARGET_TEMP_C),
-            1 if bool(data.get("vacation_mode", existing.get("vacation_mode", False))) else 0,
-            float(temp_val) if temp_val is not None else None,
-            float(hum_val) if hum_val is not None else None,
-            data.get("last_command_at", existing.get("last_command_at")),
-            now_iso,
-        )
+            ac_alias_val = str(data["ac_alias"] if "ac_alias" in data else (data["ir_device_name"] if "ir_device_name" in data else (existing.get("ac_alias") or existing.get("ir_device_name") or ""))).strip()
+            params = (
+                dev_id,
+                str(data.get("device_name") or existing.get("device_name") or dev_id).strip(),
+                ac_alias_val,
+                str(data.get("remote_ha_device_id", existing.get("remote_ha_device_id", "")) or "").strip(),
+                str(data.get("remote_ha_device_name", existing.get("remote_ha_device_name", "")) or "").strip(),
+                str(data.get("remote_alias", existing.get("remote_alias", "")) or "").strip(),
+                str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip(),
+                str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip(),
+                em_json,
+                ir_mode,
+                str(data.get("ir_device_name", existing.get("ir_device_name", "")) or "").strip(),
+                str(data.get("ir_pronto_winter", existing.get("ir_pronto_winter", "")) or "").strip(),
+                str(data.get("ir_pronto_summer", existing.get("ir_pronto_summer", "")) or "").strip(),
+                str(data.get("ir_pronto_off", existing.get("ir_pronto_off", "")) or "").strip(),
+                str(data.get("ir_b64_winter", existing.get("ir_b64_winter", "")) or "").strip(),
+                str(data.get("ir_b64_summer", existing.get("ir_b64_summer", "")) or "").strip(),
+                str(data.get("ir_b64_off", existing.get("ir_b64_off", "")) or "").strip(),
+                str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip(),
+                modes_json,
+                it_json,
+                str(data.get("cloud_ir_hub_id", existing.get("cloud_ir_hub_id", "")) or "").strip(),
+                str(data.get("cloud_sensor_id", existing.get("cloud_sensor_id", "")) or "").strip(),
+                1 if bool(data.get("assumed_is_on", existing.get("assumed_is_on", False))) else 0,
+                season,
+                normalize_target_temp(data.get("target_temp_c", existing.get("target_temp_c")), DEFAULT_TARGET_TEMP_C),
+                1 if bool(data.get("vacation_mode", existing.get("vacation_mode", False))) else 0,
+                float(temp_val) if temp_val is not None else None,
+                float(hum_val) if hum_val is not None else None,
+                data.get("last_command_at", existing.get("last_command_at")),
+                now_iso,
+            )
         with self._lock:
             self._conn.execute(
                 """
@@ -962,7 +971,7 @@ class StateStore:
             exists_dst = self._conn.execute("SELECT 1 FROM ic_devices WHERE device_id=?", (dst,)).fetchone()
             if not exists_src or exists_dst:
                 return False
-            self._conn.execute("UPDATE ic_devices SET device_id=?, ir_device_name=? WHERE device_id=?", (dst, dst, src))
+            self._conn.execute("UPDATE ic_devices SET device_id=?, ac_alias=?, ir_device_name=? WHERE device_id=?", (dst, dst, dst, src))
             self._conn.execute("UPDATE ic_regulation_rules SET device_id=? WHERE device_id=?", (dst, src))
             self._conn.execute("UPDATE ic_control_state SET device_id=? WHERE device_id=?", (dst, src))
             self._conn.execute("UPDATE ic_telemetry_points SET device_id=? WHERE device_id=?", (dst, src))
@@ -975,6 +984,7 @@ class StateStore:
             self._conn.execute("DELETE FROM ic_devices WHERE device_id=?", (did,))
             self._conn.execute("DELETE FROM ic_regulation_rules WHERE device_id=?", (did,))
             self._conn.execute("DELETE FROM ic_control_state WHERE device_id=?", (did,))
+            self._conn.execute("DELETE FROM ic_telemetry_points WHERE device_id=?", (did,))
             self._conn.commit()
 
     def is_onboarding_dismissed(self) -> bool:
@@ -1703,4 +1713,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/local_storage.py | SQLite storage with ir_vendor, per-button IR modes, and append-only profile restore
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/local_storage.py | atomic upserts, ac_alias sync on rename, and telemetry cleanup on pair delete

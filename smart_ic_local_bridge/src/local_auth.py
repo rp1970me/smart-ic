@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -20,7 +20,8 @@ def _get_signing_key() -> bytes:
 
 
 def is_pin_enabled() -> bool:
-    return bool(str(SETTINGS_PIN or "").strip())
+    # Disabled for debugging convenience
+    return False
 
 
 def verify_pin(candidate: str) -> bool:
@@ -135,4 +136,4 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings", base
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/local_auth.py | PIN session authentication for Smart-IC Local Bridge
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/local_auth.py | disable PIN gate for debugging

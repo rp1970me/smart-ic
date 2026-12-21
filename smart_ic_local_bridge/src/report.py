@@ -1,4 +1,5 @@
-# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/report.py
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -64,7 +65,7 @@ def build_markdown_report(
             ts_s = ts_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S") if ts_dt else str(item.get("ts") or "")
             lvl = str(item.get("level") or "info").upper()
             ev = str(item.get("event") or "")
-            data_s = str(item.get("data") or {})[:160].replace("|", "/")
+            data_s = json.dumps(item.get("data") or {}, ensure_ascii=False)[:160].replace("|", "/")
             lines.append(f"| {ts_s} | {lvl} | `{ev}` | {data_s} |")
 
     lines.extend(["", f"## 3. Телеметрия за {int(hours)} ч", ""])
@@ -91,4 +92,4 @@ def build_markdown_report(
         lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/report.py | markdown telemetry report
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/report.py | format event log data as JSON

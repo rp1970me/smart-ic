@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -131,6 +131,29 @@ def _format_pair_label(d: dict[str, Any]) -> str:
     return f"{rem_part} — {ac_part}"
 
 
+def _format_pair_short(d: dict[str, Any]) -> str:
+    em = d.get("entity_mapping") or {}
+    rem_name = str(d.get("remote_ha_device_name") or em.get("remote_entity") or "—").strip()
+    ac_name = str(d.get("device_name") or d.get("device_id") or "—").strip()
+    return f"{rem_name} — {ac_name}"
+
+
+def _render_breadcrumbs(items: list[tuple[str, str]]) -> str:
+    if not items:
+        return ""
+    parts: list[str] = []
+    last_idx = len(items) - 1
+    for idx, (label, href) in enumerate(items):
+        if idx > 0:
+            parts.append('<span class="bc-sep">/</span>')
+        lbl_esc = html.escape(label)
+        if href and idx < last_idx:
+            parts.append(f'<a href="{html.escape(href, quote=True)}">{lbl_esc}</a>')
+        else:
+            parts.append(f'<span class="bc-cur">{lbl_esc}</span>')
+    return f'<nav class="breadcrumbs" aria-label="Навигация">{"".join(parts)}</nav>'
+
+
 def _render_device_selector(
     tab: str,
     devices: list[dict[str, Any]],
@@ -146,7 +169,7 @@ def _render_device_selector(
         f'<form method="get" action="/settings" class="inline-row">'
         f'<input type="hidden" name="tab" value="{html.escape(tab, quote=True)}">'
         f'<span class="inline-lbl">Пара:</span>'
-        f'<select name="device_id" onchange="this.form.submit()" style="width:auto;min-width:280px;max-width:100%;">{opts}</select>'
+        f'<select name="device_id" onchange="this.form.submit()" style="width:auto;min-width:min(280px,100%);max-width:100%;">{opts}</select>'
         f"</form>"
         f"{extra_html}"
         f"</div>"
@@ -458,6 +481,7 @@ def _render_ir_config_view(
                     <span class="inline-lbl">Пульт для обучения:</span>
                     <select name="learn_remote_entity" style="width:auto;min-width:220px;">{rem_opts}</select>
                     <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_learn';">Обучить</button>
+                    <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
                   </div>
                 </div>
 
@@ -515,7 +539,6 @@ def _render_ir_config_view(
           <h3>Настройка ИК-кодов</h3>
           <div class="muted">Кондиционер: <strong>{html.escape(ac_name)}</strong> · Алиас: <code>{ac_q}</code></div>
         </div>
-        <a class="btn" href="{back_href}">&larr; Назад к паре</a>
       </div>
     </div>
     {"".join(blocks_html)}
@@ -534,6 +557,7 @@ def _render_pair_form(
     open_remote_box: bool = False,
     open_ac_box: bool = False,
     validation_result: dict[str, Any] | None = None,
+    base_path: str = "",
 ) -> str:
     remotes = cat.get("ir_remotes") or []
     sensors = cat.get("climate_sensors") or []
@@ -655,27 +679,27 @@ def _render_pair_form(
         hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
 
     cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors, "saved_remotes": remotes_map, "saved_acs": acs_map}, ensure_ascii=False))
-    title = "Новая пара" if is_new else f"Пара: {_format_pair_label(editing_dev or {})}"
+    title = "Новая пара" if is_new else f"Пара: {_format_pair_short(editing_dev or {})}"
     val_html = _render_validation_box(validation_result) if validation_result else ""
 
     ac_q = html.escape(cur_ac_alias_val, quote=True)
     did_q = html.escape(cur_did, quote=True)
     det_btn = (
-        f'<a class="btn" id="btn-ac-detail" href="/settings?tab=settings&view=ir&ac_alias={ac_q}'
+        f'<a class="btn sm" id="btn-ac-detail" href="/settings?tab=settings&view=ir&ac_alias={ac_q}'
         + (f'&pair_id={did_q}' if cur_did else '')
         + '">Детально</a>'
         if not is_ac_new
-        else '<button type="button" class="btn" id="btn-ac-detail" disabled title="Сначала сохраните кондиционер">Детально</button>'
+        else '<a class="btn sm disabled" id="btn-ac-detail" href="#" onclick="return false;" title="Сначала сохраните кондиционер" style="pointer-events:none;opacity:.5;">Детально</a>'
     )
     del_rem_btn = (
-        '<button type="submit" class="btn danger" id="btn-rem-del" onclick="if(!confirm(\'Удалить этот пульт?\'))return false;document.getElementById(\'pair-action\').value=\'delete_remote\';">Удалить</button>'
-        if not is_rem_new
-        else ""
+        '<button type="submit" class="btn sm danger" id="btn-rem-del" onclick="if(!confirm(\'Удалить этот пульт?\'))return false;document.getElementById(\'pair-action\').value=\'delete_remote\';"'
+        + (' style="display:none;"' if is_rem_new else '')
+        + '>Удалить</button>'
     )
     del_ac_btn = (
-        '<button type="submit" class="btn danger" id="btn-ac-del" onclick="if(!confirm(\'Удалить этот кондиционер и все его сохранённые ИК-коды?\'))return false;document.getElementById(\'pair-action\').value=\'delete_ac\';">Удалить</button>'
-        if not is_ac_new
-        else ""
+        '<button type="submit" class="btn sm danger" id="btn-ac-del" onclick="if(!confirm(\'Удалить этот кондиционер и все его сохранённые ИК-коды?\'))return false;document.getElementById(\'pair-action\').value=\'delete_ac\';"'
+        + (' style="display:none;"' if is_ac_new else '')
+        + '>Удалить</button>'
     )
     del_pair_btn = (
         '<button type="submit" class="btn danger" onclick="if(!confirm(\'Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе.\'))return false;document.getElementById(\'pair-action\').value=\'delete_pair\';">Удалить</button>'
@@ -684,10 +708,9 @@ def _render_pair_form(
     )
 
     return f"""
-    <div class="card" id="pair-editor" data-ha-catalog="{cat_json}">
+    <div class="card" id="pair-editor" data-ha-catalog="{cat_json}" data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
       <div class="card-head">
         <h3>{html.escape(title)}</h3>
-        <a class="btn" href="/settings?tab=settings">&larr; К списку пар</a>
       </div>
       {val_html}
       <form method="post" action="/settings?tab=settings" id="pair-form">
@@ -697,24 +720,24 @@ def _render_pair_form(
         <input type="hidden" name="orig_remote_alias" id="inp-orig-rem-alias" value="{html.escape(cur_rem_alias_val, quote=True)}">
         <input type="hidden" name="orig_ac_alias" id="inp-orig-ac-alias" value="{ac_q}">
 
-        <div class="grid2" style="margin-bottom:12px;">
-          <div>
+        <div class="pair-selectors">
+          <div class="pair-sel-group">
             <label>Пульт:</label>
-            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;">
+            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:6px;">
               <select name="selected_remote_alias" id="sel-pair-remote" onchange="onPairRemoteSelectChange();" style="flex:1;">{rem_sel_opts}</select>
-              <button type="button" class="btn" id="btn-toggle-remote" onclick="toggleObjBox('remote-obj-box');" style="{'display:none;' if is_rem_new else ''}">Изменить</button>
+              <button type="button" class="btn icon-btn" id="btn-toggle-remote" title="Свернуть или развернуть форму пульта" aria-label="Изменить пульт" onclick="toggleObjBox('remote-obj-box');" style="{'display:none;' if is_rem_new else ''}"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/></svg></button>
             </div>
           </div>
-          <div>
+          <div class="pair-sel-group">
             <label>Кондиционер:</label>
-            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;">
+            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:6px;">
               <select name="selected_ac_alias" id="sel-pair-ac" onchange="onPairAcSelectChange();" style="flex:1;">{ac_sel_opts}</select>
-              <button type="button" class="btn" id="btn-toggle-ac" onclick="toggleObjBox('ac-obj-box');" style="{'display:none;' if is_ac_new else ''}">Изменить</button>
+              <button type="button" class="btn icon-btn" id="btn-toggle-ac" title="Свернуть или развернуть форму кондиционера" aria-label="Изменить кондиционер" onclick="toggleObjBox('ac-obj-box');" style="{'display:none;' if is_ac_new else ''}"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/></svg></button>
             </div>
           </div>
         </div>
 
-        <div class="section-box" id="remote-obj-box" style="{'display:block;' if show_rem_box else 'display:none;'}margin-bottom:12px;">
+        <div class="section-box" id="remote-obj-box" style="display:block;margin-bottom:12px;">
           <div class="section-title">Пульт и датчики</div>
           <div class="grid2">
             <label>Комната:
@@ -724,7 +747,7 @@ def _render_pair_form(
               <select name="remote_ha_device_id" id="sel-remote-dev" onchange="onRemoteDeviceChanged();">{rem_opts}</select>
             </label>
             <label>Название пульта:
-              <input type="text" name="remote_ha_device_name" id="inp-remote-name" value="{html.escape(cur_rem_name)}" placeholder="Например: ИК-пульт Спальня">
+              <input type="text" name="remote_ha_device_name" id="inp-remote-name" value="{html.escape(cur_rem_name)}" placeholder="Например: ИК-пульт Спальня" oninput="this.dataset.manual='1';">
             </label>
             <label>Алиас пульта:
               <input type="text" name="remote_alias" id="inp-remote-alias" value="{html.escape(cur_rem_alias_val)}" placeholder="smartir_bedroom" readonly style="background:#eaeef2;color:#57606a;">
@@ -742,22 +765,22 @@ def _render_pair_form(
               <select name="humidity_sensor" id="sel-hum-ent">{"".join(hum_ent_parts)}</select>
             </label>
           </div>
-          <div class="row" style="margin-top:10px;">
-            <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_remote';">Сохранить</button>
-            <button type="submit" class="btn" onclick="document.getElementById('pair-action').value='validate_remote';">Проверить</button>
+          <div class="obj-actions">
+            <button type="submit" class="btn sm primary" onclick="document.getElementById('pair-action').value='save_remote';">Сохранить</button>
+            <button type="submit" class="btn sm" onclick="document.getElementById('pair-action').value='validate_remote';">Проверить</button>
             {del_rem_btn}
           </div>
         </div>
 
-        <div class="section-box" id="ac-obj-box" style="{'display:block;' if show_ac_box else 'display:none;'}margin-bottom:12px;">
+        <div class="section-box" id="ac-obj-box" style="display:block;margin-bottom:12px;">
           <div class="section-title">Кондиционер</div>
           <div class="grid3">
             <label>Название: <input type="text" name="device_name" id="inp-ac-name" value="{html.escape(cur_ac_name)}" placeholder="Спальня"></label>
             <label>Алиас: <input type="text" name="ir_device_name" id="inp-ac-alias" value="{html.escape(cur_ac_alias_val)}" placeholder="lg_bedroom"></label>
             <label>Вендор: <input type="text" name="ir_vendor" id="inp-ac-vendor" value="{html.escape(cur_ac_vendor)}" placeholder="LG"></label>
           </div>
-          <div class="row" style="margin-top:10px;">
-            <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_ac';">Сохранить</button>
+          <div class="obj-actions">
+            <button type="submit" class="btn sm primary" onclick="document.getElementById('pair-action').value='save_ac';">Сохранить</button>
             {det_btn}
             {del_ac_btn}
           </div>
@@ -814,6 +837,14 @@ def render_settings_page(
         f'<a class="tab {"active" if k == active_tab else ""}" href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
         for k, label in nav_items
     ) + '<a class="tab" title="Справка" href="/settings?tab=settings&help=1">?</a>'
+
+    tab_titles = dict(nav_items)
+    bc_items: list[tuple[str, str]] = [(tab_titles.get(active_tab, "Управление"), "")]
+    if active_tab in ("params", "profiles", "history") and sel_dev:
+        bc_items = [
+            (tab_titles[active_tab], f"/settings?tab={active_tab}"),
+            (_format_pair_short(sel_dev), ""),
+        ]
 
     flash_html = (
         f'<div class="alert {html.escape(flash_level)}">{html.escape(flash_msg)}</div>'
@@ -953,6 +984,13 @@ def render_settings_page(
                     pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
                     if pdev:
                         pair_rem_eid = str((pdev.get("entity_mapping") or {}).get("remote_entity") or "")
+                ac_title = str(ac_obj.get("ac_name") or target_ac_alias or "Кондиционер").strip()
+                bc_items = [("Настройки", "/settings?tab=settings")]
+                if pair_id:
+                    pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
+                    p_lbl = f"Пара: {_format_pair_short(pdev)}" if pdev else f"Пара: {pair_id}"
+                    bc_items.append((p_lbl, f"/settings?tab=settings&pair_id={pair_id}"))
+                bc_items.append((f"ИК-коды: {ac_title}", ""))
                 body_html = _render_ir_config_view(
                     ac_obj,
                     saved_acs,
@@ -963,6 +1001,7 @@ def render_settings_page(
             else:
                 body_html = '<div class="card"><p class="muted">Кондиционер для настройки ИК-кодов не найден.</p></div>'
         elif pair_id == "__new__":
+            bc_items = [("Настройки", "/settings?tab=settings"), ("Новая пара", "")]
             body_html = _render_pair_form(
                 cat,
                 None,
@@ -974,10 +1013,12 @@ def render_settings_page(
                 open_remote_box=open_remote_box,
                 open_ac_box=open_ac_box,
                 validation_result=validation_result,
+                base_path=base_path,
             )
         elif pair_id:
             target = next((d for d in devices if d.get("device_id") == pair_id), None)
             if target:
+                bc_items = [("Настройки", "/settings?tab=settings"), (f"Пара: {_format_pair_short(target)}", "")]
                 body_html = _render_pair_form(
                     cat,
                     target,
@@ -989,6 +1030,7 @@ def render_settings_page(
                     open_remote_box=open_remote_box,
                     open_ac_box=open_ac_box,
                     validation_result=validation_result,
+                    base_path=base_path,
                 )
             else:
                 body_html = '<div class="card"><p class="muted">Пара не найдена.</p></div>'
@@ -1026,6 +1068,10 @@ def render_settings_page(
               </form>
             </div>
             """
+
+    if show_help:
+        bc_items = [("Настройки", "/settings?tab=settings"), ("Справка", "")]
+    breadcrumbs_html = _render_breadcrumbs(bc_items)
 
     page_html = f"""<!DOCTYPE html>
 <html lang="ru">
@@ -1068,6 +1114,16 @@ def render_settings_page(
   .btn.primary{{background:#1f6feb;border-color:#1f6feb;color:#fff;}}
   .btn.danger{{background:#cf222e;border-color:#cf222e;color:#fff;}}
   .btn.muted-btn{{background:#eaeef2;border-color:#d0d7de;color:#24292f;}}
+  .btn.sm{{padding:4px 10px;font-size:12px;border-radius:5px;}}
+  .btn.icon-btn{{padding:6px 8px;display:inline-flex;align-items:center;justify-content:center;line-height:1;height:33px;box-sizing:border-box;color:#57606a;}}
+  .btn.icon-btn:hover{{color:#0969da;background:#f3f6fa;}}
+  .pair-selectors{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;align-items:end;margin-bottom:14px;}}
+  .breadcrumbs{{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px 0;padding:6px 10px;background:#fff;border:1px solid #d0d7de;border-radius:8px;font-size:12px;color:#57606a;}}
+  .breadcrumbs a{{color:#0969da;text-decoration:none;font-weight:600;}}
+  .breadcrumbs a:hover{{text-decoration:underline;}}
+  .breadcrumbs .bc-sep{{color:#8c959f;}}
+  .breadcrumbs .bc-cur{{color:#1f2328;font-weight:600;}}
+  .obj-actions{{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px;}}
   .btn:disabled{{opacity:.5;cursor:not-allowed;}}
   .badge{{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;background:#eaeef2;}}
   .badge.on{{background:#dafbe1;color:#116329;}}
@@ -1089,21 +1145,17 @@ def render_settings_page(
 </style>
 <script>
 function toggleIrBtnMode(cmd, mode) {{
-  const map = {{ learn: 'ir-learn-' + cmd, manual: 'ir-manual-' + cmd, load: 'ir-load-' + cmd, clone: 'ir-clone-' + cmd }};
+  const map = {{
+    existing: 'ir-existing-' + cmd,
+    learn: 'ir-learn-' + cmd,
+    manual: 'ir-manual-' + cmd,
+    preset: 'ir-preset-' + cmd,
+    clone: 'ir-clone-' + cmd
+  }};
   for (const [k, id] of Object.entries(map)) {{
     const el = document.getElementById(id);
     if (el) el.style.display = (k === mode) ? 'block' : 'none';
   }}
-}}
-function setIrSaveAction(cmd) {{
-  const form = document.getElementById('ir-form-' + cmd);
-  const act = document.getElementById('ir-act-' + cmd);
-  if (!form || !act) return;
-  const checked = form.querySelector('input[name="btn_mode"]:checked');
-  const m = checked ? checked.value : 'existing';
-  if (m === 'load') act.value = 'apply_ir_preset_button';
-  else if (m === 'clone') act.value = 'clone_ir_button';
-  else act.value = 'save_ir_button';
 }}
 function prepareIrCommandSubmit(form, cmd) {{
   const act = document.getElementById('ir-act-' + cmd);
@@ -1135,28 +1187,36 @@ function onPairRemoteSelectChange() {{
   const sel = document.getElementById('sel-pair-remote');
   const box = document.getElementById('remote-obj-box');
   const btn = document.getElementById('btn-toggle-remote');
+  const delBtn = document.getElementById('btn-rem-del');
   const ed = document.getElementById('pair-editor');
   if (!sel || !box || !ed) return;
   const val = sel.value;
   const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{{}}');
   const saved = (cat.saved_remotes || {{}})[val];
+  const remEntWrap = document.getElementById('wrap-remote-ent');
+  const remNameInp = document.getElementById('inp-remote-name');
+  box.style.display = 'block';
   if (val === '__new__' || !saved) {{
-    box.style.display = 'block';
     if (btn) btn.style.display = 'none';
+    if (delBtn) delBtn.style.display = 'none';
+    if (remEntWrap) remEntWrap.style.display = 'none';
+    if (remNameInp) {{ remNameInp.value = ''; remNameInp.dataset.manual = ''; }}
     document.getElementById('inp-orig-rem-alias').value = '';
     document.getElementById('sel-remote-dev').value = '';
-    document.getElementById('inp-remote-name').value = '';
     document.getElementById('inp-remote-alias').value = '';
     document.getElementById('sel-remote-ent').value = '';
     document.getElementById('sel-sensor-dev').value = '';
     document.getElementById('sel-temp-ent').value = '';
     document.getElementById('sel-hum-ent').value = '';
   }} else {{
-    box.style.display = 'none';
-    if (btn) btn.style.display = 'inline-block';
+    if (btn) btn.style.display = 'inline-flex';
+    if (delBtn) delBtn.style.display = 'inline-block';
+    const remHa = (cat.remotes || []).find(r => r.ha_device_id === (saved.ha_device_id || ''));
+    const ents = (remHa && remHa.remote_entities) ? remHa.remote_entities : [];
+    if (remEntWrap) remEntWrap.style.display = (ents.length > 1) ? 'flex' : 'none';
+    if (remNameInp) {{ remNameInp.value = saved.remote_name || ''; remNameInp.dataset.manual = '1'; }}
     document.getElementById('inp-orig-rem-alias').value = saved.remote_alias || '';
     document.getElementById('sel-remote-dev').value = saved.ha_device_id || '';
-    document.getElementById('inp-remote-name').value = saved.remote_name || '';
     document.getElementById('inp-remote-alias').value = saved.remote_alias || '';
     document.getElementById('sel-remote-ent').value = saved.remote_entity || '';
     document.getElementById('sel-sensor-dev').value = saved.sensor_ha_device_id || '';
@@ -1169,21 +1229,39 @@ function onPairAcSelectChange() {{
   const sel = document.getElementById('sel-pair-ac');
   const box = document.getElementById('ac-obj-box');
   const btn = document.getElementById('btn-toggle-ac');
+  const delBtn = document.getElementById('btn-ac-del');
+  const detBtn = document.getElementById('btn-ac-detail');
   const ed = document.getElementById('pair-editor');
   if (!sel || !box || !ed) return;
   const val = sel.value;
   const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{{}}');
   const saved = (cat.saved_acs || {{}})[val];
+  box.style.display = 'block';
+  const pairInp = document.querySelector('input[name="orig_device_id"]');
+  const curPid = pairInp ? pairInp.value : '';
   if (val === '__new__' || !saved) {{
-    box.style.display = 'block';
     if (btn) btn.style.display = 'none';
+    if (delBtn) delBtn.style.display = 'none';
+    if (detBtn) {{
+      detBtn.href = '#';
+      detBtn.onclick = function() {{ return false; }};
+      detBtn.style.pointerEvents = 'none';
+      detBtn.style.opacity = '0.5';
+    }}
     document.getElementById('inp-orig-ac-alias').value = '';
     document.getElementById('inp-ac-name').value = '';
     document.getElementById('inp-ac-alias').value = '';
     document.getElementById('inp-ac-vendor').value = '';
   }} else {{
-    box.style.display = 'none';
-    if (btn) btn.style.display = 'inline-block';
+    if (btn) btn.style.display = 'inline-flex';
+    if (delBtn) delBtn.style.display = 'inline-block';
+    if (detBtn) {{
+      const bp = (ed.getAttribute('data-base-path') || '').replace(/\\/+$/, '');
+      detBtn.href = bp + '/settings?tab=settings&view=ir&ac_alias=' + encodeURIComponent(saved.ac_alias || '') + (curPid ? '&pair_id=' + encodeURIComponent(curPid) : '');
+      detBtn.onclick = null;
+      detBtn.style.pointerEvents = '';
+      detBtn.style.opacity = '';
+    }}
     document.getElementById('inp-orig-ac-alias').value = saved.ac_alias || '';
     document.getElementById('inp-ac-name').value = saved.ac_name || '';
     document.getElementById('inp-ac-alias').value = saved.ac_alias || '';
@@ -1203,8 +1281,11 @@ function onRemoteDeviceChanged() {{
     const ents = (rem && rem.remote_entities) ? rem.remote_entities : [];
     remEntWrap.style.display = (ents.length > 1) ? 'flex' : 'none';
     if (rem && rem.default_remote_entity) remEntSel.value = rem.default_remote_entity;
-    if (rem && remNameInp && !remNameInp.value) remNameInp.value = rem.name || '';
-    if (rem && remAliasInp && !remAliasInp.value) remAliasInp.value = rem.default_remote_entity || '';
+    if (rem && remNameInp && (!remNameInp.value || remNameInp.dataset.manual !== '1')) remNameInp.value = rem.name || '';
+    if (rem && remAliasInp) {{
+      const eid = rem.default_remote_entity || '';
+      remAliasInp.value = eid ? eid.split('.').pop() : (rem.ha_device_id || '');
+    }}
   }}
   applyRoomAndDeviceFilters();
 }}
@@ -1303,6 +1384,7 @@ document.addEventListener('DOMContentLoaded', () => {{
       <div class="brand"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge</div>
       <nav>{nav_html}</nav>
     </header>
+    {breadcrumbs_html}
     {flash_html}
     {onboarding_modal_html}
     {body_html}
@@ -1310,4 +1392,4 @@ document.addEventListener('DOMContentLoaded', () => {{
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/settings_ui.py | pair editor, 3-block IR detail view, and cloud-aligned profiles UI
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/settings_ui.py | clean dead JS, sync remote_alias suffix, and update wrap-remote-ent on select

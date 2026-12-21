@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0845Z-c8f2e109 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -252,7 +252,19 @@ def make_http_handler(
             q_raw = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
             q_params = {k: v[0] if v else "" for k, v in q_raw.items()}
             hdrs = {k: v for k, v in self.headers.items()}
-            content_len = int(self.headers.get("Content-Length", "0") or "0")
+            raw_cl = str(self.headers.get("Content-Length", "0") or "0").strip()
+            try:
+                content_len = int(raw_cl)
+            except ValueError:
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"Invalid Content-Length")
+                return
+            if content_len < 0 or content_len > 10 * 1024 * 1024:
+                self.send_response(413)
+                self.end_headers()
+                self.wfile.write(b"Payload Too Large")
+                return
             body_text = ""
             if content_len > 0:
                 body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
@@ -346,4 +358,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/runner.py | HTTP server, Ingress routing, API v1, and background cron loop on port 8098
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/runner.py | enforce Content-Length bounds in HTTP handler

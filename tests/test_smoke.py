@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -312,6 +312,19 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Команда: Обогрев (зима) (on_winter)", r_ir["body"])
         self.assertIn("Клонировать", r_ir["body"])
 
+        r_pair_open = dispatch_http_request(
+            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_cabinet"}
+        )
+        self.assertEqual(r_pair_open["statusCode"], 200)
+        self.assertIn("pair-selectors", r_pair_open["body"])
+        self.assertIn("obj-actions", r_pair_open["body"])
+        self.assertIn("icon-btn", r_pair_open["body"])
+        self.assertIn("id=\"remote-obj-box\" style=\"display:block;", r_pair_open["body"])
+        self.assertIn("id=\"ac-obj-box\" style=\"display:block;", r_pair_open["body"])
+        self.assertIn("ir-preset-", r_pair_open["body"])
+        self.assertIn("ir-existing-", r_pair_open["body"])
+
+
 
     def test_three_tier_objects_preserve_ir_and_humidity_validation(self) -> None:
         self.gw.states["remote.smartir_guest"] = {"entity_id": "remote.smartir_guest", "state": "on"}
@@ -387,6 +400,15 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_guest"})
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertIn("readonly", r_edit["body"])
+        self.assertIn('class="breadcrumbs"', r_edit["body"])
+        self.assertIn("<h3>Пара: Пульт Гостевая — Гостевая</h3>", r_edit["body"])
+        self.assertNotIn("К списку пар", r_edit["body"])
+
+        r_ir_bc = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest", "pair_id": "lg_guest"})
+        self.assertEqual(r_ir_bc["statusCode"], 200)
+        self.assertIn('class="breadcrumbs"', r_ir_bc["body"])
+        self.assertIn("ИК-коды:", r_ir_bc["body"])
+        self.assertNotIn("Назад к паре", r_ir_bc["body"])
 
         # 4. Delete pair -> pair gone, remote & AC with IR codes preserved!
         r_del = dispatch_http_request(
@@ -404,6 +426,59 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIsNotNone(ac_after)
         self.assertTrue(str(ac_after["ir_b64_winter"]).startswith("b64:"))
 
+
+    def test_audit_fixes_pin_disabled_overwrite_guard_rename_and_cleanup(self) -> None:
+        from local_auth import is_pin_enabled
+        self.assertFalse(is_pin_enabled())
+
+        # Empty device_id guards on manual_control / control_params / control_apply_profile
+        for act in ("manual_control", "control_params", "control_apply_profile"):
+            r_empty = dispatch_http_request(
+                self.store, self.gw, "POST", "/settings",
+                query_params={"tab": "control"},
+                body_text=f"action={act}&device_id=",
+            )
+            self.assertEqual(r_empty["statusCode"], 200)
+            self.assertIn("Выберите или создайте пару", r_empty["body"])
+
+        # Create remote & AC, then try to overwrite via "new" (empty orig_*_alias)
+        self.store.upsert_remote({"remote_alias": "rem_a", "remote_name": "Original Remote", "remote_entity": "remote.a"})
+        r_dup_rem = dispatch_http_request(
+            self.store, self.gw, "POST", "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=save_remote&orig_remote_alias=&remote_alias=rem_a&remote_ha_device_name=Hacked&remote_entity=remote.a",
+        )
+        self.assertEqual(r_dup_rem["statusCode"], 200)
+        self.assertIn("уже существует", r_dup_rem["body"])
+        self.assertEqual(self.store.get_remote("rem_a")["remote_name"], "Original Remote")
+
+        self.store.upsert_air_conditioner({"ac_alias": "ac_a", "ac_name": "Original AC", "ir_vendor": "LG"})
+        r_dup_ac = dispatch_http_request(
+            self.store, self.gw, "POST", "/settings",
+            query_params={"tab": "settings"},
+            body_text="action=save_ac&orig_ac_alias=&ir_device_name=ac_a&device_name=Hacked+AC&ir_vendor=Samsung",
+        )
+        self.assertEqual(r_dup_ac["statusCode"], 200)
+        self.assertIn("уже существует", r_dup_ac["body"])
+        self.assertEqual(self.store.get_air_conditioner("ac_a")["ac_name"], "Original AC")
+
+        # Link pair, add telemetry, rename AC via upsert_air_conditioner -> device_id & telemetry follow
+        self.store.upsert_device({"device_id": "ac_a", "device_name": "Original AC", "ac_alias": "ac_a", "ir_device_name": "ac_a", "remote_alias": "rem_a"})
+        self.store.upsert_regulation_rule({"device_id": "ac_a", "device_name": "Original AC"})
+        self.store.write_telemetry_point_if_needed(
+            device_id="ac_a", device_name="Original AC", raw_temp_c=23.0, t_eff=23.0,
+            humidity_pct=45.0, assumed_is_on=False, fsm_state="IDLE_OFF", season_mode="winter", slope_c_h=None,
+        )
+        self.store.upsert_air_conditioner({"ac_alias": "ac_b", "ac_name": "Renamed AC", "ir_vendor": "LG"}, old_alias="ac_a")
+        self.assertIsNone(self.store.get_device_state("ac_a"))
+        self.assertIsNotNone(self.store.get_device_state("ac_b"))
+        self.assertIsNotNone(self.store.get_regulation_rule("ac_b"))
+        self.assertEqual(len(self.store.query_telemetry_history("ac_b", hours=24)), 1)
+
+        # Delete pair -> telemetry is cleaned up too
+        self.store.delete_device("ac_b")
+        self.assertEqual(len(self.store.query_telemetry_history("ac_b", hours=24)), 0)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
+# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
