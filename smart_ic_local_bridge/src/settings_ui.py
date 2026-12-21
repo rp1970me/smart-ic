@@ -1,8 +1,8 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
-from datetime import datetime, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +13,11 @@ from local_storage import (
     device_row_to_ui_dict,
     diff_rule_from_profile,
     is_rule_matching_profile,
+    resolve_effective_window,
 )
-from utils import apply_ingress_prefix, normalize_hhmm, parse_utc_dt, safe_float, safe_int
+from utils import apply_ingress_prefix, normalize_hhmm, parse_hhmm_tuple, parse_utc_dt, safe_float, safe_int
 
-_VALID_TABS = ("control", "params", "profiles", "history", "settings")
+_VALID_TABS = ("control", "profiles", "history", "settings")
 _IR_PRESETS_DIR = Path(__file__).resolve().parent.parent / "ir_presets"
 _ONBOARDING_HTML_PATH = Path(__file__).resolve().parent / "assets" / "onboarding.html"
 
@@ -70,33 +71,206 @@ def _fmt_local_ts(iso_str: Any, tz: Any) -> str:
     return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M")
 
 
-def _build_temp_svg(points: list[dict[str, Any]], tz: Any) -> str:
-    valid = [p for p in points if p.get("temperature_c") is not None and math.isfinite(float(p["temperature_c"]))]
-    if len(valid) < 2:
-        return '<div style="padding:18px;text-align:center;color:#57606a;font-size:13px;">Недостаточно точек температуры для графика.</div>'
-    vals = [float(p["temperature_c"]) for p in valid]
-    ymin = min(vals) - 0.5
-    ymax = max(vals) + 0.5
-    if ymax - ymin < 1.0:
-        ymax = ymin + 1.0
-    w, h, pad = 680, 180, 28
-    coords: list[str] = []
-    n = len(valid)
-    for i, p in enumerate(valid):
-        x = pad + (w - 2 * pad) * (i / max(1, n - 1))
-        y = h - pad - (h - 2 * pad) * ((float(p["temperature_c"]) - ymin) / (ymax - ymin))
-        coords.append(f"{x:.1f},{y:.1f}")
-    first_dt = parse_utc_dt(valid[0].get("ts"))
-    last_dt = parse_utc_dt(valid[-1].get("ts"))
-    t0_s = first_dt.astimezone(tz).strftime("%H:%M") if first_dt else ""
-    t1_s = last_dt.astimezone(tz).strftime("%H:%M") if last_dt else ""
-    return (
-        f'<svg viewBox="0 0 {w} {h}" style="width:100%;height:auto;background:#fbfcfd;border:1px solid #d0d7de;border-radius:8px;">'
-        f'<polyline fill="none" stroke="#1f6feb" stroke-width="2.2" points="{" ".join(coords)}" />'
-        f'<text x="{pad}" y="16" font-size="11" fill="#57606a">max {max(vals):.1f} °C</text>'
-        f'<text x="{pad}" y="{h - 6}" font-size="11" fill="#57606a">min {min(vals):.1f} °C ({t0_s} — {t1_s})</text>'
-        f"</svg>"
+def _telemetry_dt_to_interval_date(local_dt: datetime, win_start: str, win_end: str) -> date:
+    st = parse_hhmm_tuple(normalize_hhmm(win_start))
+    en = parse_hhmm_tuple(normalize_hhmm(win_end))
+    if st and en and st > en and local_dt.time() >= dt_time(st[0], st[1]):
+        return local_dt.date() + timedelta(days=1)
+    return local_dt.date()
+
+
+def _interval_bounds_for_date(
+    target_date: date,
+    win_start: str,
+    win_end: str,
+    active_tz: tzinfo,
+) -> tuple[datetime, datetime, str]:
+    st = parse_hhmm_tuple(normalize_hhmm(win_start))
+    en = parse_hhmm_tuple(normalize_hhmm(win_end))
+    if st and en and st > en:
+        start_local = datetime.combine(target_date - timedelta(days=1), dt_time(st[0], st[1]), tzinfo=active_tz)
+        end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
+    elif st and en and st < en:
+        start_local = datetime.combine(target_date, dt_time(st[0], st[1]), tzinfo=active_tz)
+        end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
+    else:
+        start_local = datetime.combine(target_date, dt_time(0, 0), tzinfo=active_tz)
+        end_local = start_local + timedelta(days=1)
+    label = f"{start_local.strftime('%d.%m %H:%M')} - {end_local.strftime('%d.%m %H:%M')}"
+    return start_local, end_local, label
+
+
+def _build_available_intervals(
+    min_ts: datetime | None,
+    max_ts: datetime | None,
+    win_start: str,
+    win_end: str,
+    active_tz: tzinfo,
+    max_items: int = 8,
+) -> list[dict[str, Any]]:
+    if min_ts is not None and max_ts is not None:
+        min_d = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end)
+        max_d = _telemetry_dt_to_interval_date(max_ts.astimezone(active_tz), win_start, win_end)
+        if max_d < min_d:
+            max_d = min_d
+    else:
+        max_d = datetime.now(active_tz).date()
+        min_d = max_d
+
+    items: list[dict[str, Any]] = []
+    cur_d = max_d
+    while cur_d >= min_d and len(items) < max(1, int(max_items)):
+        win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz)
+        items.append({
+            "key": cur_d.isoformat(),
+            "label": label,
+            "win_start": win_s,
+            "win_end": win_e,
+            "plot_start": win_s - timedelta(hours=1),
+            "plot_end": win_e + timedelta(hours=1),
+        })
+        cur_d -= timedelta(days=1)
+    return items
+
+
+def _build_history_svg_axes(
+    local_pts: list[tuple[datetime, float, bool]],
+    low_thr: float,
+    high_thr: float,
+    start_local: datetime,
+    end_local: datetime,
+    win_start_local: datetime | None,
+    win_end_local: datetime | None,
+    w: float,
+    h: float,
+    ml: float,
+    mr: float,
+    mt: float,
+    mb: float,
+) -> tuple[str, float, float, float, float]:
+    pw, ph = w - ml - mr, h - mt - mb
+    temps = [p[1] for p in local_pts] + [low_thr, high_thr]
+    y_min, y_max = math.floor((min(temps) - 0.5) * 2.0) / 2.0, math.ceil((max(temps) + 0.5) * 2.0) / 2.0
+    if y_max - y_min < 1.5:
+        y_max = y_min + 1.5
+    t0, span_s = start_local.timestamp(), max(60.0, end_local.timestamp() - start_local.timestamp())
+
+    def _x(dt_val: datetime) -> float:
+        return ml + max(0.0, min(1.0, (dt_val.timestamp() - t0) / span_s)) * pw
+
+    def _y(t_val: float) -> float:
+        return mt + (1.0 - max(0.0, min(1.0, (t_val - y_min) / (y_max - y_min)))) * ph
+
+    y_low, y_high = _y(low_thr), _y(high_thr)
+    parts: list[str] = [
+        f'<rect x="{ml:.1f}" y="{min(y_low, y_high):.1f}" width="{pw:.1f}" height="{abs(y_low - y_high):.1f}" fill="#dafbe1" opacity="0.65"/>'
+    ]
+    if win_start_local is not None and win_end_local is not None:
+        for b_dt in (win_start_local, win_end_local):
+            if start_local <= b_dt <= end_local:
+                bx = _x(b_dt)
+                parts.append(f'<line x1="{bx:.1f}" y1="{mt:.1f}" x2="{bx:.1f}" y2="{mt + ph:.1f}" stroke="#0969da" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>')
+
+    for i in range(5):
+        yv = y_min + (y_max - y_min) * (i / 4.0)
+        yy = _y(yv)
+        parts.append(f'<line x1="{ml:.1f}" y1="{yy:.1f}" x2="{w - mr:.1f}" y2="{yy:.1f}" stroke="#e5e8ec" stroke-width="1"/>')
+        parts.append(f'<text x="{ml - 5:.1f}" y="{yy + 3:.1f}" text-anchor="end" font-size="9.5" fill="#57606a">{yv:.1f}</text>')
+
+    parts.append(f'<line x1="{ml:.1f}" y1="{y_high:.1f}" x2="{w - mr:.1f}" y2="{y_high:.1f}" stroke="#1a7f37" stroke-width="1" stroke-dasharray="4,3"/>')
+    parts.append(f'<line x1="{ml:.1f}" y1="{y_low:.1f}" x2="{w - mr:.1f}" y2="{y_low:.1f}" stroke="#1a7f37" stroke-width="1" stroke-dasharray="4,3"/>')
+
+    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+        tick_dt = start_local + timedelta(seconds=span_s * frac)
+        xx = ml + pw * frac
+        parts.append(f'<line x1="{xx:.1f}" y1="{mt + ph:.1f}" x2="{xx:.1f}" y2="{mt + ph + 4:.1f}" stroke="#8c959f" stroke-width="1"/>')
+        parts.append(f'<text x="{xx:.1f}" y="{h - 6:.1f}" text-anchor="middle" font-size="9.5" fill="#57606a">{tick_dt.strftime("%H:%M")}</text>')
+
+    return "".join(parts), y_min, y_max, t0, span_s
+
+
+def _render_history_svg(
+    points: list[dict[str, Any]],
+    start_local: datetime,
+    end_local: datetime,
+    active_tz: tzinfo,
+    low_thr: float,
+    high_thr: float,
+    win_start_local: datetime | None = None,
+    win_end_local: datetime | None = None,
+) -> tuple[str, dict[str, str]]:
+    w, h, ml, mr, mt, mb = 560.0, 210.0, 40.0, 12.0, 14.0, 26.0
+    pw, ph = w - ml - mr, h - mt - mb
+
+    local_pts: list[tuple[datetime, float, bool]] = []
+    for pt in points:
+        raw_t = pt.get("temperature_c")
+        if raw_t is None or isinstance(raw_t, bool):
+            continue
+        try:
+            tf = float(raw_t)
+        except (TypeError, ValueError):
+            continue
+        ts_val = pt.get("ts")
+        if isinstance(ts_val, datetime) and math.isfinite(tf):
+            local_pts.append((ts_val.astimezone(active_tz), tf, bool(pt.get("assumed_is_on", False))))
+
+    if not local_pts:
+        empty_svg = (
+            f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;max-height:220px">'
+            f'<rect x="0" y="0" width="{int(w)}" height="{int(h)}" fill="#fff"/>'
+            f'<text x="{w / 2:.1f}" y="{h / 2:.1f}" text-anchor="middle" font-size="13" fill="#57606a">'
+            'Нет точек телеметрии за выбранный интервал</text></svg>'
+        )
+        return empty_svg, {"min_max": "—", "in_corridor": "—", "on_pct": "—", "count": "0"}
+
+    axes_svg, y_min, y_max, t0, span_s = _build_history_svg_axes(
+        local_pts, low_thr, high_thr, start_local, end_local, win_start_local, win_end_local, w, h, ml, mr, mt, mb
     )
+
+    def _x(dt_val: datetime) -> float:
+        return ml + max(0.0, min(1.0, (dt_val.timestamp() - t0) / span_s)) * pw
+
+    def _y(t_val: float) -> float:
+        return mt + (1.0 - max(0.0, min(1.0, (t_val - y_min) / (y_max - y_min)))) * ph
+
+    on_bands: list[str] = []
+    band_start: float | None = None
+    for dt_v, _, is_on in local_pts:
+        xx = _x(dt_v)
+        if is_on and band_start is None:
+            band_start = xx
+        elif (not is_on) and band_start is not None:
+            on_bands.append(f'<rect x="{band_start:.1f}" y="{mt:.1f}" width="{max(2.0, xx - band_start):.1f}" height="{ph:.1f}" fill="#ff8182" opacity="0.24"/>')
+            band_start = None
+    if band_start is not None:
+        on_bands.append(f'<rect x="{band_start:.1f}" y="{mt:.1f}" width="{max(2.0, _x(local_pts[-1][0]) - band_start):.1f}" height="{ph:.1f}" fill="#ff8182" opacity="0.24"/>')
+
+    poly_pts = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv, _ in local_pts)
+    dots = "".join(
+        f'<circle cx="{_x(dt_v):.1f}" cy="{_y(tv):.1f}" r="2.1" fill="{"#cf222e" if is_on else "#0969da"}"/>'
+        for dt_v, tv, is_on in local_pts
+    )
+    svg = (
+        f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;height:auto">'
+        + "".join(on_bands)
+        + axes_svg
+        + f'<polyline fill="none" stroke="#1f6feb" stroke-width="2" points="{poly_pts}"/>'
+        + dots
+        + "</svg>"
+    )
+
+    t_vals = [p[1] for p in local_pts]
+    in_corr = sum(1 for v in t_vals if low_thr <= v <= high_thr)
+    on_cnt = sum(1 for _, _, on_f in local_pts if on_f)
+    stats = {
+        "min_max": f"{min(t_vals):.1f} / {max(t_vals):.1f} °C",
+        "in_corridor": f"{round(100.0 * in_corr / len(local_pts))}%",
+        "on_pct": f"{round(100.0 * on_cnt / len(local_pts))}%",
+        "count": str(len(local_pts)),
+    }
+    return svg, stats
+
 
 
 def _render_validation_box(val_res: dict[str, Any] | None) -> str:
@@ -151,7 +325,7 @@ def _render_breadcrumbs(items: list[tuple[str, str]]) -> str:
             parts.append(f'<a href="{html.escape(href, quote=True)}">{lbl_esc}</a>')
         else:
             parts.append(f'<span class="bc-cur">{lbl_esc}</span>')
-    return f'<nav class="breadcrumbs" aria-label="Навигация">{"".join(parts)}</nav>'
+    return f'<nav class="breadcrumbs" data-pwa-hide="1" aria-label="Навигация">{"".join(parts)}</nav>'
 
 
 def _render_device_selector(
@@ -506,7 +680,7 @@ def _render_ir_config_view(
                   ''' if builtin_opts else ''}
                   <div class="inline-row">
                     <span class="inline-lbl">Файл JSON:</span>
-                    <input type="file" accept=".json" style="width:auto;max-width:200px;" onchange="loadButtonPresetFile(this);">
+                    <input type="file" accept=".json" style="display:none;" onchange="loadButtonPresetFile(this);"><button type="button" class="btn file-pick-btn" onclick="this.previousElementSibling.click();">Выберите</button>
                     <select class="btn-preset-sel" style="width:auto;min-width:150px;" onchange="syncButtonPresetAliases(this);"><option value="">— пресет —</option></select>
                     <select class="btn-alias-sel" style="width:auto;min-width:120px;"><option value="">— алиас —</option></select>
                     <button type="submit" class="btn" onclick="if(!prepareButtonPresetSubmit(this.form))return false;document.getElementById('ir-act-{cmd_alias}').value='apply_ir_preset_button';">Загрузить из файла</button>
@@ -678,7 +852,11 @@ def _render_pair_form(
     if not is_rem_new and cur_hum_eid and cur_hum_eid not in seen_hum:
         hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
 
-    cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors, "saved_remotes": remotes_map, "saved_acs": acs_map}, ensure_ascii=False))
+    remote_states_map = cat.get("remote_states") or {}
+    cur_rem_state = str(remote_states_map.get(cur_rem_eid) or "unknown").strip().lower() if (not is_rem_new and cur_rem_eid) else "unknown"
+    cur_rem_state_cls = "on" if cur_rem_state == "on" else ("off" if cur_rem_state == "off" else "warn")
+    cur_rem_state_lbl = cur_rem_state if (not is_rem_new and cur_rem_eid) else "не выбран"
+    cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors, "saved_remotes": remotes_map, "saved_acs": acs_map, "remote_states": remote_states_map}, ensure_ascii=False))
     title = "Новая пара" if is_new else f"Пара: {_format_pair_short(editing_dev or {})}"
     val_html = _render_validation_box(validation_result) if validation_result else ""
 
@@ -723,16 +901,15 @@ def _render_pair_form(
         <div class="pair-selectors">
           <div class="pair-sel-group">
             <label>Пульт:</label>
-            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:6px;">
+            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
               <select name="selected_remote_alias" id="sel-pair-remote" onchange="onPairRemoteSelectChange();" style="flex:1;">{rem_sel_opts}</select>
-              <button type="button" class="btn icon-btn" id="btn-toggle-remote" title="Свернуть или развернуть форму пульта" aria-label="Изменить пульт" onclick="toggleObjBox('remote-obj-box');" style="{'display:none;' if is_rem_new else ''}"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/></svg></button>
+              <span id="rem-status-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="Статус пульта HA: {html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
             </div>
           </div>
           <div class="pair-sel-group">
             <label>Кондиционер:</label>
-            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:6px;">
+            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
               <select name="selected_ac_alias" id="sel-pair-ac" onchange="onPairAcSelectChange();" style="flex:1;">{ac_sel_opts}</select>
-              <button type="button" class="btn icon-btn" id="btn-toggle-ac" title="Свернуть или развернуть форму кондиционера" aria-label="Изменить кондиционер" onclick="toggleObjBox('ac-obj-box');" style="{'display:none;' if is_ac_new else ''}"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.253.253 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/></svg></button>
             </div>
           </div>
         </div>
@@ -802,6 +979,7 @@ def render_settings_page(
     selected_device_id: str = "",
     pair_id: str = "",
     view: str = "",
+    interval: str = "",
     ac_alias: str = "",
     selected_remote_alias: str = "",
     selected_ac_alias: str = "",
@@ -814,7 +992,7 @@ def render_settings_page(
     validation_result: dict[str, Any] | None = None,
     base_path: str = "",
 ) -> str:
-    active_tab = tab if tab in _VALID_TABS else "control"
+    active_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
     devices = [device_row_to_ui_dict(d) for d in store.list_device_states()]
     profiles = store.list_room_profiles()
     tz_name = store.get_active_tz_name()
@@ -827,18 +1005,17 @@ def render_settings_page(
     sel_dev = next((d for d in devices if d.get("device_id") == selected_device_id), devices[0] if devices else None)
 
     nav_items = [
-        ("control", "Управление"),
-        ("params", "Параметры"),
-        ("profiles", "Профили"),
-        ("history", "История"),
-        ("settings", "Настройки"),
+        ("control", "Управление", False),
+        ("profiles", "Профили", True),
+        ("history", "История", False),
+        ("settings", "Настройки", True),
     ]
     nav_html = "".join(
-        f'<a class="tab {"active" if k == active_tab else ""}" href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
-        for k, label in nav_items
-    ) + '<a class="tab" title="Справка" href="/settings?tab=settings&help=1">?</a>'
+        f'<a class="tab {"active" if k == active_tab else ""}"{" data-pwa-hide=\"1\"" if pwa_hide else ""} href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
+        for k, label, pwa_hide in nav_items
+    ) + '<a class="tab" data-pwa-hide="1" title="Справка" href="/settings?tab=settings&help=1">?</a>'
 
-    tab_titles = dict(nav_items)
+    tab_titles = {k: label for k, label, _ in nav_items}
     bc_items: list[tuple[str, str]] = [(tab_titles.get(active_tab, "Управление"), "")]
     if active_tab in ("params", "profiles", "history") and sel_dev:
         bc_items = [
@@ -869,85 +1046,93 @@ def render_settings_page(
 
     body_html = ""
     if active_tab == "control":
-        if not devices:
+        if not sel_dev:
             body_html = '<div class="card"><p class="muted">Нет настроенных пар. Перейдите во вкладку «Настройки».</p></div>'
         else:
-            cards: list[str] = []
-            for d in devices:
-                did = str(d.get("device_id") or "")
-                ctrl = store.get_control_state(did) or {}
-                t_str = f"{d['temperature_c']:.1f} °C" if d.get("temperature_c") is not None else "—"
-                h_str = f"{d['humidity_pct']:.0f} %" if d.get("humidity_pct") is not None else "—"
-                is_on = bool(d.get("assumed_is_on"))
-                season = str(d.get("season_mode") or "winter")
-                vac = bool(d.get("vacation_mode"))
-                fsm = str(ctrl.get("fsm_state") or "IDLE_OFF")
-                reason = str(ctrl.get("last_reason") or "—")
-                cards.append(
-                    f"""
-                    <div class="card">
-                      <div class="card-head">
-                        <div>
-                          <h3>{html.escape(str(d.get("device_name") or did))}</h3>
-                          <span class="badge {'on' if is_on else 'off'}">{'ВКЛ' if is_on else 'ВЫКЛ'}</span>
-                          <span class="badge">{html.escape(fsm)}</span>
-                          <span class="muted">({html.escape(reason)})</span>
-                        </div>
-                        <div class="metrics"><strong>{t_str}</strong> · {h_str}</div>
-                      </div>
-                      <form method="post" action="/settings?tab=control" class="inline-row">
-                        <input type="hidden" name="action" value="manual_control">
-                        <input type="hidden" name="device_id" value="{html.escape(did, quote=True)}">
-                        <label>Температура (°C):
-                          <input type="number" name="target_temp_c" step="0.5" min="16" max="30" value="{d.get('target_temp_c', 24.0)}" style="width:90px;">
-                        </label>
-                        <label>Сезон:
-                          <select name="season_mode" style="width:auto;">
-                            <option value="winter" {'selected' if season == 'winter' else ''}>Зима (обогрев)</option>
-                            <option value="summer" {'selected' if season == 'summer' else ''}>Лето (охлаждение)</option>
-                          </select>
-                        </label>
-                        <label class="chk">
-                          <input type="checkbox" name="vacation_mode" value="1" {'checked' if vac else ''}> Отпуск
-                        </label>
-                        <div class="row">
-                          <button type="submit" name="power_cmd" value="save" class="btn">Сохранить</button>
-                          <button type="submit" name="power_cmd" value="on" class="btn primary">Включить</button>
-                          <button type="submit" name="power_cmd" value="off" class="btn danger">Выключить</button>
-                        </div>
-                      </form>
-                    </div>
-                    """
-                )
-            body_html = "".join(cards)
-
-    elif active_tab == "params":
-        if not sel_dev:
-            body_html = '<div class="card"><p class="muted">Сначала добавьте пару на вкладке «Настройки».</p></div>'
-        else:
             did = str(sel_dev.get("device_id") or "")
+            did_q = html.escape(did, quote=True)
             rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
-            prof_name = "custom"
-            for p in profiles:
-                if p.get("profile_id") == rule.get("profile_id"):
-                    prof_name = str(p.get("profile_name") or "custom")
-                    break
-            body_html = _render_device_selector("params", devices, did) + f"""
+            ctrl = store.get_control_state(did) or {}
+            is_on = bool(sel_dev.get("assumed_is_on", False))
+            season = str(sel_dev.get("season_mode") or "winter").strip().lower()
+            target_t = sel_dev.get("target_temp_c", 24.0)
+            auto_enabled = bool(rule.get("auto_enabled", True))
+            vac = bool(sel_dev.get("vacation_mode", False))
+            fsm = str(ctrl.get("fsm_state") or "IDLE_OFF")
+            now_utc = datetime.now(timezone.utc)
+            win_info = resolve_effective_window(
+                now_utc.astimezone(tz), normalize_hhmm(rule.get("window_start")), normalize_hhmm(rule.get("window_end")), ctrl, now_utc=now_utc
+            )
+            ov_badge = ""
+            if win_info.get("override_active") and win_info.get("override_until"):
+                ov_dt = parse_utc_dt(win_info["override_until"])
+                ov_hhmm = ov_dt.astimezone(tz).strftime("%H:%M") if ov_dt else ""
+                if ov_hhmm:
+                    ov_lbl = "Досрочный старт до" if win_info.get("override_mode") == "force_in" else "Досрочный стоп до"
+                    ov_badge = f' <span class="badge warn">{ov_lbl} {html.escape(ov_hhmm)}</span>'
+            on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge off">ВЫКЛ</span>'
+            auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge warn">Авто: ВЫКЛ</span>'
+            vac_badge = '<span class="badge warn">Отпуск: ВКЛ</span>' if vac else '<span class="badge off">Отпуск: ВЫКЛ</span>'
+            t_str = f"{sel_dev['temperature_c']:.1f} °C" if sel_dev.get("temperature_c") is not None else "—"
+            h_str = f"{sel_dev['humidity_pct']:.0f} %" if sel_dev.get("humidity_pct") is not None else "—"
+            upd_str = _fmt_local_ts(sel_dev.get("updated_at"), tz)
+
+            cycle_btn_html = ""
+            if win_info.get("has_window"):
+                cmd_val, cmd_lbl = ("cycle_stop", "Завершить цикл") if win_info.get("in_window") else ("cycle_start", "Запустить цикл")
+                cycle_btn_html = f'<button type="submit" name="mode_cmd" value="{cmd_val}" class="btn btn-neutral">{cmd_lbl}</button>'
+
+            body_html = _render_device_selector("control", devices, did) + f"""
             <div class="card">
-              <div class="card-head">
-                <h3>Текущие параметры регулирования</h3>
-                <a class="btn primary" href="/settings?tab=profiles&device_id={html.escape(did, quote=True)}">Редактировать во вкладке «Профили»</a>
+              <div class="card-head" style="margin-bottom:6px;">
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  {on_badge} {auto_badge} {vac_badge}{ov_badge}
+                </div>
+                <div class="metrics" style="font-size:15px;"><strong>{html.escape(t_str)}</strong> · {html.escape(h_str)}</div>
               </div>
-              <table>
-                <tbody>
-                  <tr><th>Профиль</th><td>{html.escape(prof_name)}</td></tr>
-                  <tr><th>Авторегулирование</th><td>{'Вкл' if rule.get('auto_enabled') else 'Выкл'}</td></tr>
-                  <tr><th>Окно работы</th><td>{html.escape(str(rule.get('window_start')))} — {html.escape(str(rule.get('window_end')))}</td></tr>
-                  <tr><th>Гистерезис / Запас отсечки</th><td>{rule.get('hysteresis_c')} °C / {rule.get('overshoot_margin_c')} °C</td></tr>
-                  <tr><th>Калибровка Зима / Лето</th><td>{rule.get('temp_offset_winter_c')} °C / {rule.get('temp_offset_summer_c')} °C</td></tr>
-                  <tr><th>Упреждающее выключение</th><td>{'Вкл' if rule.get('predictive_enabled') else 'Выкл'} (горизонт {rule.get('look_ahead_minutes')} мин)</td></tr>
-                </tbody>
-              </table>
+              <div class="muted">FSM: <code>{html.escape(fsm)}</code> · Телеметрия: <code>{html.escape(upd_str)}</code></div>
+            </div>
+
+            <div class="card">
+              <h3 style="margin-bottom:10px;">Оперативные команды</h3>
+              <form method="post" action="/settings?tab=control&device_id={did_q}">
+                <input type="hidden" name="action" value="manual_control">
+                <input type="hidden" name="device_id" value="{did_q}">
+                <div class="btn-grid">
+                  <button type="submit" name="power_cmd" value="on" class="btn btn-neutral{' is-active' if is_on else ''}">Включить</button>
+                  <button type="submit" name="power_cmd" value="off" class="btn btn-neutral{' is-active' if not is_on else ''}">Выключить</button>
+                </div>
+              </form>
+              <form method="post" action="/settings?tab=control&device_id={did_q}" style="margin-top:12px;">
+                <input type="hidden" name="action" value="manual_control">
+                <input type="hidden" name="device_id" value="{did_q}">
+                <div class="grid2">
+                  <label>Режим:
+                    <select name="season_mode">
+                      <option value="winter" {'selected' if season != 'summer' else ''}>Обогрев</option>
+                      <option value="summer" {'selected' if season == 'summer' else ''}>Охлаждение</option>
+                    </select>
+                  </label>
+                  <label>Цель, °C:
+                    <input type="number" name="target_temp_c" step="0.5" min="16" max="30" value="{target_t}">
+                  </label>
+                </div>
+                <div style="margin-top:10px;">
+                  <button type="submit" name="power_cmd" value="save" class="btn primary ctrl-apply-btn">Сохранить</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3 style="margin-bottom:10px;">Режимы автоматики</h3>
+              <form method="post" action="/settings?tab=control&device_id={did_q}">
+                <input type="hidden" name="action" value="control_modes">
+                <input type="hidden" name="device_id" value="{did_q}">
+                <div class="btn-grid">
+                  <button type="submit" name="mode_cmd" value="{'vac_off' if vac else 'vac_on'}" class="btn btn-neutral{' is-active' if vac else ''}">Отпуск</button>
+                  {cycle_btn_html}
+                </div>
+              </form>
             </div>
             """
 
@@ -959,15 +1144,70 @@ def render_settings_page(
             body_html = '<div class="card"><p class="muted">Нет пар для отображения истории.</p></div>'
         else:
             did = str(sel_dev.get("device_id") or "")
-            pts = store.query_telemetry_history(did, hours=24, now_utc=datetime.now(timezone.utc))
-            svg_html = _build_temp_svg(pts, tz)
-            body_html = _render_device_selector("history", devices, did) + f"""
+            rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
+            win_start = normalize_hhmm(rule.get("window_start"))
+            win_end = normalize_hhmm(rule.get("window_end"))
+            hyst = max(0.0, float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0))
+            target_t = float(sel_dev.get("target_temp_c") or 24.0)
+            low_thr, high_thr = round(target_t - hyst, 2), round(target_t + hyst, 2)
+
+            min_ts, max_ts = store.query_telemetry_bounds(did)
+            intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, tz, max_items=8)
+            active_iv = next((iv for iv in intervals if iv["key"] == interval), intervals[0])
+            pts = store.query_telemetry_range(
+                did,
+                active_iv["plot_start"].astimezone(timezone.utc),
+                active_iv["plot_end"].astimezone(timezone.utc),
+            )
+            svg_html, stats = _render_history_svg(
+                pts,
+                active_iv["plot_start"],
+                active_iv["plot_end"],
+                tz,
+                low_thr,
+                high_thr,
+                win_start_local=active_iv["win_start"],
+                win_end_local=active_iv["win_end"],
+            )
+            dev_opts = "".join(
+                f'<option value="{html.escape(str(d.get("device_id") or ""), quote=True)}" {"selected" if d.get("device_id") == did else ""}>'
+                f'{html.escape(_format_pair_short(d))}</option>'
+                for d in devices
+            )
+            iv_opts = "".join(
+                f'<option value="{html.escape(iv["key"], quote=True)}" {"selected" if iv["key"] == active_iv["key"] else ""}>{html.escape(iv["label"])}</option>'
+                for iv in intervals
+            )
+            body_html = f"""
             <div class="card">
-              <div class="card-head">
-                <h3>История за 24 ч — {html.escape(str(sel_dev.get('device_name') or did))}</h3>
-                <a class="btn" href="/api/v1/report?download=1&hours=24">Скачать отчёт</a>
+              <form method="get" action="/settings" class="grid2" style="margin-bottom:10px;">
+                <input type="hidden" name="tab" value="history">
+                <label>Кондиционер:
+                  <select name="device_id" onchange="this.form.submit()">{dev_opts}</select>
+                </label>
+                <label>Интервал (окно):
+                  <select name="interval" onchange="this.form.submit()">{iv_opts}</select>
+                </label>
+              </form>
+              <div class="card-head" style="margin-bottom:8px;">
+                <div class="muted">Коридор: <code>[{low_thr:.1f}; {high_thr:.1f}] °C</code> · Окно графика: <code>{active_iv["plot_start"].strftime("%d.%m %H:%M")} – {active_iv["plot_end"].strftime("%d.%m %H:%M")}</code></div>
+                <a class="btn sm" data-pwa-hide="1" href="/api/v1/report?download=1&hours=24&device_id={html.escape(did, quote=True)}">Скачать отчёт</a>
               </div>
-              {svg_html}
+              <div class="hist-chart-wrap">
+                {svg_html}
+                <div class="hist-legend">
+                  <span><i class="leg-sw" style="background:#1f6feb"></i>T контура</span>
+                  <span><i class="leg-sw" style="background:#dafbe1;border:1px solid #4ac26b"></i>Коридор</span>
+                  <span><i class="leg-sw" style="background:#ff8182;opacity:0.5"></i>Работа ON</span>
+                  <span><i class="leg-sw" style="background:#0969da"></i>Границы окна</span>
+                </div>
+              </div>
+              <div class="hist-stats">
+                <div class="stat-card"><div class="stat-lbl">Мин / Макс T</div><div class="stat-val">{html.escape(stats["min_max"])}</div></div>
+                <div class="stat-card"><div class="stat-lbl">В коридоре</div><div class="stat-val">{html.escape(stats["in_corridor"])}</div></div>
+                <div class="stat-card"><div class="stat-lbl">Доля ON</div><div class="stat-val">{html.escape(stats["on_pct"])}</div></div>
+                <div class="stat-card"><div class="stat-lbl">Точек</div><div class="stat-val">{html.escape(stats["count"])}</div></div>
+              </div>
             </div>
             """
 
@@ -1078,6 +1318,10 @@ def render_settings_page(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Smart-IC">
+<link rel="apple-touch-icon" href="/smart-ic-192.png">
 <title>Smart-IC Local Bridge</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
@@ -1110,13 +1354,48 @@ def render_settings_page(
   .inline-lbl{{font-size:13px;font-weight:600;color:#24292f;}}
   input[type=text],input[type=number],input[type=time],select,textarea{{width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:7px 9px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;background:#fff;}}
   .row{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}}
-  .btn{{padding:7px 12px;border-radius:6px;border:1px solid #d0d7de;background:#fff;color:#24292f;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;}}
-  .btn.primary{{background:#1f6feb;border-color:#1f6feb;color:#fff;}}
-  .btn.danger{{background:#cf222e;border-color:#cf222e;color:#fff;}}
-  .btn.muted-btn{{background:#eaeef2;border-color:#d0d7de;color:#24292f;}}
+  .btn{{font-family:inherit;line-height:1.25;padding:7px 12px;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;color:#24292f;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;}}
+  .btn:hover{{background:#eef2f6;}}
+  .btn.primary{{background:#eaf0f6;border-color:#c5d1de;color:#1f3a5f;}}
+  .btn.primary:hover{{background:#dde6f0;}}
+  .btn.danger{{background:#faecee;border-color:#e6c2c6;color:#8c2d35;}}
+  .btn.danger:hover{{background:#f5dce0;}}
+  .btn.muted-btn{{background:#f6f8fa;border-color:#d0d7de;color:#24292f;}}
   .btn.sm{{padding:4px 10px;font-size:12px;border-radius:5px;}}
-  .btn.icon-btn{{padding:6px 8px;display:inline-flex;align-items:center;justify-content:center;line-height:1;height:33px;box-sizing:border-box;color:#57606a;}}
-  .btn.icon-btn:hover{{color:#0969da;background:#f3f6fa;}}
+  .btn-grid{{display:grid;grid-template-columns:1fr 1fr;gap:8px;}}
+  .btn-neutral{{background:#f6f8fa;color:#24292f;border:2px solid #d0d7de;min-height:44px;width:100%;}}
+  .btn-neutral.is-active{{background:#eaf2fb;color:#1f3a5f;border-color:#8cb4e0;}}
+  .ctrl-apply-btn{{min-height:42px;width:100%;}}
+  .rem-status-dot{{width:12px;height:12px;border-radius:50%;display:inline-block;flex-shrink:0;border:1px solid rgba(0,0,0,.15);}}
+  .rem-status-dot.st-on{{background:#2da44e;}}
+  .rem-status-dot.st-off{{background:#8c959f;}}
+  .rem-status-dot.st-warn{{background:#d4a72c;}}
+  .hist-chart-wrap{{border:1px solid #d0d7de;border-radius:10px;padding:8px;background:#fff;margin-bottom:10px;}}
+  .hist-chart-wrap svg{{cursor:zoom-in;}}
+  .hist-legend{{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:#57606a;margin:6px 4px 2px;}}
+  .hist-legend span{{display:inline-flex;align-items:center;gap:4px;}}
+  .leg-sw{{display:inline-block;width:10px;height:10px;border-radius:2px;}}
+  .hist-stats{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px;}}
+  @media (max-width:520px){{.hist-stats{{grid-template-columns:repeat(2,1fr);}}}}
+  .stat-card{{border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;background:#f6f8fa;}}
+  .stat-lbl{{font-size:10.5px;color:#57606a;margin-bottom:2px;}}
+  .stat-val{{font-size:13px;font-weight:700;color:#1f2328;}}
+  .hist-zoom-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:14px;}}
+  .hist-zoom-ov.open{{display:flex;}}
+  .hist-zoom-stage{{position:relative;background:#fff;border-radius:10px;padding:10px 12px;width:94vw;max-width:1100px;max-height:92vh;overflow:auto;box-shadow:0 12px 32px rgba(0,0,0,.35);}}
+  .hist-zoom-stage svg{{width:100%;height:auto;display:block;}}
+  .hist-zoom-close{{position:fixed;top:12px;right:14px;z-index:9999;width:36px;height:36px;margin:0;padding:0;border-radius:999px;background:#fff;color:#1f2328;font-size:22px;line-height:1;font-weight:700;border:1px solid #d0d7de;cursor:pointer;}}
+  @media (orientation:portrait){{.hist-zoom-stage{{width:92vh;max-width:none;max-height:92vw;transform:rotate(90deg);}}}}
+  .pwa-bar{{display:none;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid #c5d1de;border-radius:10px;background:#f2f6fa;font-size:12.5px;color:#1f3a5f;}}
+  .pwa-bar.show{{display:flex;}}
+  .pwa-close{{margin:0;padding:2px 6px;background:transparent;color:#1f3a5f;font-size:16px;line-height:1;border:0;cursor:pointer;}}
+  @media (display-mode: standalone){{[data-pwa-hide="1"]{{display:none !important;}}}}
+  body.is-pwa [data-pwa-hide="1"]{{display:none !important;}}
+  body.is-pwa .wrap{{max-width:100%;padding:10px;}}
+  body.is-pwa .tabs{{flex-wrap:nowrap;overflow-x:auto;gap:6px;width:100%;}}
+  body.is-pwa .tab{{flex:1 1 0;text-align:center;padding:9px 10px;}}
+  body.is-pwa input[type=text],body.is-pwa input[type=number],body.is-pwa input[type=time],body.is-pwa select{{font-size:16px;padding:10px 12px;}}
+  body.is-pwa .btn{{min-height:44px;}}
   .pair-selectors{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;align-items:end;margin-bottom:14px;}}
   .breadcrumbs{{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px 0;padding:6px 10px;background:#fff;border:1px solid #d0d7de;border-radius:8px;font-size:12px;color:#57606a;}}
   .breadcrumbs a{{color:#0969da;text-decoration:none;font-weight:600;}}
@@ -1178,15 +1457,9 @@ function onProfileSelectChange(sel) {{
   const ren = document.getElementById('inp-prof-rename');
   if (ren && hasVal) ren.placeholder = x.name || 'Новое название';
 }}
-function toggleObjBox(id) {{
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.style.display = (el.style.display === 'none' || !el.style.display) ? 'block' : 'none';
-}}
 function onPairRemoteSelectChange() {{
   const sel = document.getElementById('sel-pair-remote');
   const box = document.getElementById('remote-obj-box');
-  const btn = document.getElementById('btn-toggle-remote');
   const delBtn = document.getElementById('btn-rem-del');
   const ed = document.getElementById('pair-editor');
   if (!sel || !box || !ed) return;
@@ -1196,9 +1469,11 @@ function onPairRemoteSelectChange() {{
   const remEntWrap = document.getElementById('wrap-remote-ent');
   const remNameInp = document.getElementById('inp-remote-name');
   box.style.display = 'block';
+  const dot = document.getElementById('rem-status-dot');
+  const rStates = cat.remote_states || {{}};
   if (val === '__new__' || !saved) {{
-    if (btn) btn.style.display = 'none';
     if (delBtn) delBtn.style.display = 'none';
+    if (dot) {{ dot.className = 'rem-status-dot st-warn'; dot.title = 'Статус пульта HA: не выбран'; }}
     if (remEntWrap) remEntWrap.style.display = 'none';
     if (remNameInp) {{ remNameInp.value = ''; remNameInp.dataset.manual = ''; }}
     document.getElementById('inp-orig-rem-alias').value = '';
@@ -1209,8 +1484,12 @@ function onPairRemoteSelectChange() {{
     document.getElementById('sel-temp-ent').value = '';
     document.getElementById('sel-hum-ent').value = '';
   }} else {{
-    if (btn) btn.style.display = 'inline-flex';
     if (delBtn) delBtn.style.display = 'inline-block';
+    if (dot) {{
+      const st = (saved.remote_entity && rStates[saved.remote_entity]) ? rStates[saved.remote_entity] : 'unknown';
+      dot.className = 'rem-status-dot ' + (st === 'on' ? 'st-on' : (st === 'off' ? 'st-off' : 'st-warn'));
+      dot.title = 'Статус пульта HA: ' + st;
+    }}
     const remHa = (cat.remotes || []).find(r => r.ha_device_id === (saved.ha_device_id || ''));
     const ents = (remHa && remHa.remote_entities) ? remHa.remote_entities : [];
     if (remEntWrap) remEntWrap.style.display = (ents.length > 1) ? 'flex' : 'none';
@@ -1228,7 +1507,6 @@ function onPairRemoteSelectChange() {{
 function onPairAcSelectChange() {{
   const sel = document.getElementById('sel-pair-ac');
   const box = document.getElementById('ac-obj-box');
-  const btn = document.getElementById('btn-toggle-ac');
   const delBtn = document.getElementById('btn-ac-del');
   const detBtn = document.getElementById('btn-ac-detail');
   const ed = document.getElementById('pair-editor');
@@ -1240,7 +1518,6 @@ function onPairAcSelectChange() {{
   const pairInp = document.querySelector('input[name="orig_device_id"]');
   const curPid = pairInp ? pairInp.value : '';
   if (val === '__new__' || !saved) {{
-    if (btn) btn.style.display = 'none';
     if (delBtn) delBtn.style.display = 'none';
     if (detBtn) {{
       detBtn.href = '#';
@@ -1253,7 +1530,6 @@ function onPairAcSelectChange() {{
     document.getElementById('inp-ac-alias').value = '';
     document.getElementById('inp-ac-vendor').value = '';
   }} else {{
-    if (btn) btn.style.display = 'inline-flex';
     if (delBtn) delBtn.style.display = 'inline-block';
     if (detBtn) {{
       const bp = (ed.getAttribute('data-base-path') || '').replace(/\\/+$/, '');
@@ -1285,6 +1561,14 @@ function onRemoteDeviceChanged() {{
     if (rem && remAliasInp) {{
       const eid = rem.default_remote_entity || '';
       remAliasInp.value = eid ? eid.split('.').pop() : (rem.ha_device_id || '');
+    }}
+    const dot = document.getElementById('rem-status-dot');
+    const rStates = cat.remote_states || {{}};
+    if (dot) {{
+      const eid = rem ? (rem.default_remote_entity || '') : '';
+      const st = (eid && rStates[eid]) ? rStates[eid] : 'unknown';
+      dot.className = 'rem-status-dot ' + (st === 'on' ? 'st-on' : (st === 'off' ? 'st-off' : 'st-warn'));
+      dot.title = 'Статус пульта HA: ' + (eid ? st : 'не выбран');
     }}
   }}
   applyRoomAndDeviceFilters();
@@ -1331,9 +1615,17 @@ async function loadButtonPresetFile(inp) {{
   const form = inp.closest('form');
   const pSel = form.querySelector('.btn-preset-sel');
   const aSel = form.querySelector('.btn-alias-sel');
+  const pickBtn = form.querySelector('.file-pick-btn');
   pSel.innerHTML = '';
   aSel.innerHTML = '';
-  if (!inp.files || inp.files.length === 0) return;
+  if (!inp.files || inp.files.length === 0) {{
+    if (pickBtn) {{ pickBtn.textContent = 'Выберите'; pickBtn.title = ''; }}
+    return;
+  }}
+  if (pickBtn) {{
+    pickBtn.textContent = inp.files[0].name;
+    pickBtn.title = inp.files[0].name;
+  }}
   try {{
     const data = JSON.parse(await inp.files[0].text());
     const profs = data.profiles || {{}};
@@ -1375,21 +1667,76 @@ function prepareButtonPresetSubmit(form) {{
 }}
 document.addEventListener('DOMContentLoaded', () => {{
   if (document.getElementById('pair-editor')) applyRoomAndDeviceFilters();
+  const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  if (isStandalone) {{
+    document.body.classList.add('is-pwa');
+  }} else {{
+    const wrap = document.getElementById('pwaInstallWrap');
+    const btn = document.getElementById('pwaInstallBtn');
+    const iosHint = document.getElementById('pwaIosHint');
+    const iosClose = document.getElementById('pwaIosClose');
+    let deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {{
+      e.preventDefault();
+      deferredPrompt = e;
+      if (wrap) wrap.classList.add('show');
+      if (iosHint) iosHint.classList.remove('show');
+    }});
+    if (btn) {{
+      btn.addEventListener('click', () => {{
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(() => {{ deferredPrompt = null; if (wrap) wrap.classList.remove('show'); }}).catch(() => {{}});
+      }});
+    }}
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    let dismissed = false;
+    try {{ dismissed = localStorage.getItem('smart_ic_pwa_ios_dismissed') === '1'; }} catch (_e) {{}}
+    if (isIos && !dismissed && iosHint) iosHint.classList.add('show');
+    if (iosClose && iosHint) {{
+      iosClose.addEventListener('click', () => {{
+        iosHint.classList.remove('show');
+        try {{ localStorage.setItem('smart_ic_pwa_ios_dismissed', '1'); }} catch (_e) {{}}
+      }});
+    }}
+  }}
+  const ov = document.getElementById('histZoomOverlay');
+  const stage = document.getElementById('histZoomStage');
+  const closeBtn = document.getElementById('histZoomClose');
+  document.querySelectorAll('.hist-chart-wrap svg').forEach((svg) => {{
+    svg.addEventListener('click', () => {{
+      if (!ov || !stage) return;
+      stage.innerHTML = '';
+      stage.appendChild(svg.cloneNode(true));
+      ov.classList.add('open');
+    }});
+  }});
+  if (closeBtn && ov) closeBtn.addEventListener('click', () => ov.classList.remove('open'));
+  if (ov) ov.addEventListener('click', (e) => {{ if (e.target === ov) ov.classList.remove('open'); }});
 }});
 </script>
 </head>
-<body>
+<body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
   <div class="wrap">
     <header>
-      <div class="brand"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge</div>
-      <nav>{nav_html}</nav>
+      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge</div>
+      <nav class="tabs">{nav_html}</nav>
     </header>
+    <div id="pwaInstallWrap" class="pwa-bar" data-pwa-hide="1"><span>Установить Smart-IC как приложение</span><button type="button" id="pwaInstallBtn" class="btn sm primary">Установить</button></div>
+    <div id="pwaIosHint" class="pwa-bar" data-pwa-hide="1"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>
     {breadcrumbs_html}
     {flash_html}
     {onboarding_modal_html}
     {body_html}
   </div>
+  <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
+  <script>
+  if ('serviceWorker' in navigator) {{
+    const bpSw = (document.body.getAttribute('data-base-path') || '').replace(/[/]+$/, '');
+    navigator.serviceWorker.register(bpSw + '/sw.js').catch(function() {{}});
+  }}
+  </script>
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/settings_ui.py | clean dead JS, sync remote_alias suffix, and update wrap-remote-ent on select
+# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/settings_ui.py | Сохранить button, report device_id, and dead JS cleanup

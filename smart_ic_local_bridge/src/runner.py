@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -197,8 +197,9 @@ def dispatch_http_request(
                 tail_n = int(q.get("tail") or 200)
             except (TypeError, ValueError):
                 tail_n = 200
+            dev_filter = str(q.get("device_id") or "").strip()
             fname = build_report_filename(store)
-            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n)
+            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n, device_id=dev_filter)
             if dl in ("1", "true", "yes"):
                 return {
                     "statusCode": 200,
@@ -358,4 +359,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/runner.py | enforce Content-Length bounds in HTTP handler
+# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/runner.py | pass device_id to report endpoint

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261221T1355Z-d9f3a2e1 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -178,6 +178,58 @@ def compute_window_status(
     if start_min < end_min:
         return (start_min <= now_min < end_min), clear_ov
     return (now_min >= start_min or now_min < end_min), clear_ov
+
+
+def compute_next_window_boundary_utc(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    target_boundary: str,
+) -> datetime | None:
+    start_hm = parse_hhmm_tuple(window_start)
+    end_hm = parse_hhmm_tuple(window_end)
+    if start_hm is None or end_hm is None or start_hm == end_hm:
+        return None
+    hm = end_hm if target_boundary == "end" else start_hm
+    cand = now_local.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+    if cand <= now_local:
+        cand = cand + timedelta(days=1)
+    return cand.astimezone(timezone.utc)
+
+
+def resolve_effective_window(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    ctrl_state: dict[str, Any] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    utc_ref = now_utc or now_local.astimezone(timezone.utc)
+    start_hm = parse_hhmm_tuple(window_start)
+    end_hm = parse_hhmm_tuple(window_end)
+    has_window = start_hm is not None and end_hm is not None and start_hm != end_hm
+    base_in, _ = compute_window_status(
+        {"window_start": window_start, "window_end": window_end},
+        now_local,
+        ctrl=None,
+        now_utc=utc_ref,
+    )
+    st = ctrl_state if isinstance(ctrl_state, dict) else {}
+    mode = str(st.get("window_override_mode") or "").strip().lower()
+    until_dt = parse_utc_dt(st.get("window_override_until"))
+    override_active = False
+    eff_in = base_in
+    if has_window and mode in ("force_in", "force_out") and (until_dt is None or utc_ref < until_dt):
+        override_active = True
+        eff_in = mode == "force_in"
+    return {
+        "in_window": eff_in,
+        "base_in_window": base_in,
+        "has_window": has_window,
+        "override_mode": mode if override_active else "",
+        "override_until": _utc_iso(until_dt) if (override_active and until_dt is not None) else None,
+        "override_active": override_active,
+    }
 
 
 def _parse_json_dict(raw: Any) -> dict[str, Any]:
@@ -1426,6 +1478,44 @@ class StateStore:
                 pts.append((dt, val))
         return pts
 
+    def query_telemetry_bounds(self, device_id: str) -> tuple[datetime | None, datetime | None]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts FROM ic_telemetry_points WHERE device_id = ?",
+                (str(device_id or "").strip(),),
+            ).fetchone()
+            if not row:
+                return None, None
+            return parse_utc_dt(row["min_ts"]), parse_utc_dt(row["max_ts"])
+
+    def query_telemetry_range(
+        self,
+        device_id: str,
+        start_utc: datetime,
+        end_utc: datetime,
+    ) -> list[dict[str, Any]]:
+        s_iso = _utc_iso(start_utc.astimezone(timezone.utc))
+        e_iso = _utc_iso(end_utc.astimezone(timezone.utc))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM ic_telemetry_points
+                WHERE device_id = ? AND ts >= ? AND ts <= ?
+                ORDER BY ts ASC
+                """,
+                (str(device_id or "").strip(), s_iso, e_iso),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                dt = parse_utc_dt(d.get("ts"))
+                if dt is None:
+                    continue
+                d["ts"] = dt
+                d["assumed_is_on"] = bool(d.get("assumed_is_on", 0))
+                out.append(d)
+            return out
+
     def query_telemetry_history(
         self,
         device_id: str,
@@ -1713,4 +1803,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/local_storage.py | atomic upserts, ac_alias sync on rename, and telemetry cleanup on pair delete
+# BUILD_END: bld-20261221T1355Z-d9f3a2e1 | smart_ic_local_bridge/src/local_storage.py | add window helpers and telemetry range queries

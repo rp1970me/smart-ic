@@ -1,8 +1,9 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | tests/test_smoke.py
+# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | tests/test_smoke.py
 import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -50,6 +51,30 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.store.close()
         self.tmp.cleanup()
+
+    def _post_follow(
+        self,
+        body_text: str,
+        query_params: dict | None = None,
+        headers: dict | None = None,
+        *,
+        expect_redirect: bool = True,
+    ) -> dict:
+        res = dispatch_http_request(
+            self.store, self.gw, "POST", "/settings",
+            query_params=query_params or {},
+            headers=headers or {},
+            body_text=body_text,
+        )
+        if not expect_redirect:
+            return res
+        self.assertEqual(res["statusCode"], 302, f"Expected 302 PRG redirect, got {res['statusCode']}")
+        loc = (res.get("headers") or {}).get("Location", "")
+        self.assertTrue(loc, "Missing Location header on 302")
+        parsed = urllib.parse.urlparse(loc)
+        q_raw = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        q_params = {k: v[0] if v else "" for k, v in q_raw.items()}
+        return dispatch_http_request(self.store, self.gw, "GET", parsed.path, query_params=q_params, headers=headers or {})
 
     def test_pronto_to_b64_on_the_fly(self) -> None:
         pronto = (
@@ -219,13 +244,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("on_summer", r_ir["body"])
         self.assertIn("off", r_ir["body"])
 
-        r_preset = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_preset = self._post_follow(
+            "action=apply_ir_preset_button&device_id=cab&cmd_name=on_winter&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aon_winter",
             query_params={"tab": "settings", "view": "ir", "device_id": "cab"},
-            body_text="action=apply_ir_preset_button&device_id=cab&cmd_name=on_winter&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aon_winter",
         )
         self.assertEqual(r_preset["statusCode"], 200)
         cab = device_row_to_ui_dict(self.store.get_device_state("cab"))
@@ -244,42 +265,30 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Создать профиль", r_prof["body"])
         self.assertNotIn("уставк", r_prof["body"].lower())
 
-        r_ren = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_ren = self._post_follow(
+            "action=profile_rename&device_id=cab&profile_id=bed_winter&new_profile_name=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5+%D0%B8%D0%BC%D1%8F",
             query_params={"tab": "profiles", "device_id": "cab"},
-            body_text="action=profile_rename&device_id=cab&profile_id=bed_winter&new_profile_name=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5+%D0%B8%D0%BC%D1%8F",
         )
         self.assertEqual(r_ren["statusCode"], 200)
         self.assertEqual(self.store.get_room_profile("bed_winter")["profile_name"], "Новое имя")
 
-        r_del = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_del = self._post_follow(
+            "action=profile_delete&device_id=cab&profile_id=bed_winter",
             query_params={"tab": "profiles", "device_id": "cab"},
-            body_text="action=profile_delete&device_id=cab&profile_id=bed_winter",
         )
         self.assertEqual(r_del["statusCode"], 200)
         self.assertIsNone(self.store.get_room_profile("bed_winter"))
 
 
     def test_pair_alias_key_and_detail_ui_and_profiles_badge(self) -> None:
-        r_save = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
-            query_params={"tab": "settings"},
-            body_text=(
+        r_save = self._post_follow(
+            (
                 "action=save_pair&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82"
                 "&ir_device_name=lg_cab&ir_vendor=LG"
                 "&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir"
                 "&remote_entity=remote.cab&temperature_sensor=sensor.cab_t"
             ),
+            query_params={"tab": "settings"},
         )
         self.assertEqual(r_save["statusCode"], 200)
         dev = self.store.get_device_state("lg_cab")
@@ -288,18 +297,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("SmartIR Cab (cab_ir) — Кабинет (lg_cab)", r_save["body"])
 
         # Rename alias
-        r_ren = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
-            query_params={"tab": "settings"},
-            body_text=(
+        r_ren = self._post_follow(
+            (
                 "action=save_pair&orig_device_id=lg_cab&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82"
                 "&ir_device_name=lg_cabinet&ir_vendor=LG"
                 "&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir"
                 "&remote_entity=remote.cab&temperature_sensor=sensor.cab_t"
             ),
+            query_params={"tab": "settings"},
         )
         self.assertEqual(r_ren["statusCode"], 200)
         self.assertIsNone(self.store.get_device_state("lg_cab"))
@@ -318,7 +323,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_pair_open["statusCode"], 200)
         self.assertIn("pair-selectors", r_pair_open["body"])
         self.assertIn("obj-actions", r_pair_open["body"])
-        self.assertIn("icon-btn", r_pair_open["body"])
+        self.assertIn("rem-status-dot", r_pair_open["body"])
+        self.assertNotIn("icon-btn", r_pair_open["body"])
         self.assertIn("id=\"remote-obj-box\" style=\"display:block;", r_pair_open["body"])
         self.assertIn("id=\"ac-obj-box\" style=\"display:block;", r_pair_open["body"])
         self.assertIn("ir-preset-", r_pair_open["body"])
@@ -332,13 +338,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.gw.states["sensor.guest_h"] = {"entity_id": "sensor.guest_h", "state": "44.0"}
 
         # 1. Save remote object and validate with humidity readout
-        r_rem = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_rem = self._post_follow(
+            "action=save_remote&orig_device_id=__new__&remote_ha_device_id=&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%93%D0%BE%D1%81%D1%82%D0%B5%D0%B2%D0%B0%D1%8F&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
             query_params={"tab": "settings"},
-            body_text="action=save_remote&orig_device_id=__new__&remote_ha_device_id=&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%93%D0%BE%D1%81%D1%82%D0%B5%D0%B2%D0%B0%D1%8F&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
         )
         self.assertEqual(r_rem["statusCode"], 200)
         self.assertIsNotNone(self.store.get_remote("smartir_guest"))
@@ -356,35 +358,23 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("44.0 %", r_val["body"])
 
         # 2. Save AC object and save IR code
-        r_ac = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_ac = self._post_follow(
+            "action=save_ac&orig_device_id=__new__&device_name=%D0%93%D0%BE%D1%81%D1%82%D0%B5%D0%B2%D0%B0%D1%8F&ir_device_name=lg_guest&ir_vendor=LG",
             query_params={"tab": "settings"},
-            body_text="action=save_ac&orig_device_id=__new__&device_name=%D0%93%D0%BE%D1%81%D1%82%D0%B5%D0%B2%D0%B0%D1%8F&ir_device_name=lg_guest&ir_vendor=LG",
         )
         self.assertEqual(r_ac["statusCode"], 200)
         self.assertIsNotNone(self.store.get_air_conditioner("lg_guest"))
 
-        r_ir = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_ir = self._post_follow(
+            "action=apply_ir_preset_button&ac_alias=lg_guest&cmd_name=on_winter&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aon_winter",
             query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest"},
-            body_text="action=apply_ir_preset_button&ac_alias=lg_guest&cmd_name=on_winter&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aon_winter",
         )
         self.assertEqual(r_ir["statusCode"], 200)
 
         # 3. Link into pair
-        r_pair = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_pair = self._post_follow(
+            "action=save_pair&orig_device_id=&selected_remote_alias=smartir_guest&selected_ac_alias=lg_guest",
             query_params={"tab": "settings"},
-            body_text="action=save_pair&orig_device_id=&selected_remote_alias=smartir_guest&selected_ac_alias=lg_guest",
         )
         self.assertEqual(r_pair["statusCode"], 200)
         self.assertIn("pair-row-link", r_pair["body"])
@@ -411,13 +401,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("Назад к паре", r_ir_bc["body"])
 
         # 4. Delete pair -> pair gone, remote & AC with IR codes preserved!
-        r_del = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
-            "/settings",
+        r_del = self._post_follow(
+            "action=delete_pair&device_id=lg_guest",
             query_params={"tab": "settings"},
-            body_text="action=delete_pair&device_id=lg_guest",
         )
         self.assertEqual(r_del["statusCode"], 200)
         self.assertIsNone(self.store.get_device_state("lg_guest"))
@@ -433,10 +419,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         # Empty device_id guards on manual_control / control_params / control_apply_profile
         for act in ("manual_control", "control_params", "control_apply_profile"):
-            r_empty = dispatch_http_request(
-                self.store, self.gw, "POST", "/settings",
+            r_empty = self._post_follow(
+                f"action={act}&device_id=",
                 query_params={"tab": "control"},
-                body_text=f"action={act}&device_id=",
             )
             self.assertEqual(r_empty["statusCode"], 200)
             self.assertIn("Выберите или создайте пару", r_empty["body"])
@@ -479,6 +464,113 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.delete_device("ac_b")
         self.assertEqual(len(self.store.query_telemetry_history("ac_b", hours=24)), 0)
 
+
+    def test_v208_pwa_control_history_and_dropped_params(self) -> None:
+        self.gw.states["remote.living"] = {"entity_id": "remote.living", "state": "on"}
+        self.gw.states["sensor.living_t"] = {"entity_id": "sensor.living_t", "state": "22.5"}
+        self.store.upsert_remote({
+            "remote_alias": "rem_living",
+            "remote_name": "Пульт Гостиная",
+            "remote_entity": "remote.living",
+            "temperature_sensor": "sensor.living_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "lg_living", "ac_name": "Гостиная", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "lg_living",
+            "device_name": "Гостиная",
+            "ac_alias": "lg_living",
+            "ir_device_name": "lg_living",
+            "remote_alias": "rem_living",
+            "remote_ha_device_name": "Пульт Гостиная",
+            "entity_mapping": {"remote_entity": "remote.living", "temperature_sensor": "sensor.living_t"},
+            "assumed_is_on": True,
+        })
+        self.store.upsert_regulation_rule({"device_id": "lg_living", "window_start": "22:00", "window_end": "10:00"})
+        now = datetime.now(timezone.utc)
+        self.store.write_telemetry_point_if_needed(
+            device_id="lg_living", device_name="Гостиная", raw_temp_c=22.5, t_eff=22.5,
+            humidity_pct=45.0, assumed_is_on=True, fsm_state="ACTIVE_ON", season_mode="winter",
+            slope_c_h=0.2, status="ok", now_utc=now,
+        )
+
+        # 1. tab=params redirects/renders profiles, no params tab in nav
+        r_par = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "params", "device_id": "lg_living"})
+        self.assertEqual(r_par["statusCode"], 200)
+        self.assertNotIn("tab=params", r_par["body"])
+        self.assertIn("Профили", r_par["body"])
+
+        # 2. Control tab PWA layout & control_modes
+        r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_living"})
+        self.assertEqual(r_ctrl["statusCode"], 200)
+        self.assertIn("btn-grid", r_ctrl["body"])
+        self.assertIn("Режим:", r_ctrl["body"])
+        self.assertIn("Цель, °C:", r_ctrl["body"])
+        self.assertIn("histZoomOverlay", r_ctrl["body"])
+        self.assertIn('data-pwa-hide="1" href="/settings?tab=profiles', r_ctrl["body"])
+
+        self.assertIn("Сохранить</button>", r_ctrl["body"])
+        self.assertNotIn("Применить</button>", r_ctrl["body"])
+
+        r_vac = self._post_follow(
+            "action=control_modes&device_id=lg_living&mode_cmd=vac_on",
+            query_params={"tab": "control"},
+        )
+        self.assertEqual(r_vac["statusCode"], 200)
+        self.assertTrue(bool((self.store.get_device_state("lg_living") or {}).get("vacation_mode")))
+
+        r_stop = self._post_follow(
+            "action=control_modes&device_id=lg_living&mode_cmd=cycle_stop",
+            query_params={"tab": "control"},
+        )
+        self.assertEqual(r_stop["statusCode"], 200)
+        self.assertEqual((self.store.get_control_state("lg_living") or {}).get("window_override_mode"), "force_out")
+
+        # 3. History tab cloud-style chart & stats
+        r_hist = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "history", "device_id": "lg_living"})
+        self.assertEqual(r_hist["statusCode"], 200)
+        self.assertIn("hist-chart-wrap", r_hist["body"])
+        self.assertIn("hist-stats", r_hist["body"])
+        self.assertIn("Интервал (окно):", r_hist["body"])
+
+        # 4. IR file-pick-btn
+        r_ir = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_living"})
+        self.assertEqual(r_ir["statusCode"], 200)
+        self.assertIn("file-pick-btn", r_ir["body"])
+        self.assertNotIn("max-width:200px", r_ir["body"])
+
+
+        # 5. History report link includes device_id & report filters by device_id
+        self.assertIn("device_id=lg_living", r_hist["body"])
+        r_rep = dispatch_http_request(self.store, self.gw, "GET", "/api/v1/report", query_params={"device_id": "lg_living"})
+        self.assertEqual(r_rep["statusCode"], 200)
+        self.assertIn("lg_living", r_rep["body"])
+
+        # 6. ir_button_test records ir_tested_json & manual_control reads fresh telemetry
+        self.gw.states["sensor.living_t"] = {"entity_id": "sensor.living_t", "state": "21.2"}
+        r_on = self._post_follow(
+            "action=manual_control&device_id=lg_living&power_cmd=on&season_mode=winter&target_temp_c=23.5",
+            query_params={"tab": "control"},
+        )
+        self.assertEqual(r_on["statusCode"], 200)
+        self.assertAlmostEqual((self.store.get_control_state("lg_living") or {}).get("hold_start_temp_c"), 21.2, places=1)
+
+        r_test = self._post_follow(
+            "action=ir_button_test&ac_alias=lg_living&pair_id=lg_living&cmd_name=on_winter",
+            query_params={"tab": "settings", "view": "ir"},
+        )
+        self.assertEqual(r_test["statusCode"], 200)
+        tested_json = json.loads((self.store.get_air_conditioner("lg_living") or {}).get("ir_tested_json") or "{}")
+        self.assertTrue(tested_json.get("on_winter", {}).get("ok"))
+
+        # 7. Renaming AC alias via save_ac inside pair editor keeps pair_id synced (no 'Пара не найдена')
+        r_ren_ac = self._post_follow(
+            "action=save_ac&orig_device_id=lg_living&orig_ac_alias=lg_living&ir_device_name=lg_hall&device_name=%D0%93%D0%BE%D1%81%D1%82%D0%B8%D0%BD%D0%B0%D1%8F&ir_vendor=LG",
+            query_params={"tab": "settings"},
+        )
+        self.assertEqual(r_ren_ac["statusCode"], 200)
+        self.assertNotIn("Пара не найдена", r_ren_ac["body"])
+        self.assertIn("lg_hall", r_ren_ac["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
+# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms

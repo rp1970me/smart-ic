@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/report.py
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -16,11 +16,14 @@ def build_markdown_report(
     store: StateStore,
     hours: int = 24,
     log_tail: int = 200,
+    device_id: str = "",
 ) -> str:
     tz = store.get_active_tz()
     now_utc = datetime.now(timezone.utc)
     now_local = now_utc.astimezone(tz)
-    devices = store.list_device_states()
+    all_devices = store.list_device_states()
+    target_did = str(device_id or "").strip()
+    devices = [d for d in all_devices if str(d.get("device_id") or "") == target_did] if target_did else all_devices
     logs = read_recent_logs(tail=log_tail)
 
     lines: list[str] = [
@@ -92,4 +95,4 @@ def build_markdown_report(
         lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/report.py | format event log data as JSON
+# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/report.py | support device_id filter in markdown report

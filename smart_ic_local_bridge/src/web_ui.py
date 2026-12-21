@@ -1,10 +1,11 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
 from typing import Any
 
-from automation import apply_manual_command
+from datetime import datetime, timezone
+from automation import _resolve_device_ir_payload, apply_manual_command
 from config import SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway, resolve_ir_b64
 from local_auth import (
@@ -14,7 +15,12 @@ from local_auth import (
     render_pin_login_page,
     verify_pin,
 )
-from local_storage import StateStore, default_ic_regulation_rule, device_row_to_ui_dict
+from local_storage import (
+    StateStore,
+    compute_next_window_boundary_utc,
+    default_ic_regulation_rule,
+    device_row_to_ui_dict,
+)
 from settings_ui import load_builtin_ir_presets_grouped, render_settings_page
 from utils import (
     extract_ingress_path,
@@ -123,17 +129,22 @@ def handle_settings_get(
     hdrs = headers or {}
     base_path = extract_ingress_path(hdrs)
     tab = str(q.get("tab") or "control").strip()
+    if tab == "params":
+        tab = "profiles"
+    interval = str(q.get("interval") or "").strip()
     dev_id = str(q.get("device_id") or "").strip()
     pair_id = str(q.get("pair_id") or "").strip()
     view = str(q.get("view") or "").strip()
     ac_alias = str(q.get("ac_alias") or "").strip()
+    selected_remote_alias = str(q.get("selected_remote_alias") or "").strip()
+    selected_ac_alias = str(q.get("selected_ac_alias") or "").strip()
     show_help = str(q.get("help") or "").strip() == "1"
 
     if not is_request_authenticated(hdrs):
         return _html_response(render_pin_login_page(next_url=f"/settings?tab={tab}", base_path=base_path))
 
     cat = None
-    if tab == "settings":
+    if tab == "settings" and (pair_id or view == "ir"):
         try:
             cat = gateway.list_available_devices()
         except Exception:
@@ -146,6 +157,9 @@ def handle_settings_get(
         pair_id=pair_id,
         view=view,
         ac_alias=ac_alias,
+        selected_remote_alias=selected_remote_alias,
+        selected_ac_alias=selected_ac_alias,
+        interval=interval,
         show_help=show_help,
         ha_catalog=cat,
         flash_msg=str(q.get("msg") or ""),
@@ -184,6 +198,9 @@ def handle_settings_post(
         return _html_response(render_pin_login_page(base_path=base_path), status_code=401)
 
     tab = str(q.get("tab") or "settings").strip()
+    if tab == "params":
+        tab = "profiles"
+    interval = str(form.get("interval") or q.get("interval") or "").strip()
     dev_id = str(form.get("device_id") or q.get("device_id") or "").strip()
     pair_id = str(form.get("pair_id") or q.get("pair_id") or "").strip()
     view = str(q.get("view") or "").strip()
@@ -201,23 +218,102 @@ def handle_settings_post(
         return _redirect_response(f"{base_path}/settings?tab=settings")
 
     if action == "manual_control":
-        if not dev_id or not store.get_device_state(dev_id):
+        power_cmd = str(form.get("power_cmd") or "save").strip().lower()
+        turn_on = True if power_cmd == "on" else (False if power_cmd == "off" else None)
+        if not dev_id:
             msg = "Выберите или создайте пару."
             lvl = "err"
+            tab = "control"
         else:
-            power_cmd = str(form.get("power_cmd") or "save")
-            turn_on = True if power_cmd == "on" else (False if power_cmd == "off" else None)
+            has_vac = "vacation_mode" in form
             res = apply_manual_command(
                 store,
                 gateway,
                 dev_id,
                 turn_on=turn_on,
                 season_mode=form.get("season_mode"),
-                target_temp_c=safe_float(form.get("target_temp_c"), 24.0),
-                vacation_mode=(form.get("vacation_mode") == "1"),
+                target_temp_c=safe_float(form.get("target_temp_c"), 24.0) if "target_temp_c" in form else None,
+                vacation_mode=(form.get("vacation_mode") == "1") if has_vac else None,
             )
-            msg = ("Команда выполнена." if turn_on is not None else "Температура сохранена.") if res.get("ok") else f"Ошибка: {res.get('error')}"
+            msg = ("Команда выполнена." if turn_on is not None else "Режим и температура сохранены.") if res.get("ok") else f"Ошибка: {res.get('error')}"
             lvl = "ok" if res.get("ok") else "err"
+            tab = "control"
+
+    elif action == "control_modes":
+        mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
+        dev_row = store.get_device_state(dev_id) if dev_id else None
+        if not dev_id or not dev_row:
+            msg = "Выберите или создайте пару."
+            lvl = "err"
+        elif mode_cmd in ("vac_on", "vac_off"):
+            res = apply_manual_command(store, gateway, dev_id, vacation_mode=(mode_cmd == "vac_on"))
+            if res.get("ok"):
+                msg = "Режим «Отпуск» включён." if mode_cmd == "vac_on" else "Режим «Отпуск» выключен."
+            else:
+                msg = f"Ошибка: {res.get('error')}"
+                lvl = "err"
+        elif mode_cmd in ("cycle_start", "cycle_stop"):
+            rule = store.get_regulation_rule(dev_id) or default_ic_regulation_rule(dev_id, str(dev_row.get("device_name") or dev_id))
+            now_utc = datetime.now(timezone.utc)
+            tz = store.get_active_tz()
+            now_local = now_utc.astimezone(tz)
+            until_dt = compute_next_window_boundary_utc(
+                now_local,
+                normalize_hhmm(rule.get("window_start")),
+                normalize_hhmm(rule.get("window_end")),
+                "end" if mode_cmd == "cycle_start" else "start",
+            )
+            if until_dt is None:
+                msg = "Для круглосуточного режима (24/7) границы окна не заданы."
+                lvl = "err"
+            else:
+                until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                until_hhmm = until_dt.astimezone(tz).strftime("%H:%M")
+                cur_ctrl = store.get_control_state(dev_id) or {}
+                if mode_cmd == "cycle_start":
+                    new_ctrl = {
+                        **cur_ctrl,
+                        "fsm_state": "ACTIVE_ON" if bool(dev_row.get("assumed_is_on", False)) else "IDLE_OFF",
+                        "hold_until": None,
+                        "window_reset_at": now_iso,
+                        "window_override_mode": "force_in",
+                        "window_override_until": until_iso,
+                        "last_reason": "manual_cycle_start",
+                    }
+                    store.upsert_control_state(dev_id, new_ctrl)
+                    msg = f"Цикл запущен досрочно (до {until_hhmm})."
+                else:
+                    off_ok = True
+                    if bool(dev_row.get("assumed_is_on", False)):
+                        ui_dev = device_row_to_ui_dict(dev_row)
+                        rem_eid = str((ui_dev.get("entity_mapping") or {}).get("remote_entity") or "").strip()
+                        season = "summer" if str(ui_dev.get("season_mode") or "winter").lower() in ("summer", "cool") else "winter"
+                        ir_dev, cmd_name, pronto, b64 = _resolve_device_ir_payload(ui_dev, False, season)
+                        ir_res = gateway.send_ir_command(rem_eid, ir_dev, cmd_name, pronto_hex=pronto, b64_code=b64)
+                        off_ok = bool(ir_res.get("ok"))
+                        if off_ok:
+                            store.update_device_power(dev_id, assumed_is_on=False, mark_command=True)
+                    new_ctrl = {
+                        **cur_ctrl,
+                        "fsm_state": "OUT_OF_WINDOW",
+                        "hold_until": None,
+                        "hold_started_at": None,
+                        "hold_start_temp_c": None,
+                        "window_reset_at": None,
+                        "window_override_mode": "force_out",
+                        "window_override_until": until_iso,
+                        "last_reason": "manual_cycle_stop",
+                    }
+                    store.upsert_control_state(dev_id, new_ctrl)
+                    if off_ok:
+                        msg = f"Цикл завершён досрочно (до {until_hhmm})."
+                    else:
+                        msg = f"Цикл завершён (до {until_hhmm}), но команда OFF не прошла."
+                        lvl = "warn"
+        else:
+            msg = f"Неизвестная команда режима: {mode_cmd or '—'}."
+            lvl = "err"
         tab = "control"
 
     elif action in ("save_remote", "validate_remote", "delete_remote", "save_ac", "delete_ac", "save_pair"):
@@ -243,12 +339,23 @@ def handle_settings_post(
                 rem_alias = reid.split(".", 1)[-1] if reid else rem_ha
             if not rem_name:
                 rem_name = rem_alias
+            sens_name = ""
+            if sens_ha:
+                try:
+                    cat_tmp = gateway.list_available_devices()
+                    for cs in cat_tmp.get("climate_sensors") or []:
+                        if str(cs.get("ha_device_id") or "") == sens_ha:
+                            sens_name = str(cs.get("name") or "")
+                            break
+                except Exception:
+                    sens_name = ""
             return {
                 "remote_alias": rem_alias,
                 "remote_name": rem_name,
                 "ha_device_id": rem_ha,
                 "remote_entity": str(em.get("remote_entity") or ""),
                 "sensor_ha_device_id": sens_ha,
+                "sensor_ha_device_name": sens_name,
                 "temperature_sensor": str(em.get("temperature_sensor") or ""),
                 "humidity_sensor": str(em.get("humidity_sensor") or ""),
             }
@@ -312,6 +419,9 @@ def handle_settings_post(
                         old_alias=orig_aa,
                     )
                     selected_ac_alias = saved_aa
+                    if orig_did and orig_did == orig_aa and saved_aa != orig_aa:
+                        pair_id = saved_aa
+                        dev_id = saved_aa
                     msg = f"Кондиционер «{aname}» ({saved_aa}) сохранён."
                 except ValueError as exc:
                     msg = str(exc)
@@ -513,6 +623,14 @@ def handle_settings_post(
             pronto = "" if btn_mode in ("existing", "learn") else str(form.get("pronto_code") or ac_obj.get(pf) or "").strip()
             b64 = "" if btn_mode in ("existing", "learn") else str(form.get("b64_code") or ac_obj.get(bf) or "").strip()
             res = gateway.send_ir_command(rem_eid, target_ac, cmd_name, pronto_hex=pronto, b64_code=b64)
+            try:
+                tested_map = json.loads(ac_obj.get("ir_tested_json") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                tested_map = {}
+            if not isinstance(tested_map, dict):
+                tested_map = {}
+            tested_map[cmd_name] = {"ok": bool(res.get("ok")), "mode": str(res.get("mode") or "")}
+            store.upsert_air_conditioner({"ac_alias": target_ac, "ir_tested": tested_map})
             msg = f"Тест «{cmd_name}» отправлен." if res.get("ok") else f"Ошибка теста «{cmd_name}»: {res.get('error')}"
             lvl = "ok" if res.get("ok") else "err"
         tab = "settings"
@@ -699,8 +817,32 @@ def handle_settings_post(
             msg = f"Часовой пояс изменён на {tz_cand}."
         tab = "settings"
 
+    is_diagnostic = action in ("validate_remote", "validate_room")
+    keep_inline = is_diagnostic or (lvl == "err" and action in ("save_remote", "save_ac", "save_pair"))
+    if not keep_inline:
+        redir_params: dict[str, str] = {"tab": tab}
+        if dev_id:
+            redir_params["device_id"] = dev_id
+        if pair_id:
+            redir_params["pair_id"] = pair_id
+        if view:
+            redir_params["view"] = view
+        if ac_alias:
+            redir_params["ac_alias"] = ac_alias
+        if selected_remote_alias:
+            redir_params["selected_remote_alias"] = selected_remote_alias
+        if selected_ac_alias:
+            redir_params["selected_ac_alias"] = selected_ac_alias
+        if interval:
+            redir_params["interval"] = interval
+        if msg:
+            redir_params["msg"] = msg
+            redir_params["lvl"] = lvl
+        qs = urllib.parse.urlencode(redir_params)
+        return _redirect_response(f"{base_path}/settings?{qs}")
+
     cat = None
-    if tab == "settings":
+    if tab == "settings" and (pair_id or view == "ir"):
         try:
             cat = gateway.list_available_devices()
         except Exception:
@@ -716,6 +858,7 @@ def handle_settings_post(
         selected_remote_alias=selected_remote_alias,
         selected_ac_alias=selected_ac_alias,
         open_remote_box=open_remote_box,
+        interval=interval,
         open_ac_box=open_ac_box,
         ha_catalog=cat,
         flash_msg=msg,
@@ -724,4 +867,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/web_ui.py | prevent silent overwrites, guard empty device_id, and guard pin_login redirect
+# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/web_ui.py | PRG 302 redirects, save_ac pair_id sync, ir_tested_json, and HA WS skip on settings list

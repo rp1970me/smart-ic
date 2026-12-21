@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -865,6 +865,14 @@ def apply_manual_command(
     store.update_device_power(device_id, assumed_is_on=bool(turn_on), mark_command=True)
     ctrl = _build_ctrl_snapshot(store.get_control_state(device_id))
     rule = store.get_regulation_rule(device_id) or default_ic_regulation_rule(device_id, str(dev.get("device_name") or ""))
+    start_t_eff = dev.get("temperature_c")
+    try:
+        telem_now = gateway.read_pair_telemetry(em)
+        raw_now = telem_now.get("temperature_c")
+        if raw_now is not None and math.isfinite(float(raw_now)):
+            start_t_eff = round(float(raw_now) + resolve_seasonal_temp_offset(rule, eff_season), 2)
+    except Exception:
+        pass
     min_hold = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
     startup_delay = max(0, _safe_int(rule.get("startup_delay_minutes"), 5))
     eff_hold = (min_hold + startup_delay) if turn_on else min_hold
@@ -873,7 +881,7 @@ def apply_manual_command(
             "fsm_state": "ACTIVE_HOLD_ON" if turn_on else "HOLD_OFF",
             "hold_until": _to_iso_or_none(now_utc + timedelta(minutes=eff_hold)),
             "hold_started_at": now_iso,
-            "hold_start_temp_c": dev.get("temperature_c"),
+            "hold_start_temp_c": start_t_eff,
             "window_reset_at": now_iso,
             "last_reason": "manual_on" if turn_on else "manual_off",
             "command_mismatch": False,
@@ -976,4 +984,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261221T1320Z-b7e2d4f8 | smart_ic_local_bridge/src/automation.py | remove redundant local json imports
+# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/automation.py | use fresh telemetry for manual hold_start_temp_c
