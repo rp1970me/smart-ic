@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -209,15 +209,19 @@ def handle_settings_post(
         tab = "control"
 
     elif action == "save_pair":
-        did = str(form.get("device_id") or "").strip()
+        ir_alias = str(form.get("ir_device_name") or "").strip()
+        orig_did = str(form.get("orig_device_id") or "").strip()
+        did = ir_alias or str(form.get("device_id") or "").strip()
         if not did:
-            msg = "Укажите ID пары."
+            msg = "Укажите алиас кондиционера."
             lvl = "err"
+            pair_id = orig_did or "__new__"
         else:
             dname = str(form.get("device_name") or did).strip()
-            ir_alias = str(form.get("ir_device_name") or "").strip()
             ir_vendor = str(form.get("ir_vendor") or "").strip()
             rem_ha = str(form.get("remote_ha_device_id") or "").strip()
+            rem_name = str(form.get("remote_ha_device_name") or "").strip()
+            rem_alias = str(form.get("remote_alias") or "").strip()
             sens_ha = str(form.get("sensor_ha_device_id") or "").strip()
             em_raw = {
                 "remote_entity": str(form.get("remote_entity") or "").strip(),
@@ -229,30 +233,44 @@ def handle_settings_post(
             except Exception:
                 em = em_raw
 
-            existing_dev = store.get_device_state(did)
-            store.upsert_device(
-                {
-                    "device_id": did,
-                    "device_name": dname,
-                    "ir_device_name": ir_alias,
-                    "ir_vendor": ir_vendor,
-                    "remote_ha_device_id": rem_ha,
-                    "sensor_ha_device_id": sens_ha,
-                    "entity_mapping": em,
-                    "ir_cmd_modes_json": (
-                        existing_dev.get("ir_cmd_modes_json")
-                        if existing_dev
-                        else json.dumps({"on_winter": "existing", "on_summer": "existing", "off": "existing"})
-                    ),
-                }
-            )
-            if not store.get_regulation_rule(did):
-                store.upsert_regulation_rule(default_ic_regulation_rule(did, dname))
-            dev_id = did
-            if form.get("go_ir") == "1":
-                return _redirect_response(f"{base_path}/settings?tab=settings&view=ir&device_id={urllib.parse.quote(did)}")
-            msg = f"Пара «{dname}» сохранена."
-            pair_id = ""
+            conflict = False
+            if orig_did and orig_did != did:
+                if not store.rename_device_id(orig_did, did):
+                    msg = f"Алиас «{did}» уже используется другой парой."
+                    lvl = "err"
+                    pair_id = orig_did
+                    conflict = True
+            elif not orig_did and store.get_device_state(did) is not None:
+                msg = f"Пара с алиасом «{did}» уже существует."
+                lvl = "err"
+                pair_id = "__new__"
+                conflict = True
+
+            if not conflict:
+                existing_dev = store.get_device_state(did)
+                store.upsert_device(
+                    {
+                        "device_id": did,
+                        "device_name": dname,
+                        "ir_device_name": did,
+                        "ir_vendor": ir_vendor,
+                        "remote_ha_device_id": rem_ha,
+                        "remote_ha_device_name": rem_name,
+                        "remote_alias": rem_alias,
+                        "sensor_ha_device_id": sens_ha,
+                        "entity_mapping": em,
+                        "ir_cmd_modes_json": (
+                            existing_dev.get("ir_cmd_modes_json")
+                            if existing_dev
+                            else json.dumps({"on_winter": "existing", "on_summer": "existing", "off": "existing"})
+                        ),
+                    }
+                )
+                if not store.get_regulation_rule(did):
+                    store.upsert_regulation_rule(default_ic_regulation_rule(did, dname))
+                dev_id = did
+                msg = f"Пара «{dname}» сохранена."
+                pair_id = ""
         tab = "settings"
 
     elif action == "delete_pair":
@@ -491,6 +509,8 @@ def handle_settings_post(
         val_res = validate_room_settings(store, gateway, dev_id)
         msg = "Диагностика выполнена." if val_res.get("ok") else "Обнаружены ошибки конфигурации."
         lvl = "ok" if val_res.get("ok") else "warn"
+        if form.get("from_pair") == "1" and dev_id:
+            pair_id = dev_id
         tab = "settings"
 
     elif action == "save_tz":
@@ -520,4 +540,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/web_ui.py | pair, per-button IR, and cloud-aligned profiles handlers
+# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/web_ui.py | pair, per-button IR, and cloud-aligned profiles handlers

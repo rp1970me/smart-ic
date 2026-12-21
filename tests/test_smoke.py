@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | tests/test_smoke.py
+# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -267,6 +267,51 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIsNone(self.store.get_room_profile("bed_winter"))
 
 
+    def test_pair_alias_key_and_detail_ui_and_profiles_badge(self) -> None:
+        r_save = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text=(
+                "action=save_pair&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82"
+                "&ir_device_name=lg_cab&ir_vendor=LG"
+                "&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir"
+                "&remote_entity=remote.cab&temperature_sensor=sensor.cab_t"
+            ),
+        )
+        self.assertEqual(r_save["statusCode"], 200)
+        dev = self.store.get_device_state("lg_cab")
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev["remote_alias"], "cab_ir")
+        self.assertIn("SmartIR Cab (cab_ir) — Кабинет (lg_cab)", r_save["body"])
+
+        # Rename alias
+        r_ren = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings"},
+            body_text=(
+                "action=save_pair&orig_device_id=lg_cab&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82"
+                "&ir_device_name=lg_cabinet&ir_vendor=LG"
+                "&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir"
+                "&remote_entity=remote.cab&temperature_sensor=sensor.cab_t"
+            ),
+        )
+        self.assertEqual(r_ren["statusCode"], 200)
+        self.assertIsNone(self.store.get_device_state("lg_cab"))
+        self.assertIsNotNone(self.store.get_device_state("lg_cabinet"))
+
+        r_ir = dispatch_http_request(
+            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "lg_cabinet"}
+        )
+        self.assertEqual(r_ir["statusCode"], 200)
+        self.assertIn("Команда: Обогрев (зима) (on_winter)", r_ir["body"])
+        self.assertIn("Клонировать", r_ir["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms
+# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | tests/test_smoke.py | smoke tests for pair UI, per-button IR, append-only profiles, and no forbidden terms

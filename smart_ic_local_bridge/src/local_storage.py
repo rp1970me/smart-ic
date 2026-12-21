@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -278,6 +278,7 @@ class StateStore:
                     device_name TEXT NOT NULL,
                     remote_ha_device_id TEXT NOT NULL DEFAULT '',
                     remote_ha_device_name TEXT NOT NULL DEFAULT '',
+                    remote_alias TEXT NOT NULL DEFAULT '',
                     sensor_ha_device_id TEXT NOT NULL DEFAULT '',
                     sensor_ha_device_name TEXT NOT NULL DEFAULT '',
                     entity_mapping_json TEXT NOT NULL DEFAULT '{}',
@@ -387,6 +388,8 @@ class StateStore:
                 self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_vendor TEXT NOT NULL DEFAULT ''")
             if "ir_cmd_modes_json" not in cols:
                 self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}'")
+            if "remote_alias" not in cols:
+                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN remote_alias TEXT NOT NULL DEFAULT ''")
             self._conn.commit()
 
     def close(self) -> None:
@@ -492,6 +495,7 @@ class StateStore:
             str(data.get("device_name") or existing.get("device_name") or dev_id).strip(),
             str(data.get("remote_ha_device_id", existing.get("remote_ha_device_id", "")) or "").strip(),
             str(data.get("remote_ha_device_name", existing.get("remote_ha_device_name", "")) or "").strip(),
+            str(data.get("remote_alias", existing.get("remote_alias", "")) or "").strip(),
             str(data.get("sensor_ha_device_id", existing.get("sensor_ha_device_id", "")) or "").strip(),
             str(data.get("sensor_ha_device_name", existing.get("sensor_ha_device_name", "")) or "").strip(),
             em_json,
@@ -521,18 +525,19 @@ class StateStore:
             self._conn.execute(
                 """
                 INSERT INTO ic_devices (
-                    device_id, device_name, remote_ha_device_id, remote_ha_device_name,
+                    device_id, device_name, remote_ha_device_id, remote_ha_device_name, remote_alias,
                     sensor_ha_device_id, sensor_ha_device_name, entity_mapping_json,
                     ir_mode, ir_device_name, ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
                     ir_b64_winter, ir_b64_summer, ir_b64_off, ir_vendor, ir_cmd_modes_json, ir_tested_json,
                     cloud_ir_hub_id, cloud_sensor_id, assumed_is_on, season_mode,
                     target_temp_c, vacation_mode, temperature_c, humidity_pct,
                     last_command_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name=excluded.device_name,
                     remote_ha_device_id=excluded.remote_ha_device_id,
                     remote_ha_device_name=excluded.remote_ha_device_name,
+                    remote_alias=excluded.remote_alias,
                     sensor_ha_device_id=excluded.sensor_ha_device_id,
                     sensor_ha_device_name=excluded.sensor_ha_device_name,
                     entity_mapping_json=excluded.entity_mapping_json,
@@ -587,6 +592,25 @@ class StateStore:
                 (t_val, h_val, now_iso, str(device_id)),
             )
             self._conn.commit()
+
+    def rename_device_id(self, old_id: str, new_id: str) -> bool:
+        src = str(old_id or "").strip()
+        dst = str(new_id or "").strip()
+        if not src or not dst:
+            return False
+        if src == dst:
+            return True
+        with self._lock:
+            exists_src = self._conn.execute("SELECT 1 FROM ic_devices WHERE device_id=?", (src,)).fetchone()
+            exists_dst = self._conn.execute("SELECT 1 FROM ic_devices WHERE device_id=?", (dst,)).fetchone()
+            if not exists_src or exists_dst:
+                return False
+            self._conn.execute("UPDATE ic_devices SET device_id=?, ir_device_name=? WHERE device_id=?", (dst, dst, src))
+            self._conn.execute("UPDATE ic_regulation_rules SET device_id=? WHERE device_id=?", (dst, src))
+            self._conn.execute("UPDATE ic_control_state SET device_id=? WHERE device_id=?", (dst, src))
+            self._conn.execute("UPDATE ic_telemetry_points SET device_id=? WHERE device_id=?", (dst, src))
+            self._conn.commit()
+            return True
 
     def delete_device(self, device_id: str) -> None:
         did = str(device_id or "").strip()
@@ -1322,4 +1346,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/local_storage.py | SQLite storage with ir_vendor, per-button IR modes, and append-only profile restore
+# BUILD_END: bld-20261221T1050Z-a2c4e8f1 | smart_ic_local_bridge/src/local_storage.py | SQLite storage with ir_vendor, per-button IR modes, and append-only profile restore
