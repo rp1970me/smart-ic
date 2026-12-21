@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | tests/test_smoke.py
+# FILE_BUILD: bld-20261221T0900Z-e4a7b2c1 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -145,7 +145,19 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_health = dispatch_http_request(self.store, self.gw, "GET", "/health")
         self.assertEqual(r_health["statusCode"], 200)
         r_empty = dispatch_http_request(self.store, self.gw, "GET", "/settings")
-        self.assertIn("Импортировать из облака", r_empty["body"])
+        self.assertIn('<div class="modal-backdrop">', r_empty["body"])
+        self.assertIn("Быстрый старт", r_empty["body"])
+        self.assertTrue((Path(__file__).resolve().parent.parent / "smart_ic_local_bridge" / "src" / "assets" / "onboarding.html").exists())
+        self.assertIn("ОК", r_empty["body"])
+
+        r_dismiss = dispatch_http_request(
+            self.store, self.gw, "POST", "/settings", query_params={"tab": "settings"}, body_text="action=dismiss_onboarding"
+        )
+        self.assertEqual(r_dismiss["statusCode"], 302)
+        r_clean = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings"})
+        self.assertNotIn('<div class="modal-backdrop">', r_clean["body"])
+        self.assertIn("+ Добавить пару", r_clean["body"])
+        self.assertIn('class="btn primary">Сохранить часовой пояс', r_clean["body"])
 
         self.store.upsert_device(
             {
@@ -166,7 +178,69 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertTrue(cron_res["ok"])
         self.assertEqual(cron_res["processed"], 1)
 
+    def test_profile_backup_restore_and_ir_clone_and_builtin_presets(self) -> None:
+        cloud_prof_txt = json.dumps(
+            {
+                "user_id": "cloud_u1",
+                "profile_id": "bed_winter",
+                "profile_name": "Спальня (зима)",
+                "hysteresis_c": 0.8,
+                "target_temp_c": 23.0,
+                "season_mode": "winter",
+                "device_id": "ignored_cloud_dev",
+            }
+        )
+        cnt = self.store.restore_room_profiles(cloud_prof_txt)
+        self.assertEqual(cnt, 1)
+        backup_res = dispatch_http_request(self.store, self.gw, "GET", "/api/v1/profiles/backup", query_params={"download": "1"})
+        self.assertEqual(backup_res["statusCode"], 200)
+        self.assertIn("bed_winter", backup_res["body"])
+
+        self.store.upsert_device({"device_id": "cab", "device_name": "Кабинет"})
+        self.store.upsert_device({"device_id": "bed", "device_name": "Спальня"})
+        r_preset = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "view": "ir", "device_id": "cab"},
+            body_text="action=apply_builtin_ir_preset&device_id=cab&builtin_preset_key=lg_presets%3Alg_thinq_short",
+        )
+        self.assertEqual(r_preset["statusCode"], 200)
+        cab = self.store.get_device_state("cab")
+        self.assertTrue(str(cab["ir_b64_winter"]).startswith("b64:"))
+        self.assertTrue(self.store.clone_ir_settings("bed", "cab"))
+        bed = self.store.get_device_state("bed")
+        self.assertEqual(bed["ir_b64_winter"], cab["ir_b64_winter"])
+
+        r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cab"})
+        self.assertEqual(r_prof["statusCode"], 200)
+        self.assertIn("Rename", r_prof["body"])
+        self.assertIn("Delete", r_prof["body"])
+
+        r_ren = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "profiles", "device_id": "cab"},
+            body_text="action=profile_rename&device_id=cab&profile_id=bed_winter&new_profile_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F%20(%D0%BE%D1%81%D0%BD%D0%BE%D0%B2%D0%BD%D0%BE%D0%B9)",
+        )
+        self.assertEqual(r_ren["statusCode"], 200)
+        self.assertEqual(self.store.get_room_profile("bed_winter")["profile_name"], "Спальня (основной)")
+
+        r_del = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings",
+            query_params={"tab": "profiles", "device_id": "cab"},
+            body_text="action=profile_delete&device_id=cab&profile_id=bed_winter",
+        )
+        self.assertEqual(r_del["statusCode"], 200)
+        self.assertIsNone(self.store.get_room_profile("bed_winter"))
+
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | tests/test_smoke.py | offline smoke tests for Smart-IC Local Bridge
+# BUILD_END: bld-20261221T0900Z-e4a7b2c1 | tests/test_smoke.py | verify profile rename/delete next to backup/restore and onboarding.html

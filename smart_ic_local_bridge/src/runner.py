@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261221T0845Z-c8f2e109 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -164,6 +164,23 @@ def dispatch_http_request(
                 vacation_mode=payload.get("vacation_mode"),
             )
             return _json_response(res, status_code=200 if res.get("ok") else 400)
+        if clean_path == "/api/v1/profiles/backup" and m == "GET":
+            backup_body = store.export_room_profiles_backup()
+            dl = str(q.get("download") or "").strip().lower()
+            if dl in ("1", "true", "yes"):
+                return {
+                    "statusCode": 200,
+                    "headers": {
+                        "Content-Type": "application/json; charset=utf-8",
+                        "Content-Disposition": 'attachment; filename="smart_ic_profiles_backup.json"',
+                    },
+                    "body": backup_body,
+                }
+            return {
+                "statusCode": 200,
+                "headers": {"Content-Type": "application/json; charset=utf-8"},
+                "body": backup_body,
+            }
         if clean_path == "/api/v1/cron/run" and m == "POST":
             res = run_cron_cycle(store, gateway)
             if cron_status is not None:

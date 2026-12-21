@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261221T0900Z-e4a7b2c1 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -564,15 +564,101 @@ class StateStore:
             self._conn.execute("DELETE FROM ic_control_state WHERE device_id=?", (did,))
             self._conn.commit()
 
+    def is_onboarding_dismissed(self) -> bool:
+        return self.get_setting("onboarding_dismissed", "0") == "1"
+
+    def set_onboarding_dismissed(self, dismissed: bool = True) -> None:
+        self.set_setting("onboarding_dismissed", "1" if dismissed else "0")
+
+    def clone_ir_settings(self, target_device_id: str, source_device_id: str) -> bool:
+        src = self.get_device_state(source_device_id)
+        tgt = self.get_device_state(target_device_id)
+        if not src or not tgt:
+            return False
+        self.upsert_device(
+            {
+                "device_id": str(tgt["device_id"]),
+                "ir_mode": str(src.get("ir_mode") or "learn"),
+                "ir_device_name": str(src.get("ir_device_name") or ""),
+                "ir_pronto_winter": str(src.get("ir_pronto_winter") or ""),
+                "ir_pronto_summer": str(src.get("ir_pronto_summer") or ""),
+                "ir_pronto_off": str(src.get("ir_pronto_off") or ""),
+                "ir_b64_winter": str(src.get("ir_b64_winter") or ""),
+                "ir_b64_summer": str(src.get("ir_b64_summer") or ""),
+                "ir_b64_off": str(src.get("ir_b64_off") or ""),
+                "ir_tested_json": "{}",
+            }
+        )
+        return True
+
     def list_room_profiles(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM ic_room_profiles ORDER BY profile_name, profile_id").fetchall()
             out: list[dict[str, Any]] = []
             for r in rows:
                 d = dict(r)
-                d["params"] = _parse_json_dict(d.get("params_json"))
-                out.append(d)
+                params = _parse_json_dict(d.get("params_json"))
+                merged = {**params, **d}
+                merged["params"] = params
+                out.append(merged)
             return out
+
+    def get_room_profile(self, profile_id: str) -> dict[str, Any] | None:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return None
+        for p in self.list_room_profiles():
+            if str(p.get("profile_id") or "") == pid:
+                return p
+        return None
+
+    def export_room_profiles_backup(self) -> str:
+        profs = self.list_room_profiles()
+        items = []
+        for p in profs:
+            params = dict(p.get("params") or {})
+            items.append(
+                {
+                    "profile_id": str(p.get("profile_id") or ""),
+                    "profile_name": str(p.get("profile_name") or ""),
+                    "updated_at": str(p.get("updated_at") or ""),
+                    **params,
+                }
+            )
+        return json.dumps(
+            {"schema": "smart-ic-profiles-v1", "exported_at": _utc_iso(), "profiles": items},
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    def restore_room_profiles(self, raw_text: str) -> int:
+        s = str(raw_text or "").strip()
+        if not s:
+            return 0
+        rows: list[dict[str, Any]] = []
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, dict) and isinstance(parsed.get("profiles"), list):
+                rows = [x for x in parsed["profiles"] if isinstance(x, dict)]
+            elif isinstance(parsed, list):
+                rows = [x for x in parsed if isinstance(x, dict)]
+            elif isinstance(parsed, dict):
+                rows = [parsed]
+        except (json.JSONDecodeError, TypeError, ValueError):
+            rows = _parse_ndjson_or_json_rows(s)
+
+        count = 0
+        skip_keys = {"user_id", "profile_id", "profile_name", "updated_at", "device_id", "ir_hub_id", "sensor_id"}
+        for r in rows:
+            pid = str(r.get("profile_id") or "").strip()
+            if not pid:
+                continue
+            pname = str(r.get("profile_name") or pid).strip()
+            params = {k: v for k, v in r.items() if k not in skip_keys}
+            self.upsert_room_profile(pid, pname, params)
+            count += 1
+        append_log("ic_profiles_restored", {"count": count}, level="info")
+        return count
 
     def upsert_room_profile(self, profile_id: str, profile_name: str, params: dict[str, Any]) -> None:
         pid = str(profile_id or "").strip()
@@ -593,9 +679,28 @@ class StateStore:
             )
             self._conn.commit()
 
-    def delete_room_profile(self, profile_id: str) -> None:
+    def rename_room_profile(self, profile_id: str, new_name: str) -> bool:
+        pid = str(profile_id or "").strip()
+        clean_name = str(new_name or "").strip()
+        if not pid or not clean_name:
+            return False
+        now_iso = _utc_iso()
         with self._lock:
-            self._conn.execute("DELETE FROM ic_room_profiles WHERE profile_id=?", (str(profile_id),))
+            cur = self._conn.execute(
+                "UPDATE ic_room_profiles SET profile_name=?, updated_at=? WHERE profile_id=?",
+                (clean_name, now_iso, pid),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def delete_room_profile(self, profile_id: str) -> None:
+        pid = str(profile_id or "").strip()
+        with self._lock:
+            self._conn.execute("DELETE FROM ic_room_profiles WHERE profile_id=?", (pid,))
+            self._conn.execute(
+                "UPDATE ic_regulation_rules SET profile_id='custom' WHERE profile_id=?",
+                (pid,),
+            )
             self._conn.commit()
 
     def get_regulation_rule(self, device_id: str) -> dict[str, Any] | None:
@@ -993,4 +1098,157 @@ class StateStore:
 
         append_log("ic_cloud_dump_imported", counts, level="info")
         return counts
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/local_storage.py | SQLite WAL storage and non-hardcoded cloud dump importer
+
+
+def _opt_double(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def diff_rule_from_profile(
+    dev: dict[str, Any] | None,
+    rule: dict[str, Any] | None,
+    prof: dict[str, Any] | None,
+) -> list[dict[str, str]]:
+    if not isinstance(prof, dict) or not prof:
+        return []
+    d = dev if isinstance(dev, dict) else {}
+    r = rule if isinstance(rule, dict) else {}
+    diffs: list[dict[str, str]] = []
+    labels = {
+        "target_temp_c": "Целевая T (°C)",
+        "season_mode": "Сезонный режим",
+        "auto_enabled": "Автоматика",
+        "predictive_enabled": "OLS-предиктор",
+        "window_start": "Начало окна",
+        "window_end": "Конец окна",
+        "hysteresis_c": "Гистерезис (°C)",
+        "overshoot_margin_c": "Запас cut-off (°C)",
+        "temp_offset_c": "Базовая калибровка (°C)",
+        "temp_offset_winter_c": "Калибровка Зима (°C)",
+        "temp_offset_summer_c": "Калибровка Лето (°C)",
+        "plateau_slope_c_h": "Порог плато (°C/ч)",
+        "min_r2": "Мин. R²",
+        "min_slope_c_h": "Мин. скорость (°C/ч)",
+        "gradient_check_min_delta_c": "Мин. сдвиг T (°C)",
+        "min_hold_minutes": "Мин. удержание (мин)",
+        "startup_delay_minutes": "Задержка старта (мин)",
+        "max_on_minutes": "Макс. ON (мин)",
+        "max_off_minutes": "Макс. OFF (мин)",
+        "plateau_check_minutes": "Проверка плато (мин)",
+        "plateau_rest_minutes": "Пауза плато (мин)",
+        "ols_window_minutes": "Окно OLS (мин)",
+        "look_ahead_minutes": "Горизонт (мин)",
+        "min_points": "Мин. точек",
+        "smooth_points": "Сглаживание",
+        "max_retry_count": "Макс. повторов",
+    }
+
+    p_target = _opt_double(prof.get("target_temp_c"))
+    if p_target is not None:
+        d_target = _opt_double(d.get("target_temp_c"))
+        if d_target is None or abs(d_target - p_target) > 1e-3:
+            diffs.append({
+                "field": "target_temp_c",
+                "label": labels["target_temp_c"],
+                "old": f"{p_target:g}",
+                "new": f"{d_target:g}" if d_target is not None else "—",
+            })
+
+    p_season = str(prof.get("season_mode") or "").strip().lower()
+    if p_season in ("winter", "summer"):
+        d_season_raw = str(d.get("season_mode") or "winter").strip().lower()
+        d_season = "summer" if d_season_raw in ("summer", "cool") else "winter"
+        if d_season != p_season:
+            diffs.append({"field": "season_mode", "label": labels["season_mode"], "old": p_season, "new": d_season})
+
+    for k in ("auto_enabled", "predictive_enabled"):
+        if prof.get(k) is not None and bool(r.get(k, True)) != bool(prof[k]):
+            diffs.append({
+                "field": k,
+                "label": labels.get(k, k),
+                "old": "вкл" if bool(prof[k]) else "выкл",
+                "new": "вкл" if bool(r.get(k, True)) else "выкл",
+            })
+
+    for k in ("window_start", "window_end"):
+        if prof.get(k) is not None:
+            pv_s = normalize_hhmm(prof.get(k))
+            rv_s = normalize_hhmm(r.get(k))
+            if rv_s != pv_s:
+                diffs.append({"field": k, "label": labels.get(k, k), "old": pv_s or "—", "new": rv_s or "—"})
+
+    float_fields = (
+        "hysteresis_c", "overshoot_margin_c", "temp_offset_c",
+        "temp_offset_winter_c", "temp_offset_summer_c",
+        "plateau_slope_c_h", "min_r2", "min_slope_c_h", "gradient_check_min_delta_c",
+    )
+    for k in float_fields:
+        pv = _opt_double(prof.get(k))
+        if pv is not None:
+            rv = _opt_double(r.get(k))
+            if rv is None or abs(rv - pv) > 1e-3:
+                diffs.append({
+                    "field": k,
+                    "label": labels.get(k, k),
+                    "old": f"{pv:g}",
+                    "new": f"{rv:g}" if rv is not None else "—",
+                })
+
+    int_fields = (
+        "min_hold_minutes", "startup_delay_minutes", "max_on_minutes", "max_off_minutes",
+        "plateau_check_minutes", "plateau_rest_minutes", "ols_window_minutes",
+        "look_ahead_minutes", "min_points", "smooth_points", "max_retry_count",
+    )
+    for k in int_fields:
+        if prof.get(k) is not None:
+            p_raw = prof[k]
+            r_raw = r.get(k)
+            try:
+                p_i = int(p_raw)
+                r_i = int(r_raw) if r_raw is not None else None
+                if r_i != p_i:
+                    diffs.append({"field": k, "label": labels.get(k, k), "old": str(p_i), "new": str(r_i) if r_i is not None else "—"})
+            except (TypeError, ValueError):
+                diffs.append({"field": k, "label": labels.get(k, k), "old": str(p_raw), "new": str(r_raw)})
+
+    return diffs
+
+
+def is_rule_matching_profile(
+    dev: dict[str, Any] | None,
+    rule: dict[str, Any] | None,
+    prof: dict[str, Any] | None,
+) -> bool:
+    if not isinstance(prof, dict) or not prof:
+        return False
+    return len(diff_rule_from_profile(dev, rule, prof)) == 0
+
+
+def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
+    base_dir = Path(__file__).resolve().parent.parent / "ir_presets"
+    if not base_dir.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(base_dir.glob("*.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("profiles"), dict):
+                for prof_id, prof_obj in data["profiles"].items():
+                    if isinstance(prof_obj, dict):
+                        out[f"{p.stem}:{prof_id}"] = {
+                            "file": p.name,
+                            "profile_id": prof_id,
+                            "label": str(prof_obj.get("label") or prof_id),
+                            "commands": prof_obj.get("commands") or {},
+                        }
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+    return out
+
+# BUILD_END: bld-20261221T0900Z-e4a7b2c1 | smart_ic_local_bridge/src/local_storage.py | add rename_room_profile and reset rule profile_id on delete
