@@ -1,9 +1,10 @@
-# FILE_BUILD: bld-20261221T0900Z-e4a7b2c1 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
@@ -196,6 +197,21 @@ def device_row_to_ui_dict(row: dict[str, Any]) -> dict[str, Any]:
     d = dict(row or {})
     d["entity_mapping"] = _parse_json_dict(d.get("entity_mapping_json"))
     d["ir_tested"] = _parse_json_dict(d.get("ir_tested_json"))
+    raw_modes = _parse_json_dict(d.get("ir_cmd_modes_json"))
+    cmd_modes: dict[str, str] = {}
+    for cmd_k, pf, bf in (
+        ("on_winter", "ir_pronto_winter", "ir_b64_winter"),
+        ("on_summer", "ir_pronto_summer", "ir_b64_summer"),
+        ("off", "ir_pronto_off", "ir_b64_off"),
+    ):
+        m = str(raw_modes.get(cmd_k) or "").strip().lower()
+        if m in ("existing", "learn", "manual"):
+            cmd_modes[cmd_k] = m
+        elif str(d.get(pf) or "").strip() or str(d.get(bf) or "").strip():
+            cmd_modes[cmd_k] = "manual"
+        else:
+            cmd_modes[cmd_k] = "existing"
+    d["ir_cmd_modes"] = cmd_modes
     d["assumed_is_on"] = bool(d.get("assumed_is_on", False))
     d["vacation_mode"] = bool(d.get("vacation_mode", False))
     d["target_temp_c"] = normalize_target_temp(d.get("target_temp_c"), DEFAULT_TARGET_TEMP_C)
@@ -273,6 +289,8 @@ class StateStore:
                     ir_b64_winter TEXT NOT NULL DEFAULT '',
                     ir_b64_summer TEXT NOT NULL DEFAULT '',
                     ir_b64_off TEXT NOT NULL DEFAULT '',
+                    ir_vendor TEXT NOT NULL DEFAULT '',
+                    ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
                     ir_tested_json TEXT NOT NULL DEFAULT '{}',
                     cloud_ir_hub_id TEXT NOT NULL DEFAULT '',
                     cloud_sensor_id TEXT NOT NULL DEFAULT '',
@@ -364,6 +382,11 @@ class StateStore:
                     ON ic_telemetry_points(expires_at);
                 """
             )
+            cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
+            if "ir_vendor" not in cols:
+                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_vendor TEXT NOT NULL DEFAULT ''")
+            if "ir_cmd_modes_json" not in cols:
+                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}'")
             self._conn.commit()
 
     def close(self) -> None:
@@ -446,6 +469,11 @@ class StateStore:
             it_json = json.dumps(ir_tested, ensure_ascii=False)
         else:
             it_json = str(data.get("ir_tested_json") or existing.get("ir_tested_json") or "{}")
+        ir_cmd_modes = data.get("ir_cmd_modes")
+        if isinstance(ir_cmd_modes, dict):
+            modes_json = json.dumps(ir_cmd_modes, ensure_ascii=False)
+        else:
+            modes_json = str(data.get("ir_cmd_modes_json") or existing.get("ir_cmd_modes_json") or "{}")
 
         season_raw = str(data.get("season_mode") or existing.get("season_mode") or "winter").strip().lower()
         season = "summer" if season_raw in ("summer", "cool") else "winter"
@@ -475,6 +503,8 @@ class StateStore:
             str(data.get("ir_b64_winter", existing.get("ir_b64_winter", "")) or "").strip(),
             str(data.get("ir_b64_summer", existing.get("ir_b64_summer", "")) or "").strip(),
             str(data.get("ir_b64_off", existing.get("ir_b64_off", "")) or "").strip(),
+            str(data.get("ir_vendor", existing.get("ir_vendor", "")) or "").strip(),
+            modes_json,
             it_json,
             str(data.get("cloud_ir_hub_id", existing.get("cloud_ir_hub_id", "")) or "").strip(),
             str(data.get("cloud_sensor_id", existing.get("cloud_sensor_id", "")) or "").strip(),
@@ -494,11 +524,11 @@ class StateStore:
                     device_id, device_name, remote_ha_device_id, remote_ha_device_name,
                     sensor_ha_device_id, sensor_ha_device_name, entity_mapping_json,
                     ir_mode, ir_device_name, ir_pronto_winter, ir_pronto_summer, ir_pronto_off,
-                    ir_b64_winter, ir_b64_summer, ir_b64_off, ir_tested_json,
+                    ir_b64_winter, ir_b64_summer, ir_b64_off, ir_vendor, ir_cmd_modes_json, ir_tested_json,
                     cloud_ir_hub_id, cloud_sensor_id, assumed_is_on, season_mode,
                     target_temp_c, vacation_mode, temperature_c, humidity_pct,
                     last_command_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name=excluded.device_name,
                     remote_ha_device_id=excluded.remote_ha_device_id,
@@ -514,6 +544,8 @@ class StateStore:
                     ir_b64_winter=excluded.ir_b64_winter,
                     ir_b64_summer=excluded.ir_b64_summer,
                     ir_b64_off=excluded.ir_b64_off,
+                    ir_vendor=excluded.ir_vendor,
+                    ir_cmd_modes_json=excluded.ir_cmd_modes_json,
                     ir_tested_json=excluded.ir_tested_json,
                     cloud_ir_hub_id=excluded.cloud_ir_hub_id,
                     cloud_sensor_id=excluded.cloud_sensor_id,
@@ -569,6 +601,37 @@ class StateStore:
 
     def set_onboarding_dismissed(self, dismissed: bool = True) -> None:
         self.set_setting("onboarding_dismissed", "1" if dismissed else "0")
+
+    def clone_ir_button(self, target_device_id: str, target_cmd: str, source_device_id: str, source_cmd: str) -> bool:
+        cmd_fields = {
+            "on_winter": ("ir_pronto_winter", "ir_b64_winter"),
+            "on_summer": ("ir_pronto_summer", "ir_b64_summer"),
+            "off": ("ir_pronto_off", "ir_b64_off"),
+        }
+        if target_cmd not in cmd_fields or source_cmd not in cmd_fields:
+            return False
+        src = self.get_device_state(source_device_id)
+        tgt = self.get_device_state(target_device_id)
+        if not src or not tgt:
+            return False
+        sp_f, sb_f = cmd_fields[source_cmd]
+        tp_f, tb_f = cmd_fields[target_cmd]
+        pronto = str(src.get(sp_f) or "").strip()
+        if not pronto:
+            return False
+        b64 = str(src.get(sb_f) or "").strip()
+        tgt_ui = device_row_to_ui_dict(tgt)
+        modes = dict(tgt_ui.get("ir_cmd_modes") or {})
+        modes[target_cmd] = "manual"
+        self.upsert_device(
+            {
+                "device_id": str(tgt["device_id"]),
+                tp_f: pronto,
+                tb_f: b64,
+                "ir_cmd_modes": modes,
+            }
+        )
+        return True
 
     def clone_ir_settings(self, target_device_id: str, source_device_id: str) -> bool:
         src = self.get_device_state(source_device_id)
@@ -647,17 +710,25 @@ class StateStore:
         except (json.JSONDecodeError, TypeError, ValueError):
             rows = _parse_ndjson_or_json_rows(s)
 
+        existing = self.list_room_profiles()
+        existing_ids = {str(p.get("profile_id") or "").strip() for p in existing}
+        existing_names = {str(p.get("profile_name") or "").strip() for p in existing}
+
         count = 0
         skip_keys = {"user_id", "profile_id", "profile_name", "updated_at", "device_id", "ir_hub_id", "sensor_id"}
         for r in rows:
-            pid = str(r.get("profile_id") or "").strip()
-            if not pid:
-                continue
+            pid = str(r.get("profile_id") or "").strip() or str(uuid.uuid4())
+            if pid in existing_ids:
+                pid = str(uuid.uuid4())
             pname = str(r.get("profile_name") or pid).strip()
+            if pname in existing_names:
+                pname = f"{pname} ({pid})"
             params = {k: v for k, v in r.items() if k not in skip_keys}
             self.upsert_room_profile(pid, pname, params)
+            existing_ids.add(pid)
+            existing_names.add(pname)
             count += 1
-        append_log("ic_profiles_restored", {"count": count}, level="info")
+        append_log("ic_profiles_restored", {"count": count, "mode": "append"}, level="info")
         return count
 
     def upsert_room_profile(self, profile_id: str, profile_name: str, params: dict[str, Any]) -> None:
@@ -1251,4 +1322,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261221T0900Z-e4a7b2c1 | smart_ic_local_bridge/src/local_storage.py | add rename_room_profile and reset rule profile_id on delete
+# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/local_storage.py | SQLite storage with ir_vendor, per-button IR modes, and append-only profile restore

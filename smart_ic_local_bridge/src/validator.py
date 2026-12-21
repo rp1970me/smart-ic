@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/validator.py
+# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/validator.py
 import json
 import math
 from typing import Any
@@ -52,19 +52,27 @@ def validate_room_settings(
                 else:
                     info.append(f"{label} ({eid}) доступен (state={state_val}).")
 
-    ir_mode = str(dev.get("ir_mode") or "learn").strip().lower()
+    try:
+        cmd_modes = json.loads(dev.get("ir_cmd_modes_json") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        cmd_modes = {}
+    if not isinstance(cmd_modes, dict):
+        cmd_modes = {}
     ir_dev_name = str(dev.get("ir_device_name") or "").strip()
-    if ir_mode == "existing":
-        if not ir_dev_name:
-            errors.append("Выбран режим 'Использовать ранее прошедшее обучение', но не указано имя устройства (ir_device_name).")
-    else:
-        for cmd_key, p_field, b_field in (
-            ("on_winter", "ir_pronto_winter", "ir_b64_winter"),
-            ("on_summer", "ir_pronto_summer", "ir_b64_summer"),
-            ("off", "ir_pronto_off", "ir_b64_off"),
-        ):
-            p_val = str(dev.get(p_field) or "").strip()
-            b_val = str(dev.get(b_field) or "").strip()
+    need_alias = False
+    for cmd_key, p_field, b_field in (
+        ("on_winter", "ir_pronto_winter", "ir_b64_winter"),
+        ("on_summer", "ir_pronto_summer", "ir_b64_summer"),
+        ("off", "ir_pronto_off", "ir_b64_off"),
+    ):
+        p_val = str(dev.get(p_field) or "").strip()
+        b_val = str(dev.get(b_field) or "").strip()
+        btn_mode = str(cmd_modes.get(cmd_key) or "").strip().lower()
+        if not btn_mode:
+            btn_mode = "manual" if (p_val or b_val) else "existing"
+        if btn_mode in ("existing", "learn"):
+            need_alias = True
+        else:
             if p_val:
                 try:
                     pronto_to_tuya_b64(p_val)
@@ -73,8 +81,10 @@ def validate_room_settings(
             elif b_val:
                 if not b_val.startswith("b64:") and len(b_val) < 8:
                     warnings.append(f"Короткий или нестандартный b64-код для '{cmd_key}'.")
-            elif not ir_dev_name:
-                warnings.append(f"Для команды '{cmd_key}' не заданы ни Pronto/b64, ни имя обученного устройства (ir_device_name).")
+            else:
+                warnings.append(f"Для кнопки '{cmd_key}' выбран ручной режим, но не заданы ни Pronto, ни b64.")
+    if need_alias and not ir_dev_name:
+        errors.append("Не указан алиас кондиционера (ir_device_name) для обученных ИК-команд.")
 
     ws = parse_hhmm_tuple(rule.get("window_start"))
     we = parse_hhmm_tuple(rule.get("window_end"))
@@ -132,4 +142,4 @@ def validate_room_settings(
         "warnings": warnings,
         "info": info,
     }
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/validator.py | non-blocking configuration validator for Smart-IC Local Bridge
+# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/validator.py | per-button IR validation

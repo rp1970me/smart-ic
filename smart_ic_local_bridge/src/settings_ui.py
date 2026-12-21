@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0900Z-e4a7b2c1 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -13,27 +13,59 @@ from local_storage import (
     device_row_to_ui_dict,
     diff_rule_from_profile,
     is_rule_matching_profile,
-    load_builtin_ir_presets,
 )
 from utils import apply_ingress_prefix, normalize_hhmm, parse_utc_dt, safe_float, safe_int
 
 _VALID_TABS = ("control", "params", "profiles", "history", "settings")
-
+_IR_PRESETS_DIR = Path(__file__).resolve().parent.parent / "ir_presets"
 _ONBOARDING_HTML_PATH = Path(__file__).resolve().parent / "assets" / "onboarding.html"
+
+_IR_BUTTONS = (
+    ("on_winter", "Обогрев (зима)"),
+    ("on_summer", "Охлаждение (лето)"),
+    ("off", "Выключение"),
+)
 
 
 def _load_onboarding_html() -> str:
-    try:
-        if _ONBOARDING_HTML_PATH.exists():
+    if _ONBOARDING_HTML_PATH.exists():
+        try:
             return _ONBOARDING_HTML_PATH.read_text(encoding="utf-8")
-    except OSError:
-        pass
-    return "<p>Добавьте пару «пульт + датчик» на вкладке «Настройки».</p>"
+        except OSError:
+            pass
+    return "<p>Добавьте первую пару «пульт + кондиционер» на вкладке «Настройки».</p>"
 
 
-def _fmt_local_ts(raw_ts: Any, tz: Any) -> str:
-    dt = parse_utc_dt(raw_ts)
-    if dt is None:
+def load_builtin_ir_presets_grouped() -> dict[str, dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    if not _IR_PRESETS_DIR.exists():
+        return grouped
+    for fp in sorted(_IR_PRESETS_DIR.glob("*.json")):
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, ValueError):
+            continue
+        profs = data.get("profiles") if isinstance(data, dict) else None
+        if isinstance(profs, dict) and profs:
+            grouped[fp.stem] = {
+                "filename": fp.name,
+                "profiles": profs,
+            }
+    return grouped
+
+
+def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for stem, item in load_builtin_ir_presets_grouped().items():
+        for k, v in (item.get("profiles") or {}).items():
+            if isinstance(v, dict):
+                out[f"{stem}:{k}"] = {"file": item["filename"], "key": k, **v}
+    return out
+
+
+def _fmt_local_ts(iso_str: Any, tz: Any) -> str:
+    dt = parse_utc_dt(iso_str)
+    if not dt:
         return "—"
     return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M")
 
@@ -97,8 +129,8 @@ def _render_device_selector(tab: str, devices: list[dict[str, Any]], sel_id: str
         f'<div class="card">'
         f'<form method="get" action="/settings" class="inline-row">'
         f'<input type="hidden" name="tab" value="{html.escape(tab, quote=True)}">'
-        f'<span class="inline-lbl">Устройство:</span>'
-        f'<select name="device_id" onchange="this.form.submit()">{opts}</select>'
+        f'<span class="inline-lbl">Пара:</span>'
+        f'<select name="device_id" onchange="this.form.submit()" style="width:auto;min-width:220px;">{opts}</select>'
         f"</form></div>"
     )
 
@@ -110,67 +142,25 @@ def _render_profiles_tab(
     sel_dev: dict[str, Any] | None,
     tz: Any,
 ) -> str:
-    cur_rule_pid = ""
-    if sel_dev:
-        _cur_rule = store.get_regulation_rule(str(sel_dev.get("device_id") or "")) or {}
-        cur_rule_pid = str(_cur_rule.get("profile_id") or "").strip()
-    cur_matched = next((p for p in profiles if str(p.get("profile_id") or "") == cur_rule_pid), profiles[0] if profiles else None)
-    sel_dev_q = html.escape(str(sel_dev.get("device_id") or ""), quote=True) if sel_dev else ""
-    manage_prof_html = ""
-    if profiles and cur_matched:
-        cur_mpid = str(cur_matched.get("profile_id") or "")
-        cur_mpname = str(cur_matched.get("profile_name") or cur_mpid)
-        manage_opts = "".join(
-            f'<option value="{html.escape(str(p["profile_id"]), quote=True)}" data-name="{html.escape(str(p["profile_name"]), quote=True)}" {"selected" if str(p["profile_id"]) == cur_mpid else ""}>{html.escape(str(p["profile_name"]))}</option>'
-            for p in profiles
-        )
-        manage_prof_html = f"""
-        <hr style="border:none;border-top:1px solid #eaeef2;margin:12px 0;">
-        <div class="inline-row" style="justify-content:space-between;">
-          <form method="post" action="/settings?tab=profiles&device_id={sel_dev_q}" class="inline-row">
-            <input type="hidden" name="action" value="profile_rename">
-            <input type="hidden" name="device_id" value="{sel_dev_q}">
-            <span class="inline-lbl">Профиль:</span>
-            <select id="prof_manage_select" name="profile_id" onchange="var o=this.options[this.selectedIndex];var r=document.getElementById('prof_rename_input');var d=document.getElementById('prof_delete_id');if(r&&o)r.value=o.getAttribute('data-name')||'';if(d)d.value=this.value;">{manage_opts}</select>
-            <input id="prof_rename_input" type="text" name="new_profile_name" value="{html.escape(cur_mpname, quote=True)}" required maxlength="80" placeholder="Новое название">
-            <button type="submit" class="btn">Rename</button>
-          </form>
-          <form method="post" action="/settings?tab=profiles&device_id={sel_dev_q}" class="inline-row" onsubmit="return confirm('Удалить выбранный профиль?');">
-            <input type="hidden" name="action" value="profile_delete">
-            <input type="hidden" name="device_id" value="{sel_dev_q}">
-            <input id="prof_delete_id" type="hidden" name="profile_id" value="{html.escape(cur_mpid, quote=True)}">
-            <button type="submit" class="btn danger">Delete</button>
-          </form>
-        </div>
-        """
-
-    backup_restore_card = f"""
+    backup_restore_footer = """
     <div class="card">
-      <div class="card-head">
-        <h3>Управление профилями (Backup / Restore / Rename / Delete)</h3>
-        <a class="btn" href="/api/v1/profiles/backup?download=1">Backup профилей (.json)</a>
+      <div class="inline-row" style="justify-content:space-between;gap:12px;">
+        <a class="btn muted-btn" href="/api/v1/profiles/backup?download=1">Сохранить все профили в файл</a>
+        <form method="post" action="/settings?tab=profiles" class="inline-row" onsubmit="return submitProfileRestore(this);">
+          <input type="hidden" name="action" value="restore_profiles">
+          <input type="hidden" name="profiles_backup_text" value="">
+          <input type="file" accept=".json,.txt" id="profile-restore-input" style="width:auto;max-width:260px;">
+          <button type="submit" class="btn muted-btn">Восстановить все профили из файла</button>
+        </form>
       </div>
-      <p class="muted">Восстановление загружает только параметры профилей из JSON-бэкапа или облачной выгрузки <code>ydb_ic_room_profiles_*.txt</code> (привязки устройств игнорируются).</p>
-      <form method="post" action="/settings?tab=profiles&device_id={sel_dev_q}" class="inline-row" onsubmit="return submitProfileRestore(this);">
-        <input type="hidden" name="action" value="restore_profiles">
-        <input type="hidden" name="profiles_backup_text" value="">
-        <input type="file" accept=".json,.txt" id="profile-restore-input">
-        <button type="submit" class="btn primary">Restore профилей</button>
-      </form>
-      {manage_prof_html}
+      <p class="muted" style="margin-top:8px;">Восстановление добавляет профили к существующим (append). При совпадении названия к нему добавляется GUID профиля.</p>
     </div>
     """
 
     if not sel_dev:
-        prof_rows = "".join(
-            f"<tr><td><code>{html.escape(str(p['profile_id']))}</code></td><td>{html.escape(str(p['profile_name']))}</td>"
-            f"<td>{html.escape(_fmt_local_ts(p.get('updated_at'), tz))}</td></tr>"
-            for p in profiles
-        ) or '<tr><td colspan="3" class="muted">Профилей пока нет.</td></tr>'
         return (
-            backup_restore_card
-            + f'<div class="card"><h3>Сохранённые профили</h3><table><thead><tr><th>ID</th><th>Название</th><th>Обновлён</th></tr></thead><tbody>{prof_rows}</tbody></table>'
-            '<p class="muted" style="margin-top:10px;">Добавьте хотя бы одну пару на вкладке «Настройки», чтобы применять и сохранять профили для устройства.</p></div>'
+            '<div class="card"><p class="muted">Добавьте хотя бы одну пару на вкладке «Настройки», чтобы настраивать параметры и профили.</p></div>'
+            + backup_restore_footer
         )
 
     dev_id = str(sel_dev.get("device_id") or "")
@@ -178,95 +168,8 @@ def _render_profiles_tab(
     rule = store.get_regulation_rule(dev_id) or default_ic_regulation_rule(dev_id, str(sel_dev.get("device_name") or dev_id))
     selector_html = _render_device_selector("profiles", devices, dev_id)
 
-    cur_profile_id = str(rule.get("profile_id") or "").strip()
-    matched_prof = next((p for p in profiles if str(p.get("profile_id") or "") == cur_profile_id), None)
-    is_modified = bool(matched_prof and not is_rule_matching_profile(sel_dev, rule, matched_prof))
-
-    opts_list = [f'<option value="" {"selected" if not matched_prof else ""}>— Не выбран —</option>']
-    prof_meta: dict[str, dict[str, str]] = {"": {"desc": "", "season": "—", "created": "—"}}
-    for p in profiles:
-        pid = str(p.get("profile_id") or "")
-        pname = str(p.get("profile_name") or pid)
-        sel_attr = "selected" if matched_prof and pid == cur_profile_id else ""
-        opts_list.append(f'<option value="{html.escape(pid, quote=True)}" {sel_attr}>{html.escape(pname)}</option>')
-        p_season = str(p.get("season_mode") or "winter").strip().lower()
-        prof_meta[pid] = {
-            "desc": str(p.get("description") or ""),
-            "season": "Лето (охлаждение)" if p_season == "summer" else "Зима (обогрев)",
-            "created": _fmt_local_ts(p.get("created_at") or p.get("updated_at"), tz),
-        }
-    active_pid = cur_profile_id if matched_prof else ""
-    first_info = prof_meta.get(active_pid, {"desc": "", "season": "—", "created": "—"})
-    meta_json = html.escape(json.dumps(prof_meta, ensure_ascii=False))
-
-    diff_badge = ""
-    if is_modified:
-        diffs = diff_rule_from_profile(sel_dev, rule, matched_prof)
-        diff_items = "".join(
-            f'<li><code>{html.escape(d["field"])}</code> ({html.escape(d["label"])}): '
-            f'<b>{html.escape(d["old"])}</b> &rarr; <b>{html.escape(d["new"])}</b></li>'
-            for d in diffs
-        )
-        diff_body = f"<ul>{diff_items}</ul>" if diff_items else "<div>Параметры отличаются от сохранённого профиля.</div>"
-        cnt_lbl = f" ({len(diffs)})" if diffs else ""
-        diff_badge = (
-            '<div style="margin-top:6px">'
-            f'<button type="button" class="badge warn badge-btn" aria-expanded="false" '
-            f'onclick="var p=document.getElementById(\'profDiffPop\');if(!p)return;var o=p.classList.toggle(\'open\');this.setAttribute(\'aria-expanded\',o?\'true\':\'false\');">'
-            f'Настройки изменены вручную{cnt_lbl} &#9662;</button>'
-            f'<div id="profDiffPop" class="diff-pop"><div>Отличия от профиля (<b>было</b> &rarr; <b>стало</b>):</div>{diff_body}</div>'
-            "</div>"
-        )
-
-    apply_disabled = "disabled" if not matched_prof else ""
-    apply_card = (
-        '<div class="card"><h3>Применить профиль комнаты</h3>'
-        '<p class="muted">Сохранённых профилей в БД пока нет.</p></div>'
-        if not profiles
-        else f"""
-        <div class="card">
-          <h3>Применить профиль комнаты</h3>
-          <form method="post" action="/settings?tab=profiles&device_id={dev_q}">
-            <input type="hidden" name="action" value="control_apply_profile">
-            <input type="hidden" name="device_id" value="{dev_q}">
-            <label>Выберите профиль из БД:
-              <select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}"
-                onchange="var m=JSON.parse(this.getAttribute('data-profiles')||'{{}}');var x=m[this.value]||{{}};document.getElementById('ctrl_profile_desc').textContent=x.desc||'';document.getElementById('ctrl_profile_season').textContent=x.season||'—';document.getElementById('ctrl_profile_created').textContent=x.created||'—';document.getElementById('ctrl_profile_apply_btn').disabled=!this.value;">
-                {"".join(opts_list)}
-              </select>
-            </label>
-            {diff_badge}
-            <div class="muted" style="margin-top:8px;">Сезонный режим: <strong id="ctrl_profile_season">{html.escape(first_info['season'])}</strong> | Обновлён: <strong id="ctrl_profile_created">{html.escape(first_info['created'])}</strong></div>
-            <div id="ctrl_profile_desc" class="muted" style="margin-top:4px;">{html.escape(first_info['desc'])}</div>
-            <div class="row" style="margin-top:10px;">
-              <button id="ctrl_profile_apply_btn" type="submit" class="btn primary" {apply_disabled}>Применить профиль</button>
-            </div>
-          </form>
-        </div>
-        """
-    )
-
     season = str(sel_dev.get("season_mode") or "winter").strip().lower()
-    cur_season = "Лето (охлаждение)" if season == "summer" else "Зима (обогрев)"
     target_t = safe_float(sel_dev.get("target_temp_c"), 24.0)
-    save_card = f"""
-    <div class="card">
-      <h3>Сохранить текущие настройки как профиль</h3>
-      <p class="muted">Будут сохранены все текущие правила контура выбранной пары, целевая температура (<code>{target_t} °C</code>) и сезонный режим (<code>{html.escape(cur_season)}</code>).</p>
-      <form method="post" action="/settings?tab=profiles&device_id={dev_q}">
-        <input type="hidden" name="action" value="profile_save">
-        <input type="hidden" name="device_id" value="{dev_q}">
-        <div class="grid2">
-          <label>Название профиля: <input type="text" name="profile_name" required maxlength="80" placeholder="Например: Гостиная (зима)"></label>
-          <label>Описание: <input type="text" name="description" maxlength="400" placeholder="Необязательно — заполнится сводкой параметров"></label>
-        </div>
-        <button type="submit" class="btn primary" style="margin-top:10px;">Сохранить профиль</button>
-      </form>
-    </div>
-    """
-
-
-
     win_start = normalize_hhmm(rule.get("window_start")) or "22:00"
     win_end = normalize_hhmm(rule.get("window_end")) or "10:00"
     off_w = safe_float(rule.get("temp_offset_winter_c"), 0.0)
@@ -291,12 +194,14 @@ def _render_profiles_tab(
     grad_delta_v = round(safe_float(rule.get("gradient_check_min_delta_c"), 0.1), 2)
     max_retry_v = safe_int(rule.get("max_retry_count"), 3)
 
+    # Part 1: Параметры регулирования + Сохранить / Создать профиль
     params_card = f"""
     <div class="card">
-      <h3>Параметры контура регулирования</h3>
-      <form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+      <h3>Параметры регулирования</h3>
+      <form method="post" action="/settings?tab=profiles&device_id={dev_q}" id="params-form">
         <input type="hidden" name="action" value="control_params">
         <input type="hidden" name="device_id" value="{dev_q}">
+        <input type="hidden" name="sub_action" id="params-sub-action" value="save">
         <div class="grid2">
           <label>Начало окна регулирования: <input type="time" name="win_start" value="{html.escape(win_start)}"></label>
           <label>Конец окна регулирования: <input type="time" name="win_end" value="{html.escape(win_end)}"></label>
@@ -310,164 +215,307 @@ def _render_profiles_tab(
           <label>Калибровка Зима (°C): <input type="number" name="offset_winter" min="-10" max="10" step="0.1" value="{off_w}"></label>
           <label>Калибровка Лето (°C): <input type="number" name="offset_summer" min="-10" max="10" step="0.1" value="{off_s}"></label>
           <label>Гистерезис (°C): <input type="number" name="hysteresis_c" min="0.1" max="5" step="0.1" value="{hyst}"></label>
-          <label class="chk"><input type="checkbox" name="auto_enabled" value="1" {'checked' if auto_on else ''}> Авторегулирование (auto_enabled)</label>
+          <label class="chk"><input type="checkbox" name="auto_enabled" value="1" {'checked' if auto_on else ''}> Авторегулирование</label>
         </div>
         <details class="adv">
-          <summary>Advanced: предиктор, циклы и плато</summary>
+          <summary>Расширенные параметры: предиктор, циклы и плато</summary>
           <div style="margin-top:10px;">
             <label class="chk" style="margin-bottom:8px;">
-              <input type="checkbox" name="predictive_enabled" value="1" {'checked' if pred_on else ''}> predictive_enabled — упреждающее выключение по тренду dT/dt
+              <input type="checkbox" name="predictive_enabled" value="1" {'checked' if pred_on else ''}> Упреждающее выключение по тренду температуры
             </label>
             <div class="grid2">
-              <label>look_ahead_minutes (мин): <input type="number" name="look_ahead_minutes" min="0" max="60" value="{look_ahead_m}"></label>
-              <label>ols_window_minutes (мин): <input type="number" name="ols_window_minutes" min="10" max="180" step="5" value="{ols_win_m}"></label>
-              <label>min_r2: <input type="number" name="min_r2" min="0.1" max="0.99" step="0.05" value="{min_r2_v}"></label>
-              <label>min_slope_c_h (°C/ч): <input type="number" name="min_slope_c_h" min="0.05" max="5" step="0.05" value="{min_slope_v}"></label>
-              <label>min_points: <input type="number" name="min_points" min="3" max="30" value="{min_pts_v}"></label>
-              <label>smooth_points: <input type="number" name="smooth_points" min="1" max="10" value="{smooth_pts_v}"></label>
-              <label>min_hold_minutes (мин): <input type="number" name="min_hold_minutes" min="5" max="120" value="{min_hold_m}"></label>
-              <label>startup_delay_minutes (мин): <input type="number" name="startup_delay_minutes" min="0" max="60" value="{startup_delay_m}"></label>
-              <label>max_on_minutes (мин): <input type="number" name="max_on_minutes" min="0" max="360" value="{max_on_m}"></label>
-              <label>max_off_minutes (мин): <input type="number" name="max_off_minutes" min="0" max="360" value="{max_off_m}"></label>
-              <label>plateau_check_minutes (мин): <input type="number" name="plateau_check_minutes" min="0" max="240" value="{plateau_chk_m}"></label>
-              <label>plateau_slope_c_h (°C/ч): <input type="number" name="plateau_slope_c_h" min="0.01" max="1" step="0.01" value="{plateau_slope_v}"></label>
-              <label>plateau_rest_minutes (мин): <input type="number" name="plateau_rest_minutes" min="5" max="180" value="{plateau_rest_m}"></label>
-              <label>overshoot_margin_c (°C): <input type="number" name="overshoot_margin_c" min="0.2" max="10" step="0.1" value="{overshoot_m}"></label>
-              <label>gradient_check_min_delta_c (°C): <input type="number" name="gradient_check_min_delta_c" min="0.0" max="2" step="0.05" value="{grad_delta_v}"></label>
-              <label>max_retry_count: <input type="number" name="max_retry_count" min="0" max="10" value="{max_retry_v}"></label>
+              <label>Горизонт прогноза (мин): <input type="number" name="look_ahead_minutes" min="0" max="60" value="{look_ahead_m}"></label>
+              <label>Окно анализа тренда (мин): <input type="number" name="ols_window_minutes" min="10" max="180" step="5" value="{ols_win_m}"></label>
+              <label>Мин. достоверность R²: <input type="number" name="min_r2" min="0.1" max="0.99" step="0.05" value="{min_r2_v}"></label>
+              <label>Мин. скорость (°C/ч): <input type="number" name="min_slope_c_h" min="0.05" max="5" step="0.05" value="{min_slope_v}"></label>
+              <label>Мин. точек замера: <input type="number" name="min_points" min="3" max="30" value="{min_pts_v}"></label>
+              <label>Точек сглаживания: <input type="number" name="smooth_points" min="1" max="10" value="{smooth_pts_v}"></label>
+              <label>Мин. удержание (мин): <input type="number" name="min_hold_minutes" min="5" max="120" value="{min_hold_m}"></label>
+              <label>Задержка старта (мин): <input type="number" name="startup_delay_minutes" min="0" max="60" value="{startup_delay_m}"></label>
+              <label>Макс. время работы (мин): <input type="number" name="max_on_minutes" min="0" max="360" value="{max_on_m}"></label>
+              <label>Макс. пауза (мин): <input type="number" name="max_off_minutes" min="0" max="360" value="{max_off_m}"></label>
+              <label>Проверка плато (мин): <input type="number" name="plateau_check_minutes" min="0" max="240" value="{plateau_chk_m}"></label>
+              <label>Порог плато (°C/ч): <input type="number" name="plateau_slope_c_h" min="0.01" max="1" step="0.01" value="{plateau_slope_v}"></label>
+              <label>Пауза после плато (мин): <input type="number" name="plateau_rest_minutes" min="5" max="180" value="{plateau_rest_m}"></label>
+              <label>Запас отсечки (°C): <input type="number" name="overshoot_margin_c" min="0.2" max="10" step="0.1" value="{overshoot_m}"></label>
+              <label>Мин. сдвиг градиента (°C): <input type="number" name="gradient_check_min_delta_c" min="0.0" max="2" step="0.05" value="{grad_delta_v}"></label>
+              <label>Макс. повторов команды: <input type="number" name="max_retry_count" min="0" max="10" value="{max_retry_v}"></label>
             </div>
           </div>
         </details>
         <div class="row" style="margin-top:12px;">
-          <button type="submit" class="btn primary">Сохранить параметры</button>
+          <button type="submit" class="btn primary" onclick="document.getElementById('params-sub-action').value='save';">Сохранить</button>
+          <button type="button" class="btn" onclick="var b=document.getElementById('create-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Создать профиль</button>
+        </div>
+        <div id="create-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+          <div class="grid2">
+            <label>Название профиля: <input type="text" name="new_profile_name" maxlength="80" placeholder="Например: Гостиная (зима)"></label>
+            <label>Описание: <input type="text" name="new_profile_description" maxlength="400" placeholder="Необязательно"></label>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button type="submit" class="btn primary" onclick="document.getElementById('params-sub-action').value='create_profile';">Сохранить как новый профиль</button>
+          </div>
         </div>
       </form>
     </div>
     """
 
-    return selector_html + apply_card + save_card + backup_restore_card + params_card
+    # Part 2: Профили (дропдаун с названиями, умный бейдж, Применить / Переименовать / Удалить)
+    cur_profile_id = str(rule.get("profile_id") or "").strip()
+    matched_prof = next((p for p in profiles if str(p.get("profile_id") or "") == cur_profile_id), None)
+    is_modified = bool(matched_prof and not is_rule_matching_profile(sel_dev, rule, matched_prof))
+
+    opts_list = [f'<option value="" {"selected" if not matched_prof else ""}>— Не выбран —</option>']
+    prof_meta: dict[str, dict[str, str]] = {"": {"desc": "", "season": "—", "created": "—", "name": ""}}
+    for p in profiles:
+        pid = str(p.get("profile_id") or "")
+        pname = str(p.get("profile_name") or pid)
+        sel_attr = "selected" if matched_prof and pid == cur_profile_id else ""
+        opts_list.append(f'<option value="{html.escape(pid, quote=True)}" {sel_attr}>{html.escape(pname)}</option>')
+        p_season = str(p.get("season_mode") or "winter").strip().lower()
+        prof_meta[pid] = {
+            "name": pname,
+            "desc": str(p.get("description") or ""),
+            "season": "Лето (охлаждение)" if p_season == "summer" else "Зима (обогрев)",
+            "created": _fmt_local_ts(p.get("created_at") or p.get("updated_at"), tz),
+        }
+    active_pid = cur_profile_id if matched_prof else ""
+    first_info = prof_meta.get(active_pid, {"desc": "", "season": "—", "created": "—", "name": ""})
+    meta_json = html.escape(json.dumps(prof_meta, ensure_ascii=False))
+
+    diff_badge = ""
+    if is_modified:
+        diffs = diff_rule_from_profile(sel_dev, rule, matched_prof)
+        diff_items = "".join(
+            f'<li><code>{html.escape(d["field"])}</code> ({html.escape(d["label"])}): '
+            f'<b>{html.escape(d["old"])}</b> &rarr; <b>{html.escape(d["new"])}</b></li>'
+            for d in diffs
+        )
+        diff_body = f"<ul>{diff_items}</ul>" if diff_items else "<div>Параметры отличаются от сохранённого профиля.</div>"
+        cnt_lbl = f" ({len(diffs)})" if diffs else ""
+        diff_badge = (
+            '<div style="margin-top:6px">'
+            f'<button type="button" class="badge warn badge-btn" aria-expanded="false" '
+            f'onclick="var p=document.getElementById(\'profDiffPop\');if(!p)return;var o=p.classList.toggle(\'open\');this.setAttribute(\'aria-expanded\',o?\'true\':\'false\');">'
+            f'Настройки изменены вручную{cnt_lbl} &#9662;</button>'
+            f'<div id="profDiffPop" class="diff-pop"><div>Отличия от профиля (<b>было</b> &rarr; <b>стало</b>):</div>{diff_body}</div>'
+            "</div>"
+        )
+
+    has_sel = bool(matched_prof)
+    dis_attr = "" if has_sel else "disabled"
+    profiles_card = (
+        '<div class="card"><h3>Профили</h3><p class="muted">Сохранённых профилей пока нет.</p></div>'
+        if not profiles
+        else f"""
+        <div class="card">
+          <h3>Профили</h3>
+          <form method="post" action="/settings?tab=profiles&device_id={dev_q}" id="prof-manage-form">
+            <input type="hidden" name="device_id" value="{dev_q}">
+            <input type="hidden" name="action" id="prof-manage-action" value="control_apply_profile">
+            <label>Профиль:
+              <select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="onProfileSelectChange(this);">
+                {"".join(opts_list)}
+              </select>
+            </label>
+            {diff_badge}
+            <div class="muted" style="margin-top:8px;">Сезон: <strong id="ctrl_profile_season">{html.escape(first_info['season'])}</strong> · Обновлён: <strong id="ctrl_profile_created">{html.escape(first_info['created'])}</strong></div>
+            <div id="ctrl_profile_desc" class="muted" style="margin-top:4px;">{html.escape(first_info['desc'])}</div>
+
+            <div class="inline-row" style="margin-top:12px;">
+              <button id="btn-prof-apply" type="submit" class="btn primary" {dis_attr} onclick="document.getElementById('prof-manage-action').value='control_apply_profile';">Применить</button>
+              <input id="inp-prof-rename" type="text" name="new_profile_name" maxlength="80" placeholder="Новое название" style="width:200px;">
+              <button id="btn-prof-rename" type="submit" class="btn" {dis_attr} onclick="document.getElementById('prof-manage-action').value='profile_rename';">Переименовать</button>
+              <button id="btn-prof-delete" type="submit" class="btn danger" {dis_attr} onclick="if(!confirm('Удалить выбранный профиль?'))return false;document.getElementById('prof-manage-action').value='profile_delete';">Удалить</button>
+            </div>
+          </form>
+        </div>
+        """
+    )
+
+    return selector_html + params_card + profiles_card + backup_restore_footer
 
 
 def _render_ir_config_view(
     dev: dict[str, Any],
     all_devices: list[dict[str, Any]],
+    ha_catalog: dict[str, Any] | None = None,
 ) -> str:
     did = str(dev.get("device_id") or "")
     did_q = html.escape(did, quote=True)
-    ir_mode = str(dev.get("ir_mode") or "learn")
-    other_devs = [d for d in all_devices if str(d.get("device_id") or "") != did]
+    ir_alias = str(dev.get("ir_device_name") or "").strip()
+    em = dev.get("entity_mapping") or {}
+    pair_remote = str(em.get("remote_entity") or "").strip()
+    cmd_modes = dev.get("ir_cmd_modes") or {}
 
-    clone_block = ""
-    if other_devs:
-        clone_opts = "".join(
-            f'<option value="{html.escape(str(d["device_id"]), quote=True)}">{html.escape(str(d["device_name"]))} ({html.escape(str(d.get("ir_mode") or "learn"))})</option>'
-            for d in other_devs
+    # Collect remote entities for "Обучить с пульта"
+    cat = ha_catalog or {"ir_remotes": []}
+    remote_choices: list[tuple[str, str]] = []
+    if pair_remote:
+        remote_choices.append((pair_remote, f"{pair_remote} (пульт пары)"))
+    for r in cat.get("ir_remotes") or []:
+        r_name = str(r.get("name") or "")
+        for reid in r.get("remote_entities") or []:
+            if reid and reid != pair_remote:
+                remote_choices.append((reid, f"{r_name} ({reid})"))
+
+    # Collect only buttons that have a non-empty Pronto code saved for cloning
+    pronto_sources: list[tuple[str, str]] = []
+    for d in all_devices:
+        sdid = str(d.get("device_id") or "")
+        sname = str(d.get("device_name") or sdid)
+        for c_alias, c_title in _IR_BUTTONS:
+            pf = {"on_winter": "ir_pronto_winter", "on_summer": "ir_pronto_summer", "off": "ir_pronto_off"}[c_alias]
+            if str(d.get(pf) or "").strip():
+                pronto_sources.append((f"{sdid}:{c_alias}", f"{sname} — {c_title} ({c_alias})"))
+
+    grouped_presets = load_builtin_ir_presets_grouped()
+    preset_items: list[tuple[str, str]] = []
+    for f_stem, f_data in grouped_presets.items():
+        for p_key, p_obj in (f_data.get("profiles") or {}).items():
+            p_label = str((p_obj or {}).get("label") or p_key)
+            for a_key, c_obj in ((p_obj or {}).get("commands") or {}).items():
+                if isinstance(c_obj, dict) and (c_obj.get("pronto") or c_obj.get("b64")):
+                    preset_items.append((f"{f_stem}:{p_key}:{a_key}", f"{f_data['filename']} / {p_label} / {a_key}"))
+
+    blocks_html: list[str] = []
+    for cmd_alias, cmd_title in _IR_BUTTONS:
+        pf = {"on_winter": "ir_pronto_winter", "on_summer": "ir_pronto_summer", "off": "ir_pronto_off"}[cmd_alias]
+        bf = {"on_winter": "ir_b64_winter", "on_summer": "ir_b64_summer", "off": "ir_b64_off"}[cmd_alias]
+        cur_mode = str(cmd_modes.get(cmd_alias) or "existing").strip().lower()
+        if cur_mode not in ("existing", "learn", "manual"):
+            cur_mode = "existing"
+        cur_pronto = str(dev.get(pf) or "")
+        cur_b64 = str(dev.get(bf) or "")
+
+        rem_opts = "".join(
+            f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == pair_remote else ""}>{html.escape(lbl)}</option>'
+            for eid, lbl in remote_choices
+        ) or '<option value="">— нет доступных пультов —</option>'
+
+        builtin_opts = "".join(
+            f'<option value="{html.escape(val, quote=True)}" {"selected" if val.endswith(":" + cmd_alias) else ""}>{html.escape(lbl)}</option>'
+            for val, lbl in preset_items
         )
-        clone_block = f"""
-        <div class="card">
-          <h3>1. Клонировать настройки с другой пары</h3>
-          <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="inline-row">
-            <input type="hidden" name="action" value="clone_ir">
-            <input type="hidden" name="device_id" value="{did_q}">
-            <span class="inline-lbl">Донор:</span>
-            <select name="source_device_id">{clone_opts}</select>
-            <button type="submit" class="btn primary">Клонировать</button>
-          </form>
-        </div>
-        """
 
-    builtin_presets = load_builtin_ir_presets()
-    builtin_opts = "".join(
-        f'<option value="{html.escape(k, quote=True)}">{html.escape(str(v.get("label") or k))} ({html.escape(str(v.get("file") or ""))})</option>'
-        for k, v in builtin_presets.items()
-    )
-    builtin_block = ""
-    if builtin_opts:
-        builtin_block = f"""
-        <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="inline-row" style="margin-bottom:10px;">
-          <input type="hidden" name="action" value="apply_builtin_ir_preset">
-          <input type="hidden" name="device_id" value="{did_q}">
-          <span class="inline-lbl">Встроенный пресет:</span>
-          <select name="builtin_preset_key">{builtin_opts}</select>
-          <button type="submit" class="btn primary">Применить пресет</button>
-        </form>
-        """
+        clone_opts = "".join(
+            f'<option value="{html.escape(val, quote=True)}">{html.escape(lbl)}</option>'
+            for val, lbl in pronto_sources
+            if val != f"{did}:{cmd_alias}"
+        )
+        clone_ui = (
+            f"""
+            <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="inline-row" style="margin-top:8px;">
+              <input type="hidden" name="action" value="clone_ir_button">
+              <input type="hidden" name="device_id" value="{did_q}">
+              <input type="hidden" name="cmd_name" value="{cmd_alias}">
+              <span class="inline-lbl">Клонировать с кнопки:</span>
+              <select name="source_button" style="width:auto;min-width:240px;">{clone_opts}</select>
+              <button type="submit" class="btn">Клонировать</button>
+            </form>
+            """
+            if clone_opts
+            else '<p class="muted" style="margin-top:8px;">Клонирование недоступно: пока нет кнопок с сохранённым Pronto-кодом.</p>'
+        )
+
+        blocks_html.append(
+            f"""
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>{html.escape(cmd_title)}</h3>
+                  <div class="muted">Алиас кнопки: <code>{cmd_alias}</code></div>
+                </div>
+              </div>
+
+              <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" id="ir-form-{cmd_alias}">
+                <input type="hidden" name="action" id="ir-act-{cmd_alias}" value="save_ir_button">
+                <input type="hidden" name="device_id" value="{did_q}">
+                <input type="hidden" name="cmd_name" value="{cmd_alias}">
+
+                <div class="row" style="margin-bottom:10px;">
+                  <label class="chk"><input type="radio" name="btn_mode" value="existing" {'checked' if cur_mode == 'existing' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Уже обучен</label>
+                  <label class="chk"><input type="radio" name="btn_mode" value="learn" {'checked' if cur_mode == 'learn' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Обучить с пульта</label>
+                  <label class="chk"><input type="radio" name="btn_mode" value="manual" {'checked' if cur_mode == 'manual' else ''} onchange="toggleIrBtnMode('{cmd_alias}', this.value);"> Настроить вручную</label>
+                </div>
+
+                <div id="ir-learn-{cmd_alias}" style="{'display:block;' if cur_mode == 'learn' else 'display:none;'}margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+                  <div class="inline-row">
+                    <span class="inline-lbl">Пульт для обучения:</span>
+                    <select name="learn_remote_entity" style="width:auto;min-width:220px;">{rem_opts}</select>
+                    <button type="submit" class="btn primary" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_learn';">Обучить</button>
+                    <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
+                  </div>
+                </div>
+
+                <div id="ir-existing-{cmd_alias}" style="{'display:block;' if cur_mode == 'existing' else 'display:none;'}margin-bottom:10px;">
+                  <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
+                </div>
+
+                <div id="ir-manual-{cmd_alias}" style="{'display:block;' if cur_mode == 'manual' else 'display:none;'}margin-bottom:10px;padding:10px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+                  <div class="grid2">
+                    <label>Pronto: <textarea name="pronto_code" rows="2">{html.escape(cur_pronto)}</textarea></label>
+                    <label>b64: <textarea name="b64_code" rows="2">{html.escape(cur_b64)}</textarea></label>
+                  </div>
+                  <div class="row" style="margin-top:8px;">
+                    <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
+                  </div>
+                </div>
+
+                <div class="row">
+                  <button type="submit" class="btn primary" onclick="document.getElementById('ir-act-{cmd_alias}').value='save_ir_button';">Сохранить</button>
+                </div>
+              </form>
+
+              <details class="adv" style="margin-top:10px;">
+                <summary>Загрузить из пресета / файла или клонировать</summary>
+                <div style="margin-top:8px;">
+                  {f'''
+                  <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="inline-row" style="margin-bottom:8px;">
+                    <input type="hidden" name="action" value="apply_ir_preset_button">
+                    <input type="hidden" name="device_id" value="{did_q}">
+                    <input type="hidden" name="cmd_name" value="{cmd_alias}">
+                    <span class="inline-lbl">Встроенный пресет:</span>
+                    <select name="builtin_preset_select" style="width:auto;min-width:260px;">{builtin_opts}</select>
+                    <button type="submit" class="btn">Загрузить</button>
+                  </form>
+                  ''' if builtin_opts else ''}
+                  <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="inline-row" data-default-alias="{cmd_alias}" onsubmit="return prepareButtonPresetSubmit(this);">
+                    <input type="hidden" name="action" value="apply_ir_preset_button">
+                    <input type="hidden" name="device_id" value="{did_q}">
+                    <input type="hidden" name="cmd_name" value="{cmd_alias}">
+                    <input type="hidden" name="custom_preset_cmd_json" value="">
+                    <span class="inline-lbl">Файл:</span>
+                    <input type="file" accept=".json" style="width:auto;max-width:200px;" onchange="loadButtonPresetFile(this);">
+                    <select class="btn-preset-sel" style="width:auto;min-width:150px;" onchange="syncButtonPresetAliases(this);"><option value="">— пресет —</option></select>
+                    <select class="btn-alias-sel" style="width:auto;min-width:120px;"><option value="">— алиас —</option></select>
+                    <button type="submit" class="btn">Загрузить</button>
+                  </form>
+                  {clone_ui}
+                </div>
+              </details>
+            </div>
+            """
+        )
 
     return f"""
     <div class="card">
       <div class="card-head">
-        <h3>Настройка ИК-кодов — {html.escape(str(dev.get("device_name") or did))}</h3>
-        <a class="btn" href="/settings?tab=settings&pair_id={did_q}">&larr; Назад к настройкам пары</a>
-      </div>
-      <p class="muted">Сущность пульта: <code>{html.escape(str((dev.get("entity_mapping") or {}).get("remote_entity") or "не задана"))}</code></p>
-    </div>
-
-    {clone_block}
-
-    <div class="card">
-      <h3>2. Настроить вручную (обучение / тест / Pronto &amp; b64)</h3>
-      <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}">
-        <input type="hidden" name="action" value="save_ir_settings">
-        <input type="hidden" name="device_id" value="{did_q}">
-        <div class="row" style="margin-bottom:10px;">
-          <label class="chk"><input type="radio" name="ir_mode" value="learn" {'checked' if ir_mode == 'learn' else ''} onchange="toggleIrDevField(this.value);"> Обучить с пульта</label>
-          <label class="chk"><input type="radio" name="ir_mode" value="existing" {'checked' if ir_mode == 'existing' else ''} onchange="toggleIrDevField(this.value);"> Использовать ранее прошедшее обучение</label>
-          <label class="chk"><input type="radio" name="ir_mode" value="file" {'checked' if ir_mode == 'file' else ''} onchange="toggleIrDevField(this.value);"> Коды из файла / Pronto (без tuya-local)</label>
+        <div>
+          <h3>Настройка ИК-кодов</h3>
+          <div class="muted">Кондиционер: <strong>{html.escape(str(dev.get("device_name") or did))}</strong> · Алиас: <code>{html.escape(ir_alias or "не задан")}</code></div>
         </div>
-        <div id="ir-dev-name-wrap" style="margin-bottom:10px;{'display:none;' if ir_mode == 'file' else ''}">
-          <label>Имя ИК-устройства в tuya-local (<code>ir_device_name</code>):
-            <input type="text" name="ir_device_name" value="{html.escape(str(dev.get('ir_device_name') or ''))}" placeholder="lg_bedroom">
-          </label>
-        </div>
-        <details class="adv">
-          <summary>Расширенно: коды Pronto Hex (HAIR) и b64</summary>
-          <div class="grid2" style="margin-top:8px;">
-            <label>Pronto on_winter: <textarea name="ir_pronto_winter" rows="2">{html.escape(str(dev.get('ir_pronto_winter') or ''))}</textarea></label>
-            <label>b64 on_winter (опц.): <input type="text" name="ir_b64_winter" value="{html.escape(str(dev.get('ir_b64_winter') or ''))}"></label>
-            <label>Pronto on_summer: <textarea name="ir_pronto_summer" rows="2">{html.escape(str(dev.get('ir_pronto_summer') or ''))}</textarea></label>
-            <label>b64 on_summer (опц.): <input type="text" name="ir_b64_summer" value="{html.escape(str(dev.get('ir_b64_summer') or ''))}"></label>
-            <label>Pronto off: <textarea name="ir_pronto_off" rows="2">{html.escape(str(dev.get('ir_pronto_off') or ''))}</textarea></label>
-            <label>b64 off (опц.): <input type="text" name="ir_b64_off" value="{html.escape(str(dev.get('ir_b64_off') or ''))}"></label>
-          </div>
-        </details>
-        <div class="row" style="margin-top:10px;">
-          <button type="submit" class="btn primary">Сохранить ИК-настройки</button>
-        </div>
-      </form>
-      <div class="row" style="margin-top:12px;">
-        <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="row">
-          <input type="hidden" name="action" value="ir_action">
-          <input type="hidden" name="device_id" value="{did_q}">
-          <button type="submit" name="ir_op" value="learn:on_winter" class="btn">Обучить ЗИМА</button>
-          <button type="submit" name="ir_op" value="learn:on_summer" class="btn">Обучить ЛЕТО</button>
-          <button type="submit" name="ir_op" value="learn:off" class="btn">Обучить ВЫКЛ</button>
-          <button type="submit" name="ir_op" value="test:on_winter" class="btn">Тест ЗИМА</button>
-          <button type="submit" name="ir_op" value="test:on_summer" class="btn">Тест ЛЕТО</button>
-          <button type="submit" name="ir_op" value="test:off" class="btn">Тест ВЫКЛ</button>
-        </form>
+        <a class="btn" href="/settings?tab=settings&pair_id={did_q}">&larr; Назад к паре</a>
       </div>
     </div>
-
-    <div class="card">
-      <h3>3. Загрузить из пресетов или файла (<code>smart-ic-ir-v1</code>)</h3>
-      {builtin_block}
-      <form method="post" action="/settings?tab=settings&view=ir&device_id={did_q}" class="inline-row" onsubmit="return preparePresetSubmit(this);">
-        <input type="hidden" name="action" value="apply_ir_preset">
-        <input type="hidden" name="device_id" value="{did_q}">
-        <input type="hidden" name="preset_profile_json" value="">
-        <input type="file" accept=".json" onchange="loadIrPresetFile(this);">
-        <select class="preset-select"><option value="">— выберите файл —</option></select>
-        <button type="submit" class="btn primary">Загрузить из файла</button>
-      </form>
-    </div>
+    {"".join(blocks_html)}
     """
 
 
 def _render_pair_form(
     cat: dict[str, Any],
-    profiles: list[dict[str, Any]],
     editing_dev: dict[str, Any] | None,
-    rule: dict[str, Any] | None,
+    *,
     is_new: bool,
 ) -> str:
     remotes = cat.get("ir_remotes") or []
@@ -476,83 +524,87 @@ def _render_pair_form(
 
     cur_did = str(editing_dev.get("device_id") or "") if editing_dev else ""
     cur_name = str(editing_dev.get("device_name") or "") if editing_dev else ""
+    cur_alias = str(editing_dev.get("ir_device_name") or "") if editing_dev else ""
+    cur_vendor = str(editing_dev.get("ir_vendor") or "") if editing_dev else ""
     cur_rem_dev = str(editing_dev.get("remote_ha_device_id") or "") if editing_dev else ""
     cur_sens_dev = str(editing_dev.get("sensor_ha_device_id") or "") if editing_dev else ""
     em = (editing_dev.get("entity_mapping") or {}) if editing_dev else {}
     cur_rem_eid = str(em.get("remote_entity") or "")
     cur_temp_eid = str(em.get("temperature_sensor") or "")
     cur_hum_eid = str(em.get("humidity_sensor") or "")
-    cur_prof_id = str((rule or {}).get("profile_id") or "custom")
 
-    area_opts = '<option value="">Все зоны HA</option>' + "".join(
+    area_opts = '<option value="">Все комнаты</option>' + "".join(
         f'<option value="{html.escape(str(a.get("name") or ""), quote=True)}">{html.escape(str(a.get("name") or ""))}</option>'
         for a in areas
         if a.get("name")
     )
 
-    rem_opts = '<option value="">— не выбран —</option>' + "".join(
-        f'<option value="{html.escape(str(r["ha_device_id"]), quote=True)}" data-area="{html.escape(str(r.get("area_name") or ""), quote=True)}" '
-        f'{"selected" if r["ha_device_id"] == cur_rem_dev else ""}>{html.escape(str(r["name"]))}'
-        f" [{html.escape(str(r.get('area_name')))}]</option>" if r.get("area_name") else "</option>"
-        for r in remotes
-    )
-    sens_opts = '<option value="">— не выбран —</option>' + "".join(
-        f'<option value="{html.escape(str(s["ha_device_id"]), quote=True)}" data-area="{html.escape(str(s.get("area_name") or ""), quote=True)}" '
-        f'{"selected" if s["ha_device_id"] == cur_sens_dev else ""}>{html.escape(str(s["name"]))}'
-        f" [{html.escape(str(s.get('area_name')))}]</option>" if s.get("area_name") else "</option>"
-        for s in sensors
-    )
-
-    all_rem_eids: list[str] = []
+    rem_opts_parts = ['<option value="">— не выбран —</option>']
+    cur_rem_multi = False
     for r in remotes:
-        for e in r.get("remote_entities") or []:
-            if e not in all_rem_eids:
-                all_rem_eids.append(e)
-    if cur_rem_eid and cur_rem_eid not in all_rem_eids:
-        all_rem_eids.insert(0, cur_rem_eid)
+        r_did = str(r.get("ha_device_id") or "")
+        r_area = str(r.get("area_name") or "")
+        r_label = f"{r['name']} [{r_area}]" if r_area else str(r["name"])
+        sel = "selected" if r_did == cur_rem_dev else ""
+        if sel and len(r.get("remote_entities") or []) > 1:
+            cur_rem_multi = True
+        rem_opts_parts.append(
+            f'<option value="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" {sel}>{html.escape(r_label)}</option>'
+        )
+    rem_opts = "".join(rem_opts_parts)
 
-    all_temp_eids: list[str] = []
-    all_hum_eids: list[str] = []
+    sens_opts_parts = ['<option value="">— Авто / с пульта —</option>']
     for s in sensors:
-        for e in s.get("temperature_entities") or []:
-            if e not in all_temp_eids:
-                all_temp_eids.append(e)
-        for e in s.get("humidity_entities") or []:
-            if e not in all_hum_eids:
-                all_hum_eids.append(e)
-    if cur_temp_eid and cur_temp_eid not in all_temp_eids:
-        all_temp_eids.insert(0, cur_temp_eid)
-    if cur_hum_eid and cur_hum_eid not in all_hum_eids:
-        all_hum_eids.insert(0, cur_hum_eid)
+        s_did = str(s.get("ha_device_id") or "")
+        s_area = str(s.get("area_name") or "")
+        s_label = f"{s['name']} [{s_area}]" if s_area else str(s["name"])
+        sel = "selected" if s_did == cur_sens_dev else ""
+        sens_opts_parts.append(
+            f'<option value="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {sel}>{html.escape(s_label)}</option>'
+        )
+    sens_opts = "".join(sens_opts_parts)
 
-    rem_ent_opts = '<option value="">— авто (по устройству) —</option>' + "".join(
-        f'<option value="{html.escape(e, quote=True)}" {"selected" if e == cur_rem_eid else ""}>{html.escape(e)}</option>'
-        for e in all_rem_eids
-    )
-    temp_ent_opts = '<option value="">— авто (по устройству) —</option>' + "".join(
-        f'<option value="{html.escape(e, quote=True)}" {"selected" if e == cur_temp_eid else ""}>{html.escape(e)}</option>'
-        for e in all_temp_eids
-    )
-    hum_ent_opts = '<option value="">— нет / авто —</option>' + "".join(
-        f'<option value="{html.escape(e, quote=True)}" {"selected" if e == cur_hum_eid else ""}>{html.escape(e)}</option>'
-        for e in all_hum_eids
-    )
-    prof_opts = '<option value="custom">custom (без привязки к профилю)</option>' + "".join(
-        f'<option value="{html.escape(str(p["profile_id"]), quote=True)}" {"selected" if str(p["profile_id"]) == cur_prof_id else ""}>{html.escape(str(p["profile_name"]))}</option>'
-        for p in profiles
-    )
+    rem_ent_parts = ['<option value="">Авто / пульт</option>']
+    seen_rem: set[str] = set()
+    for r in remotes:
+        r_did = str(r.get("ha_device_id") or "")
+        r_area = str(r.get("area_name") or "")
+        for e in r.get("remote_entities") or []:
+            seen_rem.add(e)
+            rem_ent_parts.append(
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" {"selected" if e == cur_rem_eid else ""}>{html.escape(e)}</option>'
+            )
+    if cur_rem_eid and cur_rem_eid not in seen_rem:
+        rem_ent_parts.append(f'<option value="{html.escape(cur_rem_eid, quote=True)}" selected>{html.escape(cur_rem_eid)}</option>')
+
+    temp_ent_parts = ['<option value="">Авто / пульт</option>']
+    hum_ent_parts = ['<option value="">Авто / пульт</option>']
+    seen_temp: set[str] = set()
+    seen_hum: set[str] = set()
+    for s in sensors:
+        s_did = str(s.get("ha_device_id") or "")
+        s_area = str(s.get("area_name") or "")
+        for e in s.get("temperature_entities") or []:
+            seen_temp.add(e)
+            temp_ent_parts.append(
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if e == cur_temp_eid else ""}>{html.escape(e)}</option>'
+            )
+        for e in s.get("humidity_entities") or []:
+            seen_hum.add(e)
+            hum_ent_parts.append(
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if e == cur_hum_eid else ""}>{html.escape(e)}</option>'
+            )
+    if cur_temp_eid and cur_temp_eid not in seen_temp:
+        temp_ent_parts.append(f'<option value="{html.escape(cur_temp_eid, quote=True)}" selected>{html.escape(cur_temp_eid)}</option>')
+    if cur_hum_eid and cur_hum_eid not in seen_hum:
+        hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
 
     cat_json = html.escape(json.dumps({"remotes": remotes, "sensors": sensors}, ensure_ascii=False))
-    title = "Новая пара (пульт + датчик)" if is_new else f"Редактирование пары: {cur_name or cur_did}"
+    title = "Новая пара" if is_new else f"Пара: {cur_name or cur_did}"
     id_field = (
-        '<label>ID пары (slug): <input type="text" name="device_id" placeholder="bedroom" required></label>'
+        '<label>ID пары: <input type="text" name="device_id" placeholder="bedroom" required></label>'
         if is_new
         else f'<input type="hidden" name="device_id" value="{html.escape(cur_did, quote=True)}">'
-    )
-    ir_btn = (
-        f'<a class="btn" href="/settings?tab=settings&view=ir&device_id={html.escape(cur_did, quote=True)}">Настройка ИК-кодов</a>'
-        if not is_new
-        else ""
     )
 
     return f"""
@@ -561,32 +613,47 @@ def _render_pair_form(
         <h3>{html.escape(title)}</h3>
         <a class="btn" href="/settings?tab=settings">&larr; К списку пар</a>
       </div>
-      <form method="post" action="/settings?tab=settings">
+      <form method="post" action="/settings?tab=settings" id="pair-form">
         <input type="hidden" name="action" value="save_pair">
-        <div class="grid2">
-          {id_field}
-          <label>Название пары: <input type="text" name="device_name" value="{html.escape(cur_name)}" placeholder="Спальня" required></label>
-          <label>Фильтр по зоне HA: <select onchange="filterHaByArea(this.value);">{area_opts}</select></label>
-          <label>Профиль (комната): <select name="profile_id">{prof_opts}</select></label>
-          <label>ИК-пульт HA:
-            <select name="remote_ha_device_id" id="sel-remote-dev" onchange="syncRemoteEntities(this.value);">{rem_opts}</select>
-          </label>
-          <label>Сущность пульта (<code>remote.*</code>):
-            <select name="remote_entity" id="sel-remote-ent">{rem_ent_opts}</select>
-          </label>
-          <label>Датчик климата HA:
-            <select name="sensor_ha_device_id" id="sel-sensor-dev" onchange="syncSensorEntities(this.value);">{sens_opts}</select>
-          </label>
-          <label>Датчик температуры (<code>sensor.*</code>):
-            <select name="temperature_sensor" id="sel-temp-ent">{temp_ent_opts}</select>
-          </label>
-          <label>Датчик влажности (опц.):
-            <select name="humidity_sensor" id="sel-hum-ent">{hum_ent_opts}</select>
-          </label>
+        <input type="hidden" name="go_ir" id="pair-go-ir" value="0">
+
+        <div class="section-box">
+          <div class="section-title">Пульт и датчики</div>
+          <div class="grid2">
+            <label>Комната:
+              <select id="sel-room-area" onchange="applyRoomAndDeviceFilters();">{area_opts}</select>
+            </label>
+            <label>ИК-пульт:
+              <select name="remote_ha_device_id" id="sel-remote-dev" onchange="onRemoteDeviceChanged();">{rem_opts}</select>
+            </label>
+            <label id="wrap-remote-ent" style="{'display:flex;' if cur_rem_multi else 'display:none;'}">Сущность пульта:
+              <select name="remote_entity" id="sel-remote-ent">{"".join(rem_ent_parts)}</select>
+            </label>
+            <label>Датчик климата:
+              <select name="sensor_ha_device_id" id="sel-sensor-dev" onchange="applyRoomAndDeviceFilters();">{sens_opts}</select>
+            </label>
+            <label>Датчик температуры:
+              <select name="temperature_sensor" id="sel-temp-ent">{"".join(temp_ent_parts)}</select>
+            </label>
+            <label>Датчик влажности:
+              <select name="humidity_sensor" id="sel-hum-ent">{"".join(hum_ent_parts)}</select>
+            </label>
+          </div>
         </div>
+
+        <div class="section-box" style="margin-top:12px;">
+          <div class="section-title">Кондиционер</div>
+          <div class="grid2">
+            {id_field}
+            <label>Название: <input type="text" name="device_name" value="{html.escape(cur_name)}" placeholder="Спальня" required></label>
+            <label>Алиас: <input type="text" name="ir_device_name" value="{html.escape(cur_alias)}" placeholder="lg_bedroom"></label>
+            <label>Вендор: <input type="text" name="ir_vendor" value="{html.escape(cur_vendor)}" placeholder="LG"></label>
+          </div>
+        </div>
+
         <div class="row" style="margin-top:12px;">
-          <button type="submit" class="btn primary">Сохранить пару</button>
-          {ir_btn}
+          <button type="submit" class="btn primary" onclick="document.getElementById('pair-go-ir').value='0';">Сохранить</button>
+          <button type="submit" class="btn" onclick="document.getElementById('pair-go-ir').value='1';">Детально</button>
         </div>
       </form>
     </div>
@@ -612,6 +679,8 @@ def render_settings_page(
     profiles = store.list_room_profiles()
     tz_name = store.get_active_tz_name()
     tz = store.get_active_tz()
+    is_empty = store.is_empty_setup()
+    onboarding_dismissed = store.get_setting("onboarding_dismissed", "0") == "1"
 
     if not selected_device_id and devices:
         selected_device_id = str(devices[0].get("device_id") or "")
@@ -627,7 +696,7 @@ def render_settings_page(
     nav_html = "".join(
         f'<a class="tab {"active" if k == active_tab else ""}" href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
         for k, label in nav_items
-    ) + f'<a class="tab" title="Справка" href="/settings?tab={active_tab}&help=1">?</a>'
+    ) + '<a class="tab" title="Справка" href="/settings?tab=settings&help=1">?</a>'
 
     flash_html = (
         f'<div class="alert {html.escape(flash_level)}">{html.escape(flash_msg)}</div>'
@@ -635,14 +704,14 @@ def render_settings_page(
         else ""
     )
 
-    onboarding_modal = ""
-    if show_help or (not devices and not store.is_onboarding_dismissed()):
-        onboarding_modal = f"""
+    onboarding_modal_html = ""
+    if (is_empty and not onboarding_dismissed) or show_help:
+        onboarding_modal_html = f"""
         <div class="modal-backdrop">
           <div class="modal-box">
-            <h3>Добро пожаловать в Smart-IC Local Bridge</h3>
+            <h3 style="margin-top:0;">Памятка Smart-IC Local Bridge</h3>
             <div class="modal-scroll">{_load_onboarding_html()}</div>
-            <form method="post" action="/settings?tab={html.escape(active_tab, quote=True)}" style="margin-top:12px;text-align:right;">
+            <form method="post" action="/settings?tab=settings" style="margin-top:12px;text-align:right;">
               <input type="hidden" name="action" value="dismiss_onboarding">
               <button type="submit" class="btn primary">ОК</button>
             </form>
@@ -653,7 +722,7 @@ def render_settings_page(
     body_html = ""
     if active_tab == "control":
         if not devices:
-            body_html = '<div class="card"><p class="muted">Нет настроенных пар. Перейдите во вкладку «Настройки» и нажмите «+ Добавить пару».</p></div>'
+            body_html = '<div class="card"><p class="muted">Нет настроенных пар. Перейдите во вкладку «Настройки».</p></div>'
         else:
             cards: list[str] = []
             for d in devices:
@@ -678,14 +747,14 @@ def render_settings_page(
                         </div>
                         <div class="metrics"><strong>{t_str}</strong> · {h_str}</div>
                       </div>
-                      <form method="post" action="/settings?tab=control" class="ctrl-form">
+                      <form method="post" action="/settings?tab=control" class="inline-row">
                         <input type="hidden" name="action" value="manual_control">
                         <input type="hidden" name="device_id" value="{html.escape(did, quote=True)}">
-                        <label>Уставка (°C):
-                          <input type="number" name="target_temp_c" step="0.5" min="16" max="30" value="{d.get('target_temp_c', 24.0)}">
+                        <label>Температура (°C):
+                          <input type="number" name="target_temp_c" step="0.5" min="16" max="30" value="{d.get('target_temp_c', 24.0)}" style="width:90px;">
                         </label>
                         <label>Сезон:
-                          <select name="season_mode">
+                          <select name="season_mode" style="width:auto;">
                             <option value="winter" {'selected' if season == 'winter' else ''}>Зима (обогрев)</option>
                             <option value="summer" {'selected' if season == 'summer' else ''}>Лето (охлаждение)</option>
                           </select>
@@ -694,7 +763,7 @@ def render_settings_page(
                           <input type="checkbox" name="vacation_mode" value="1" {'checked' if vac else ''}> Отпуск
                         </label>
                         <div class="row">
-                          <button type="submit" name="power_cmd" value="save" class="btn">Сохранить уставку</button>
+                          <button type="submit" name="power_cmd" value="save" class="btn">Сохранить</button>
                           <button type="submit" name="power_cmd" value="on" class="btn primary">Включить</button>
                           <button type="submit" name="power_cmd" value="off" class="btn danger">Выключить</button>
                         </div>
@@ -710,17 +779,25 @@ def render_settings_page(
         else:
             did = str(sel_dev.get("device_id") or "")
             rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
+            prof_name = "custom"
+            for p in profiles:
+                if p.get("profile_id") == rule.get("profile_id"):
+                    prof_name = str(p.get("profile_name") or "custom")
+                    break
             body_html = _render_device_selector("params", devices, did) + f"""
             <div class="card">
-              <h3>Сводка текущих параметров контура</h3>
-              <p class="muted">Полное редактирование, профили и Advanced-параметры доступны на вкладке <a href="/settings?tab=profiles&device_id={html.escape(did, quote=True)}">Профили</a>.</p>
+              <div class="card-head">
+                <h3>Текущие параметры регулирования</h3>
+                <a class="btn primary" href="/settings?tab=profiles&device_id={html.escape(did, quote=True)}">Редактировать во вкладке «Профили»</a>
+              </div>
               <table>
                 <tbody>
-                  <tr><th>Профиль</th><td><code>{html.escape(str(rule.get('profile_id') or 'custom'))}</code></td></tr>
-                  <tr><th>Автоматика</th><td>{'Включена' if rule.get('auto_enabled') else 'Выключена'}</td></tr>
-                  <tr><th>Окно регулирования</th><td>{html.escape(str(rule.get('window_start')))} — {html.escape(str(rule.get('window_end')))}</td></tr>
-                  <tr><th>Гистерезис / Запас cut-off</th><td>{rule.get('hysteresis_c')} °C / {rule.get('overshoot_margin_c')} °C</td></tr>
-                  <tr><th>OLS-предиктор</th><td>{'Включён' if rule.get('predictive_enabled') else 'Выключен'} (окно {rule.get('ols_window_minutes')} мин, горизонт {rule.get('look_ahead_minutes')} мин)</td></tr>
+                  <tr><th>Профиль</th><td>{html.escape(prof_name)}</td></tr>
+                  <tr><th>Авторегулирование</th><td>{'Вкл' if rule.get('auto_enabled') else 'Выкл'}</td></tr>
+                  <tr><th>Окно работы</th><td>{html.escape(str(rule.get('window_start')))} — {html.escape(str(rule.get('window_end')))}</td></tr>
+                  <tr><th>Гистерезис / Запас отсечки</th><td>{rule.get('hysteresis_c')} °C / {rule.get('overshoot_margin_c')} °C</td></tr>
+                  <tr><th>Калибровка Зима / Лето</th><td>{rule.get('temp_offset_winter_c')} °C / {rule.get('temp_offset_summer_c')} °C</td></tr>
+                  <tr><th>Упреждающее выключение</th><td>{'Вкл' if rule.get('predictive_enabled') else 'Выкл'} (горизонт {rule.get('look_ahead_minutes')} мин)</td></tr>
                 </tbody>
               </table>
             </div>
@@ -740,7 +817,7 @@ def render_settings_page(
             <div class="card">
               <div class="card-head">
                 <h3>История за 24 ч — {html.escape(str(sel_dev.get('device_name') or did))}</h3>
-                <a class="btn" href="/api/v1/report?download=1&hours=24">Скачать отчёт (.md)</a>
+                <a class="btn" href="/api/v1/report?download=1&hours=24">Скачать отчёт</a>
               </div>
               {svg_html}
             </div>
@@ -749,14 +826,13 @@ def render_settings_page(
     elif active_tab == "settings":
         cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
         if view == "ir" and sel_dev:
-            body_html = _render_ir_config_view(sel_dev, devices)
+            body_html = _render_ir_config_view(sel_dev, devices, cat)
         elif pair_id == "__new__":
-            body_html = _render_pair_form(cat, profiles, None, None, is_new=True)
+            body_html = _render_pair_form(cat, None, is_new=True)
         elif pair_id:
             target = next((d for d in devices if d.get("device_id") == pair_id), None)
             if target:
-                t_rule = store.get_regulation_rule(pair_id)
-                body_html = _render_pair_form(cat, profiles, target, t_rule, is_new=False)
+                body_html = _render_pair_form(cat, target, is_new=False)
             else:
                 body_html = '<div class="card"><p class="muted">Пара не найдена.</p></div>'
         else:
@@ -765,25 +841,20 @@ def render_settings_page(
                 did = str(d.get("device_id") or "")
                 did_q = html.escape(did, quote=True)
                 em = d.get("entity_mapping") or {}
-                rule = store.get_regulation_rule(did) or {}
-                prof_id = str(rule.get("profile_id") or "custom")
+                rem_label = str(d.get("remote_ha_device_name") or em.get("remote_entity") or "—")
+                ac_label = str(d.get("device_name") or did)
                 val_html = _render_validation_box(validation_result) if (validation_result and validation_result.get("device_id") == did) else ""
                 pair_rows.append(
                     f"""
                     <div class="pair-item">
                       <div class="card-head">
-                        <div>
-                          <strong>{html.escape(str(d.get("device_name") or did))}</strong> (<code>{html.escape(did)}</code>)
-                          <div class="muted">
-                            Пульт: <code>{html.escape(str(em.get("remote_entity") or "—"))}</code> ·
-                            Датчик: <code>{html.escape(str(em.get("temperature_sensor") or "—"))}</code> ·
-                            ИК-режим: <code>{html.escape(str(d.get("ir_mode") or "learn"))}</code> ·
-                            Профиль: <code>{html.escape(prof_id)}</code>
-                          </div>
+                        <div class="pair-summary">
+                          <span><strong>Пульт:</strong> {html.escape(rem_label)}</span>
+                          <span><strong>Кондиционер:</strong> {html.escape(ac_label)}</span>
                         </div>
                         <div class="row">
                           <a class="btn" href="/settings?tab=settings&pair_id={did_q}">Изменить</a>
-                          <a class="btn" href="/settings?tab=settings&view=ir&device_id={did_q}">Настройка ИК-кодов</a>
+                          <a class="btn" href="/settings?tab=settings&view=ir&device_id={did_q}">Детально</a>
                           <form method="post" action="/settings?tab=settings" style="margin:0;">
                             <input type="hidden" name="action" value="validate_room">
                             <input type="hidden" name="device_id" value="{did_q}">
@@ -809,7 +880,7 @@ def render_settings_page(
             body_html = f"""
             <div class="card">
               <div class="card-head">
-                <h3>Пары (пульт + датчик)</h3>
+                <h3>Пары (Пульт / Кондиционер)</h3>
                 <a class="btn primary" href="/settings?tab=settings&pair_id=__new__">+ Добавить пару</a>
               </div>
               {pairs_list_html}
@@ -820,8 +891,8 @@ def render_settings_page(
               <form method="post" action="/settings?tab=settings" class="inline-row">
                 <input type="hidden" name="action" value="save_tz">
                 <span class="inline-lbl">Часовой пояс:</span>
-                <select name="tz_name" aria-label="Часовой пояс">{tz_opts}</select>
-                <button type="submit" class="btn primary">Сохранить часовой пояс</button>
+                <select name="tz_name" aria-label="Часовой пояс" style="width:auto;min-width:200px;">{tz_opts}</select>
+                <button type="submit" class="btn primary">Сохранить</button>
               </form>
             </div>
             """
@@ -845,19 +916,23 @@ def render_settings_page(
   .tab.active{{background:#1f6feb;color:#fff;border-color:#1f6feb;}}
   .card{{background:#fff;border:1px solid #d0d7de;border-radius:10px;padding:16px;margin-bottom:14px;}}
   .card-head{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;}}
+  .section-box{{padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;}}
+  .section-title{{font-size:13px;font-weight:700;color:#24292f;margin-bottom:10px;}}
   .pair-item{{border-top:1px solid #eaeef2;padding:12px 0;}}
   .pair-item:first-of-type{{border-top:none;padding-top:4px;}}
+  .pair-summary{{display:flex;flex-wrap:wrap;gap:16px;font-size:14px;}}
   h2,h3{{margin:0 0 8px 0;}}
-  .grid2{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;}}
-  label{{font-size:12px;font-weight:600;color:#24292f;display:flex;flex-direction:column;gap:4px;}}
+  .grid2{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:end;}}
+  label{{font-size:12px;font-weight:600;color:#24292f;display:flex;flex-direction:column;gap:4px;min-width:0;}}
   label.chk{{flex-direction:row;align-items:center;gap:6px;}}
   .inline-row{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}}
   .inline-lbl{{font-size:13px;font-weight:600;color:#24292f;}}
-  input[type=text],input[type=number],input[type=time],select,textarea{{padding:7px 9px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;background:#fff;}}
+  input[type=text],input[type=number],input[type=time],select,textarea{{width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:7px 9px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;background:#fff;}}
   .row{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}}
   .btn{{padding:7px 12px;border-radius:6px;border:1px solid #d0d7de;background:#fff;color:#24292f;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;}}
   .btn.primary{{background:#1f6feb;border-color:#1f6feb;color:#fff;}}
   .btn.danger{{background:#cf222e;border-color:#cf222e;color:#fff;}}
+  .btn.muted-btn{{background:#eaeef2;border-color:#d0d7de;color:#24292f;}}
   .btn:disabled{{opacity:.5;cursor:not-allowed;}}
   .badge{{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600;background:#eaeef2;}}
   .badge.on{{background:#dafbe1;color:#116329;}}
@@ -878,11 +953,47 @@ def render_settings_page(
   .modal-scroll{{max-height:280px;overflow-y:auto;border:1px solid #eaeef2;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;background:#fbfcfd;}}
 </style>
 <script>
-function toggleIrDevField(mode) {{
-  const el = document.getElementById('ir-dev-name-wrap');
-  if (el) el.style.display = (mode === 'file') ? 'none' : 'block';
+function toggleIrBtnMode(cmd, mode) {{
+  const map = {{ existing: 'ir-existing-' + cmd, learn: 'ir-learn-' + cmd, manual: 'ir-manual-' + cmd }};
+  for (const [k, id] of Object.entries(map)) {{
+    const el = document.getElementById(id);
+    if (el) el.style.display = (k === mode) ? 'block' : 'none';
+  }}
 }}
-function filterHaByArea(areaName) {{
+function onProfileSelectChange(sel) {{
+  const m = JSON.parse(sel.getAttribute('data-profiles') || '{{}}');
+  const x = m[sel.value] || {{}};
+  document.getElementById('ctrl_profile_desc').textContent = x.desc || '';
+  document.getElementById('ctrl_profile_season').textContent = x.season || '—';
+  document.getElementById('ctrl_profile_created').textContent = x.created || '—';
+  const hasVal = Boolean(sel.value);
+  ['btn-prof-apply', 'btn-prof-rename', 'btn-prof-delete'].forEach(id => {{
+    const b = document.getElementById(id);
+    if (b) b.disabled = !hasVal;
+  }});
+  const ren = document.getElementById('inp-prof-rename');
+  if (ren && hasVal) ren.placeholder = x.name || 'Новое название';
+}}
+function onRemoteDeviceChanged() {{
+  const box = document.getElementById('pair-editor');
+  const remDevSel = document.getElementById('sel-remote-dev');
+  const remEntWrap = document.getElementById('wrap-remote-ent');
+  const remEntSel = document.getElementById('sel-remote-ent');
+  if (box && remDevSel && remEntWrap && remEntSel) {{
+    const cat = JSON.parse(box.getAttribute('data-ha-catalog') || '{{}}');
+    const rem = (cat.remotes || []).find(r => r.ha_device_id === remDevSel.value);
+    const ents = (rem && rem.remote_entities) ? rem.remote_entities : [];
+    remEntWrap.style.display = (ents.length > 1) ? 'flex' : 'none';
+    if (rem && rem.default_remote_entity) remEntSel.value = rem.default_remote_entity;
+  }}
+  applyRoomAndDeviceFilters();
+}}
+function applyRoomAndDeviceFilters() {{
+  const areaSel = document.getElementById('sel-room-area');
+  const areaName = areaSel ? areaSel.value : '';
+  const remDev = (document.getElementById('sel-remote-dev') || {{}}).value || '';
+  const sensDev = (document.getElementById('sel-sensor-dev') || {{}}).value || '';
+
   for (const id of ['sel-remote-dev', 'sel-sensor-dev']) {{
     const sel = document.getElementById(id);
     if (!sel) continue;
@@ -892,24 +1003,21 @@ function filterHaByArea(areaName) {{
       opt.hidden = Boolean(areaName && a !== areaName);
     }}
   }}
-}}
-function syncRemoteEntities(devId) {{
-  const box = document.getElementById('pair-editor');
-  if (!box) return;
-  const cat = JSON.parse(box.getAttribute('data-ha-catalog') || '{{}}');
-  const rem = (cat.remotes || []).find(r => r.ha_device_id === devId);
-  const entSel = document.getElementById('sel-remote-ent');
-  if (rem && entSel && rem.default_remote_entity) entSel.value = rem.default_remote_entity;
-}}
-function syncSensorEntities(devId) {{
-  const box = document.getElementById('pair-editor');
-  if (!box) return;
-  const cat = JSON.parse(box.getAttribute('data-ha-catalog') || '{{}}');
-  const sens = (cat.sensors || []).find(s => s.ha_device_id === devId);
-  const tSel = document.getElementById('sel-temp-ent');
-  const hSel = document.getElementById('sel-hum-ent');
-  if (sens && tSel && sens.default_temperature_sensor) tSel.value = sens.default_temperature_sensor;
-  if (sens && hSel) hSel.value = sens.default_humidity_sensor || '';
+
+  const activeDev = sensDev || remDev;
+  for (const id of ['sel-temp-ent', 'sel-hum-ent']) {{
+    const sel = document.getElementById(id);
+    if (!sel) continue;
+    for (const opt of sel.options) {{
+      if (!opt.value) {{ opt.hidden = false; continue; }}
+      const oArea = opt.getAttribute('data-area') || '';
+      const oDev = opt.getAttribute('data-dev') || '';
+      const areaOk = !areaName || oArea === areaName;
+      const devOk = !activeDev || oDev === activeDev;
+      opt.hidden = !(areaOk && devOk);
+      if (opt.hidden && opt.selected) sel.value = '';
+    }}
+  }}
 }}
 async function submitProfileRestore(form) {{
   const inp = document.getElementById('profile-restore-input');
@@ -918,10 +1026,12 @@ async function submitProfileRestore(form) {{
   form.submit();
   return false;
 }}
-async function loadIrPresetFile(inp) {{
+async function loadButtonPresetFile(inp) {{
   const form = inp.closest('form');
-  const sel = form.querySelector('.preset-select');
-  sel.innerHTML = '';
+  const pSel = form.querySelector('.btn-preset-sel');
+  const aSel = form.querySelector('.btn-alias-sel');
+  pSel.innerHTML = '';
+  aSel.innerHTML = '';
   if (!inp.files || inp.files.length === 0) return;
   try {{
     const data = JSON.parse(await inp.files[0].text());
@@ -931,18 +1041,40 @@ async function loadIrPresetFile(inp) {{
       const opt = document.createElement('option');
       opt.value = k;
       opt.textContent = (v && v.label) ? `${{v.label}} (${{k}})` : k;
-      sel.appendChild(opt);
+      pSel.appendChild(opt);
     }}
+    syncButtonPresetAliases(pSel);
   }} catch (e) {{ alert('Ошибка чтения JSON пресетов: ' + e); }}
 }}
-function preparePresetSubmit(form) {{
-  const sel = form.querySelector('.preset-select');
+function syncButtonPresetAliases(pSel) {{
+  const form = pSel.closest('form');
+  const aSel = form.querySelector('.btn-alias-sel');
+  aSel.innerHTML = '';
   const profs = form._irProfiles || {{}};
-  const picked = profs[sel.value];
-  if (!picked) {{ alert('Выберите профиль из загруженного файла.'); return false; }}
-  form.querySelector('input[name="preset_profile_json"]').value = JSON.stringify(picked);
+  const prof = profs[pSel.value] || {{}};
+  const cmds = prof.commands || {{}};
+  const defAlias = form.getAttribute('data-default-alias') || '';
+  for (const k of Object.keys(cmds)) {{
+    const opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = k;
+    if (k === defAlias) opt.selected = true;
+    aSel.appendChild(opt);
+  }}
+}}
+function prepareButtonPresetSubmit(form) {{
+  const pSel = form.querySelector('.btn-preset-sel');
+  const aSel = form.querySelector('.btn-alias-sel');
+  const profs = form._irProfiles || {{}};
+  const prof = profs[pSel.value];
+  const entry = prof && prof.commands ? prof.commands[aSel.value] : null;
+  if (!entry) {{ alert('Выберите файл, пресет и алиас команды.'); return false; }}
+  form.querySelector('input[name="custom_preset_cmd_json"]').value = JSON.stringify(entry);
   return true;
 }}
+document.addEventListener('DOMContentLoaded', () => {{
+  if (document.getElementById('pair-editor')) applyRoomAndDeviceFilters();
+}});
 </script>
 </head>
 <body>
@@ -952,10 +1084,10 @@ function preparePresetSubmit(form) {{
       <nav>{nav_html}</nav>
     </header>
     {flash_html}
-    {onboarding_modal}
+    {onboarding_modal_html}
     {body_html}
   </div>
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T0900Z-e4a7b2c1 | smart_ic_local_bridge/src/settings_ui.py | add rename and delete controls for current profile next to backup/restore
+# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/settings_ui.py | pair editor, 3-block IR detail view, and cloud-aligned profiles UI

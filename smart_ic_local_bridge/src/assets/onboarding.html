@@ -1,4 +1,4 @@
-<!-- FILE_BUILD: bld-20261221T0855Z-d3e4f5a6 | smart_ic_local_bridge/src/assets/onboarding.html -->
+<!-- FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/assets/onboarding.html -->
 <p><strong>Smart-IC Local Bridge</strong> — автономное локальное управление кондиционерами через ИК-пульты и датчики Home Assistant без облачных зависимостей.</p>
 
 <h4>Быстрый старт (3 шага)</h4>
@@ -17,11 +17,11 @@
 <h4>Короткие правила работы</h4>
 <ul>
   <li><strong>Один цикл — одно действие:</strong> автоматика пересчитывает состояние по расписанию (<code>cron_interval_sec</code>) и соблюдает защитное удержание компрессора (<code>min_hold_minutes</code>) и задержку старта (<code>startup_delay_minutes</code>).</li>
-  <li><strong>Предиктивное отключение и плато:</strong> при достоверном тренде температуры (OLS) или выходе на тепловое плато кондиционер выключается заранее, не дожидаясь перелёта уставки.</li>
+  <li><strong>Предиктивное отключение и плато:</strong> при достоверном тренде температуры (OLS) или выходе на тепловое плато кондиционер выключается заранее, не дожидаясь перелёта целевой температуры.</li>
   <li><strong>Аварийная отсечка (cut-off):</strong> при выходе температуры за порог <code>цель ± (гистерезис + overshoot_margin_c)</code> подаётся принудительная команда <code>OFF</code>.</li>
   <li><strong>Устойчивость к отвалу пульта:</strong> если сущность <code>remote.*</code> временно недоступна (<code>unavailable</code> / <code>unknown</code>), счётчик ошибок не портится, а отложенное выключение на границе окна выполняется сразу после возврата пульта в сеть.</li>
   <li><strong>Проверка перед запуском:</strong> используйте кнопку <em>Проверить настройки</em> в карточке пары, чтобы убедиться в доступности сущностей HA и корректности таймингов.</li>
 </ul>
 
 <p class="muted">Эту памятку можно открыть повторно в любой момент кнопкой <strong>«?»</strong> в правом верхнем углу.</p>
-<!-- BUILD_END: bld-20261221T0855Z-d3e4f5a6 | smart_ic_local_bridge/src/assets/onboarding.html | static onboarding rules HTML for modal scroller -->
+<!-- BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/assets/onboarding.html | static onboarding rules HTML for modal scroller -->

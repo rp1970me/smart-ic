@@ -1,4 +1,5 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/automation.py
+import json
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -209,8 +210,16 @@ def _resolve_device_ir_payload(dev: dict[str, Any], turn_on: bool, season_mode: 
         pronto = str(dev.get("ir_pronto_winter") or "").strip()
         b64 = str(dev.get("ir_b64_winter") or "").strip()
 
-    ir_mode = str(dev.get("ir_mode") or "learn").strip().lower()
-    if ir_mode == "existing":
+    cmd_modes = dev.get("ir_cmd_modes")
+    if not isinstance(cmd_modes, dict):
+        try:
+            cmd_modes = json.loads(dev.get("ir_cmd_modes_json") or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            cmd_modes = {}
+    btn_mode = str((cmd_modes or {}).get(cmd_name) or "").strip().lower()
+    if not btn_mode:
+        btn_mode = "manual" if (pronto or b64) else str(dev.get("ir_mode") or "existing").strip().lower()
+    if btn_mode in ("existing", "learn"):
         return ir_dev, cmd_name, "", ""
     return ir_dev, cmd_name, pronto, b64
 
@@ -969,4 +978,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/automation.py | FSM, OLS predictor, plateau/cutoff safety, and 15-min remote outage resilience
+# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/automation.py | per-button IR command resolution

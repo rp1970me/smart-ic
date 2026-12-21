@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -363,9 +363,10 @@ class DeviceGateway:
                 if item.get("ha_device_id") == remote_ha_device_id:
                     out["remote_entity"] = str(item.get("default_remote_entity") or "")
                     break
-        if sensor_ha_device_id:
+        sens_lookup_id = sensor_ha_device_id or remote_ha_device_id
+        if sens_lookup_id:
             for item in cat.get("climate_sensors", []):
-                if item.get("ha_device_id") == sensor_ha_device_id:
+                if item.get("ha_device_id") == sens_lookup_id:
                     if not out["temperature_sensor"]:
                         out["temperature_sensor"] = str(item.get("default_temperature_sensor") or "")
                     if not out["humidity_sensor"]:
@@ -454,4 +455,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/ha_client.py | Home Assistant REST/WS gateway, Pronto->b64 converter, and IR remote control
+# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/ha_client.py | HA REST/WebSocket gateway with auto-from-remote sensor resolution

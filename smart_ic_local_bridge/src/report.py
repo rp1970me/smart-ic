@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/report.py
 from datetime import datetime, timezone
 from typing import Any
 
@@ -46,7 +46,7 @@ def build_markdown_report(
             lines.extend(
                 [
                     f"### {dname} (`{did}`)",
-                    f"- Питание (assumed): **{'ВКЛ' if dev.get('assumed_is_on') else 'ВЫКЛ'}** | Режим: **{dev.get('season_mode')}** | Уставка: **{dev.get('target_temp_c')} °C**",
+                    f"- Питание (assumed): **{'ВКЛ' if dev.get('assumed_is_on') else 'ВЫКЛ'}** | Режим: **{dev.get('season_mode')}** | Целевая температура: **{dev.get('target_temp_c')} °C**",
                     f"- Температура: **{t_str}** | Влажность: **{h_str}** | FSM: `{ctrl.get('fsm_state') or 'IDLE_OFF'}` (`{ctrl.get('last_reason') or ''}`)",
                     f"- Окно: `{rule.get('window_start')}–{rule.get('window_end')}` | Авто: `{rule.get('auto_enabled')}` | Предиктор: `{rule.get('predictive_enabled')}` | Гистерезис: `{rule.get('hysteresis_c')} °C`",
                     "",
@@ -91,4 +91,4 @@ def build_markdown_report(
         lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/report.py | Markdown telemetry and event report builder
+# BUILD_END: bld-20261221T1015Z-f9a1b3c7 | smart_ic_local_bridge/src/report.py | markdown telemetry report
