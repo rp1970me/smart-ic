@@ -1,4 +1,0 @@
-# FILE_BUILD: bld-20261207T1410Z-6c3f8a21 | src/requirements.txt
-ydb
-tzdata
-# BUILD_END: bld-20261207T1410Z-6c3f8a21 | src/requirements.txt | add tzdata for ZoneInfo timezone support
