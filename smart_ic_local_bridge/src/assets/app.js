@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -111,7 +111,8 @@ function onPairRemoteSelectChange() {
     }
     const remHa = (cat.remotes || []).find(r => r.ha_device_id === (saved.ha_device_id || ''));
     const ents = (remHa && remHa.remote_entities) ? remHa.remote_entities : [];
-    if (remEntWrap) remEntWrap.style.display = (ents.length > 1) ? 'flex' : 'none';
+    const badEnt = Boolean(saved.remote_entity && !String(saved.remote_entity).startsWith('remote.'));
+    if (remEntWrap) remEntWrap.style.display = (ents.length > 1 || badEnt) ? 'flex' : 'none';
     if (remNameInp) { remNameInp.value = saved.remote_name || ''; remNameInp.dataset.manual = '1'; }
     document.getElementById('inp-orig-rem-alias').value = saved.remote_alias || '';
     document.getElementById('sel-remote-dev').value = saved.ha_device_id || '';
@@ -188,35 +189,55 @@ function onRemoteDeviceChanged() {
       const eid = rem.default_remote_entity || '';
       remAliasInp.value = eid ? eid.split('.').pop() : (rem.ha_device_id || '');
     }
-    const dot = document.getElementById('rem-status-dot');
-    const rStates = cat.remote_states || {};
-    const sStates = cat.sensor_states || {};
-    const haLoaded = Boolean(cat.ha_loaded);
-    if (dot) {
-      const eid = rem ? (rem.default_remote_entity || '') : '';
-      const teid = (document.getElementById('sel-temp-ent') || {}).value || '';
-      if (!eid || !teid) {
-        dot.className = 'rem-status-dot st-off';
-        dot.title = !eid ? 'Пульт не выбран' : 'Не выбран датчик температуры';
-      } else if (!haLoaded) {
-        dot.className = 'rem-status-dot st-warn';
-        dot.title = 'HA недоступен / статус неизвестен';
-      } else {
-        const rst = rStates[eid];
-        const tst = sStates[teid];
-        const remOk = eid.startsWith('infrared.') ? (rst !== undefined && rst !== 'unavailable') : (rst === 'on' || rst === 'off');
-        const sensOk = (tst !== undefined && tst !== 'unavailable' && tst !== 'unknown');
-        if (remOk && sensOk) {
-          dot.className = 'rem-status-dot st-on';
-          dot.title = 'Пульт (' + rst + ') и датчик (' + tst + ') доступны в HA';
-        } else {
-          dot.className = 'rem-status-dot st-warn';
-          dot.title = !remOk ? ('Статус пульта HA: ' + (rst || 'не найден')) : ('Статус датчика HA: ' + (tst || 'не найден'));
-        }
-      }
-    }
+    const eid = rem ? (rem.default_remote_entity || '') : '';
+    _updateRemoteDot(eid, cat);
   }
   applyRoomAndDeviceFilters();
+}
+function _updateRemoteDot(eid, cat) {
+  const dot = document.getElementById('rem-status-dot');
+  if (!dot) return;
+  const rStates = cat.remote_states || {};
+  const sStates = cat.sensor_states || {};
+  const haLoaded = Boolean(cat.ha_loaded);
+  const teid = (document.getElementById('sel-temp-ent') || {}).value || '';
+  if (!eid || !teid) {
+    dot.className = 'rem-status-dot st-off';
+    dot.title = !eid ? 'Пульт не выбран' : 'Не выбран датчик температуры';
+  } else if (!haLoaded) {
+    dot.className = 'rem-status-dot st-warn';
+    dot.title = 'HA недоступен / статус неизвестен';
+  } else if (!eid.startsWith('remote.')) {
+    dot.className = 'rem-status-dot st-warn';
+    dot.title = 'Сущность ' + eid + ' не поддерживается (нужна remote.*)';
+  } else {
+    const rst = rStates[eid];
+    const tst = sStates[teid];
+    const remOk = (rst === 'on' || rst === 'off');
+    const sensOk = (tst !== undefined && tst !== 'unavailable' && tst !== 'unknown');
+    if (remOk && sensOk) {
+      dot.className = 'rem-status-dot st-on';
+      dot.title = 'Пульт (' + rst + ') и датчик (' + tst + ') доступны в HA';
+    } else {
+      dot.className = 'rem-status-dot st-warn';
+      dot.title = !remOk ? ('Статус пульта HA: ' + (rst || 'не найден')) : ('Статус датчика HA: ' + (tst || 'не найден'));
+    }
+  }
+}
+function onRemoteEntityChanged() {
+  const box = document.getElementById('pair-editor');
+  const remEntSel = document.getElementById('sel-remote-ent');
+  const remDevSel = document.getElementById('sel-remote-dev');
+  const remAliasInp = document.getElementById('inp-remote-alias');
+  if (!remEntSel) return;
+  const eid = remEntSel.value || '';
+  if (remAliasInp) {
+    remAliasInp.value = eid ? eid.split('.').pop() : (remDevSel ? remDevSel.value : '');
+  }
+  if (box) {
+    const cat = JSON.parse(box.getAttribute('data-ha-catalog') || '{}');
+    _updateRemoteDot(eid, cat);
+  }
 }
 function applyRoomAndDeviceFilters() {
   const areaSel = document.getElementById('sel-room-area');
@@ -562,4 +583,4 @@ function confirmDeleteProfile() {
   }, 'Удалить');
   return false;
 }
-// BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/assets/app.js | use in-page appConfirmModal for profile/pair/restore confirmation
+// BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/assets/app.js | add onRemoteEntityChanged auto-alias and require remote.* for green dot

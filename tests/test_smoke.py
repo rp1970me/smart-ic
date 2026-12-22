@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1605Z-4c8e2a9b | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -626,12 +626,13 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("wrap wrap-narrow", r_prof["body"])
         self.assertIn(">Пульт Спальня — Спальня</option>", r_prof["body"])
 
-        # 2. 3-state remote dot (infrared unknown -> on, unavailable -> warn, missing field -> off)
+        # 2. 3-state remote dot (remote.* on -> on, infrared.* -> warn, unavailable -> warn, missing field -> off)
         r_states = {"infrared.bed_ir": "unknown", "remote.bed_ir": "on"}
         s_states = {"sensor.bed_t": "20.1"}
-        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "sensor.bed_t", r_states, s_states, True)[0], "on")
-        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "sensor.bed_t", {"infrared.bed_ir": "unavailable"}, s_states, True)[0], "warn")
-        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "", r_states, s_states, True)[0], "off")
+        self.assertEqual(_compute_remote_dot_status("remote.bed_ir", "sensor.bed_t", r_states, s_states, True)[0], "on")
+        self.assertEqual(_compute_remote_dot_status("infrared.bed_ir", "sensor.bed_t", r_states, s_states, True)[0], "warn")
+        self.assertEqual(_compute_remote_dot_status("remote.bed_ir", "sensor.bed_t", {"remote.bed_ir": "unavailable"}, s_states, True)[0], "warn")
+        self.assertEqual(_compute_remote_dot_status("remote.bed_ir", "", r_states, s_states, True)[0], "off")
         self.assertEqual(_compute_remote_dot_status("", "", r_states, s_states, True, is_new=True)[0], "off")
 
         # 3. 3-state AC dot (all ready -> on, missing manual -> off, invalid manual -> warn)
@@ -660,6 +661,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             ],
         })
         self.assertEqual(cat["ir_remotes"][0]["default_remote_entity"], "remote.bed_ir")
+        self.assertEqual(cat["ir_remotes"][0]["remote_entities"], ["remote.bed_ir"])
+        self.assertNotIn("infrared.bed_ir", cat["remote_states"])
         self.assertEqual(cat["sensor_states"].get("sensor.bed_t"), "20.1")
 
         # 5. Pair editor renders ac-status-dot
@@ -1325,6 +1328,65 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Таргет: 19.5°C", profs_after[0]["description"])
 
 
+
+    def test_v229_remote_only_filter_strict_validation_and_auto_alias(self) -> None:
+        from validator import validate_remote_object
+
+        # 1) validate_remote_object fails on infrared.* and on missing/unavailable remote in HA
+        v_inf = validate_remote_object(self.gw, {
+            "remote_alias": "infrared.bed_ir",
+            "remote_entity": "infrared.bed_ir",
+            "temperature_sensor": "sensor.bed_t",
+        })
+        self.assertFalse(v_inf["ok"])
+        self.assertTrue(any("remote.*" in e for e in v_inf["errors"]))
+
+        v_missing = validate_remote_object(self.gw, {
+            "remote_alias": "missing_ir",
+            "remote_entity": "remote.not_in_ha",
+            "temperature_sensor": "sensor.bed_t",
+        })
+        self.assertFalse(v_missing["ok"])
+        self.assertTrue(any("не найден" in e for e in v_missing["errors"]))
+
+        # 2) Legacy infrared.* remote is shown in #sel-remote-ent with warning and #wrap-remote-ent visible
+        self.store.upsert_remote({
+            "remote_alias": "infrared.bed_smartir",
+            "remote_name": "Пульт Спальня",
+            "ha_device_id": "ha_bed_1",
+            "remote_entity": "infrared.bed_smartir",
+            "temperature_sensor": "sensor.bed_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "AC_Bed2", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "AC_Bed2",
+            "device_name": "Спальня",
+            "remote_alias": "infrared.bed_smartir",
+            "ac_alias": "AC_Bed2",
+        })
+        r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Bed2"})
+        self.assertEqual(r_edit["statusCode"], 200)
+        self.assertIn("не поддерживается — выберите remote.*", r_edit["body"])
+        self.assertIn('id="wrap-remote-ent" style="display:flex;"', r_edit["body"])
+        self.assertIn('onchange="onRemoteEntityChanged();"', r_edit["body"])
+
+        # 3) Switching from infrared.* to remote.* auto-updates readonly remote_alias and rebinds pair
+        r_save = self._post_follow(
+            "action=save_pair&orig_device_id=AC_Bed2&device_id=AC_Bed2"
+            "&selected_remote_alias=infrared.bed_smartir&orig_remote_alias=infrared.bed_smartir"
+            "&remote_ha_device_id=ha_bed_1&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F"
+            "&remote_alias=infrared.bed_smartir&remote_entity=remote.bed_smartir"
+            "&temperature_sensor=sensor.bed_t&humidity_sensor="
+            "&selected_ac_alias=AC_Bed2&orig_ac_alias=AC_Bed2&device_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F&ir_device_name=AC_Bed2&ir_vendor=LG",
+            query_params={"tab": "settings"},
+        )
+        self.assertEqual(r_save["statusCode"], 200)
+        self.assertIsNone(self.store.get_remote("infrared.bed_smartir"))
+        new_rem = self.store.get_remote("bed_smartir")
+        self.assertIsNotNone(new_rem)
+        self.assertEqual(new_rem["remote_entity"], "remote.bed_smartir")
+        self.assertEqual((self.store.get_device_state("AC_Bed2") or {}).get("remote_alias"), "bed_smartir")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1605Z-4c8e2a9b | tests/test_smoke.py | add tests for save_pair remote_entity update, IR preset single-select/bulk apply, and update_profile
+# BUILD_END: bld-20261222T1620Z-7a3c5e1f | tests/test_smoke.py | add tests for remote.* filter, strict validation, and auto remote_alias

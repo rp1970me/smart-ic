@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -369,10 +369,39 @@ def _init_pair_edit_ctx(ctx: _PostCtx) -> str:
     return orig_did
 
 
+
+def _resolve_auto_remote_alias(
+    store: StateStore,
+    orig_ra: str,
+    candidate_ra: str,
+    new_rem_eid: str,
+    existing: dict[str, Any] | None,
+) -> str:
+    reid = str(new_rem_eid or "").strip()
+    auto_from_ent = reid.split(".", 1)[-1] if reid else ""
+    if not existing:
+        return candidate_ra or auto_from_ent
+    old_reid = str(existing.get("remote_entity") or "").strip()
+    old_auto = old_reid.split(".", 1)[-1] if old_reid else ""
+    if auto_from_ent and (
+        not candidate_ra
+        or orig_ra.startswith("infrared.")
+        or (candidate_ra == orig_ra and orig_ra == old_auto and reid != old_reid)
+    ):
+        if auto_from_ent == orig_ra or store.get_remote(auto_from_ent) is None:
+            return auto_from_ent
+    return candidate_ra or orig_ra
+
+
 def _post_save_remote(ctx: _PostCtx) -> None:
     _init_pair_edit_ctx(ctx)
     rdata = _extract_remote_payload(ctx.form, ctx.gateway)
     orig_ra = str(ctx.form.get("orig_remote_alias") or "").strip()
+    existing_rem = ctx.store.get_remote(orig_ra) if orig_ra else None
+    if existing_rem:
+        rdata["remote_alias"] = _resolve_auto_remote_alias(
+            ctx.store, orig_ra, rdata["remote_alias"], rdata["remote_entity"], existing_rem
+        )
     ctx.open_remote_box = True
     if not rdata["remote_alias"]:
         ctx.msg = "Выберите ИК-пульт HA, чтобы определить алиас пульта."
@@ -474,6 +503,10 @@ def _ensure_remote_for_pair(ctx: _PostCtx) -> str:
                 "humidity_sensor": rdata["humidity_sensor"] if "humidity_sensor" in ctx.form else str(existing.get("humidity_sensor") or ""),
             }
             orig_ra = str(ctx.form.get("orig_remote_alias") or ra).strip()
+            target_ra = _resolve_auto_remote_alias(
+                ctx.store, ra, rdata["remote_alias"], merged["remote_entity"], existing
+            )
+            merged["remote_alias"] = target_ra
             try:
                 ra = ctx.store.upsert_remote(merged, old_alias=orig_ra if orig_ra == ra else ra)
                 ctx.selected_remote_alias = ra
@@ -1091,4 +1124,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/web_ui.py | save_pair updates remote/ac fields, save_ir_button preset fallback, apply_ir_preset_all, and update_profile
+# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/web_ui.py | auto-update readonly remote_alias when switching remote_entity

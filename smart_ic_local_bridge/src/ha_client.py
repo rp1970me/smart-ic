@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -309,7 +309,7 @@ class DeviceGateway:
                 st_obj = states.get(eid) or {}
                 attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
                 dclass = str(attrs.get("device_class") or e.get("original_device_class") or "").strip().lower()
-                if domain in ("remote", "infrared"):
+                if domain == "remote":
                     remotes.append(eid)
                 elif domain == "sensor":
                     if dclass == "temperature" or eid.endswith("_temperature"):
@@ -346,7 +346,7 @@ class DeviceGateway:
         remote_states = {
             eid: str((st_obj or {}).get("state") or "unknown").strip().lower()
             for eid, st_obj in states.items()
-            if eid.startswith(("remote.", "infrared."))
+            if eid.startswith("remote.")
         }
         sensor_states = {
             eid: str((st_obj or {}).get("state") or "unknown").strip().lower()
@@ -474,4 +474,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/ha_client.py | prioritize remote.* over infrared.* and expose sensor_states
+# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/ha_client.py | filter remote.* entities only in list_available_devices

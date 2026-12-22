@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -808,10 +808,9 @@ def _compute_remote_dot_status(
     rst = remote_states_map.get(reid)
     if rst is None:
         return "warn", f"Сущность пульта {reid} не найдена в HA"
-    if reid.startswith("infrared."):
-        rem_ok = rst != "unavailable"
-    else:
-        rem_ok = rst in ("on", "off")
+    if not reid.startswith("remote."):
+        return "warn", f"Сущность {reid} не поддерживается (нужна remote.*)"
+    rem_ok = rst in ("on", "off")
     if not rem_ok:
         return "warn", f"Статус пульта HA ({reid}): {rst}"
     tst = sensor_states_map.get(teid)
@@ -967,8 +966,10 @@ def _render_pair_form(
             rem_ent_parts.append(
                 f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" {"selected" if e == cur_rem_eid else ""}>{html.escape(e)}</option>'
             )
+    cur_rem_unsupported = bool(cur_rem_eid and not cur_rem_eid.startswith("remote."))
     if cur_rem_eid and cur_rem_eid not in seen_rem:
-        rem_ent_parts.append(f'<option value="{html.escape(cur_rem_eid, quote=True)}" selected>{html.escape(cur_rem_eid)}</option>')
+        rem_lbl = f"{cur_rem_eid} (не поддерживается — выберите remote.*)" if cur_rem_unsupported else cur_rem_eid
+        rem_ent_parts.append(f'<option value="{html.escape(cur_rem_eid, quote=True)}" selected>{html.escape(rem_lbl)}</option>')
 
     temp_ent_parts = ['<option value="">Авто / пульт</option>']
     hum_ent_parts = ['<option value="">Авто / пульт</option>']
@@ -1096,8 +1097,8 @@ def _render_pair_form(
             <label>Алиас пульта:
               <input type="text" name="remote_alias" id="inp-remote-alias" value="{html.escape(cur_rem_alias_val)}" placeholder="smartir_bedroom" readonly style="background:#eaeef2;color:#57606a;">
             </label>
-            <label id="wrap-remote-ent" style="{'display:flex;' if cur_rem_multi else 'display:none;'}">Сущность пульта:
-              <select name="remote_entity" id="sel-remote-ent">{"".join(rem_ent_parts)}</select>
+            <label id="wrap-remote-ent" style="{'display:flex;' if (cur_rem_multi or cur_rem_unsupported) else 'display:none;'}">Сущность пульта:
+              <select name="remote_entity" id="sel-remote-ent" onchange="onRemoteEntityChanged();">{"".join(rem_ent_parts)}</select>
             </label>
             <label>Датчик климата:
               <select name="sensor_ha_device_id" id="sel-sensor-dev" onchange="applyRoomAndDeviceFilters();">{sens_opts}</select>
@@ -1563,4 +1564,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/settings_ui.py | single selected IR preset option, bulk apply preset form, and update_profile button
+# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/settings_ui.py | require remote.* for green dot and bind onRemoteEntityChanged

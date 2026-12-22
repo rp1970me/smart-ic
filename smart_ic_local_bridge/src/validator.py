@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/validator.py
+# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/validator.py
 import json
 import math
 from typing import Any
@@ -36,6 +36,10 @@ def validate_room_settings(
     hum_eid = str(em.get("humidity_sensor") or "").strip()
     if not rem_eid:
         errors.append("Не привязана сущность ИК-пульта (remote.*).")
+    elif not rem_eid.startswith("remote."):
+        errors.append(f"Сущность пульта «{rem_eid}» не поддерживается: выберите remote.*.")
+    elif not rem_eid.startswith("remote."):
+        errors.append(f"Сущность пульта «{rem_eid}» не поддерживается: выберите remote.*.")
     if not temp_eid:
         errors.append("Не привязан датчик температуры (sensor.*_temperature).")
 
@@ -48,12 +52,13 @@ def validate_room_settings(
             if not eid:
                 continue
             st = gateway.get_state(eid)
+            is_rem = label == "ИК-пульт"
             if not isinstance(st, dict):
-                warnings.append(f"{label} ({eid}) не найден в Home Assistant.")
+                (errors if is_rem else warnings).append(f"{label} ({eid}) не найден в Home Assistant.")
             else:
                 state_val = str(st.get("state") or "").strip()
                 if state_val.lower() in ("", "unavailable", "unknown"):
-                    warnings.append(f"{label} ({eid}) сейчас в статусе '{state_val or 'empty'}'.")
+                    (errors if is_rem else warnings).append(f"{label} ({eid}) сейчас в статусе '{state_val or 'empty'}'.")
                 else:
                     info.append(f"{label} ({eid}) доступен ({state_val}{unit}).")
 
@@ -167,6 +172,8 @@ def validate_remote_object(
         errors.append("Не указан алиас пульта.")
     if not rem_eid:
         errors.append("Не привязана сущность ИК-пульта (remote.*).")
+    elif not rem_eid.startswith("remote."):
+        errors.append(f"Сущность пульта «{rem_eid}» не поддерживается: выберите remote.*.")
     if not temp_eid:
         errors.append("Не привязан датчик температуры (sensor.*_temperature).")
 
@@ -179,12 +186,13 @@ def validate_remote_object(
             if not eid:
                 continue
             st = gateway.get_state(eid)
+            is_rem = label == "ИК-пульт"
             if not isinstance(st, dict):
-                warnings.append(f"{label} ({eid}) не найден в Home Assistant.")
+                (errors if is_rem else warnings).append(f"{label} ({eid}) не найден в Home Assistant.")
             else:
                 state_val = str(st.get("state") or "").strip()
                 if state_val.lower() in ("", "unavailable", "unknown"):
-                    warnings.append(f"{label} ({eid}) сейчас в статусе '{state_val or 'empty'}'.")
+                    (errors if is_rem else warnings).append(f"{label} ({eid}) сейчас в статусе '{state_val or 'empty'}'.")
                 else:
                     info.append(f"{label} ({eid}) доступен ({state_val}{unit}).")
 
@@ -195,4 +203,4 @@ def validate_remote_object(
         "warnings": warnings,
         "info": info,
     }
-# BUILD_END: bld-20261221T1150Z-c7d9e2b4 | smart_ic_local_bridge/src/validator.py | remote object validation with humidity readout
+# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/validator.py | require remote.* domain and available HA state in remote/room validators
