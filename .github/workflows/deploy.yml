@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1100Z-6e2b8f4a | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261222T1530Z-6d9a2c4e | .github/workflows/deploy.yml
 name: Local CI Gate (smart-ic)
 
 on:
@@ -215,4 +215,14 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261222T1100Z-6e2b8f4a | .github/workflows/deploy.yml | add FILE_BUILD monotonic timestamp check in Local CI Gate
+
+      - name: Install Playwright & run UI E2E
+        env:
+          PYTHONPATH: smart_ic_local_bridge/src
+          DEBUG: 'false'
+          TZ_NAME: 'Europe/Podgorica'
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install chromium --with-deps
+          python3 tests/ui_e2e.py
+# BUILD_END: bld-20261222T1530Z-6d9a2c4e | .github/workflows/deploy.yml | add Playwright UI E2E check

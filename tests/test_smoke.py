@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1500Z-3a7c9e4d | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1530Z-6d9a2c4e | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1166,6 +1166,81 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_css["headers"].get("Cache-Control"), "no-cache")
 
 
+
+    def test_v226_html_js_cross_check_and_ui_contract(self) -> None:
+        import re as _re
+
+        self.store.upsert_remote(
+            {
+                "remote_alias": "rem_c",
+                "remote_name": "Пульт Контракт",
+                "remote_entity": "remote.c1",
+                "temperature_sensor": "sensor.t1",
+            }
+        )
+        self.store.upsert_air_conditioner({"ac_alias": "ac_c", "ac_name": "Конд Контракт", "ir_vendor": "LG"})
+        self.store.upsert_device(
+            {
+                "device_id": "dev_c",
+                "device_name": "Гостиная",
+                "remote_alias": "rem_c",
+                "ac_alias": "ac_c",
+                "season_mode": "winter",
+                "target_temp_c": 20.0,
+            }
+        )
+        self.store.upsert_room_profile("p_c", "Профиль Контракт", {"target_temp_c": 20.0, "description": "desc"})
+        self.store.upsert_regulation_rule({**default_ic_regulation_rule("dev_c", "Гостиная"), "profile_id": "p_c"})
+
+        pages: dict[str, str] = {}
+        for tab in ("control", "history", "profiles", "settings"):
+            pages[tab] = dispatch_http_request(
+                self.store, self.gw, "GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
+            )["body"]
+        pages["pair"] = dispatch_http_request(
+            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "dev_c"}
+        )["body"]
+        pages["ir"] = dispatch_http_request(
+            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_c", "pair_id": "dev_c"}
+        )["body"]
+
+        src_dir = Path(__file__).resolve().parents[1] / "smart_ic_local_bridge" / "src"
+        js_txt = (src_dir / "assets" / "app.js").read_text(encoding="utf-8")
+        js_funcs = set(_re.findall(r"(?m)^(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", js_txt))
+
+        all_html = "\n".join(pages.values())
+        dom_methods = {"if", "return", "function", "document", "getElementById", "Boolean", "String", "submit", "click", "focus", "select"}
+        called_funcs: set[str] = set()
+        for attr in ("onclick", "onchange", "onsubmit"):
+            for m in _re.finditer(rf'{attr}="([^"]*)"', all_html):
+                for fm in _re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", m.group(1)):
+                    fn = fm.group(1)
+                    if fn not in dom_methods:
+                        called_funcs.add(fn)
+        self.assertEqual(sorted(called_funcs - js_funcs), [], f"Missing JS handlers: {sorted(called_funcs - js_funcs)}")
+
+        html_ids = set(_re.findall(r'id="([^"]+)"', all_html))
+        js_ids = set(_re.findall(r"document\.getElementById\('([^']+)'\)", js_txt))
+        self.assertEqual(sorted(js_ids - html_ids), [], f"JS getElementById targets missing in HTML: {sorted(js_ids - html_ids)}")
+
+        # Structural UI contract across tabs
+        self.assertIn('id="appConfirmModal"', pages["profiles"])
+        self.assertIn('id="prof-manage-form"', pages["profiles"])
+        self.assertIn('id="params-form"', pages["profiles"])
+        for btn_id in ("btn-prof-apply", "btn-prof-rename", "btn-prof-delete", "btn-prof-edit-desc"):
+            self.assertIn(f'id="{btn_id}"', pages["profiles"])
+        self.assertIn('onclick="confirmDeleteProfile();"', pages["profiles"])
+        self.assertIn('id="pair-form"', pages["pair"])
+        self.assertIn('id="btn-ac-detail"', pages["pair"])
+        self.assertIn('id="irDirtyModal"', pages["ir"])
+
+        # No native confirm()/prompt() in settings_ui.py or outside fallback in app.js
+        settings_py = (src_dir / "settings_ui.py").read_text(encoding="utf-8")
+        self.assertIsNone(_re.search(r"(?m)^[^#\n]*\bconfirm\s*\(", settings_py))
+        self.assertIsNone(_re.search(r"(?m)^[^#\n]*\bprompt\s*\(", settings_py))
+        self.assertLessEqual(js_txt.count("confirm("), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1500Z-3a7c9e4d | tests/test_smoke.py | test asset version fallback and no-cache headers for app.js/app.css
+# BUILD_END: bld-20261222T1530Z-6d9a2c4e | tests/test_smoke.py | add HTML-JS cross-check and UI structural contract tests
