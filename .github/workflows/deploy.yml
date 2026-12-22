@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261222T1050Z-4d7e2a9c | .github/workflows/deploy.yml
 name: Local CI Gate (smart-ic)
 
 on:
@@ -26,6 +26,9 @@ jobs:
 
       - name: Validate Python syntax
         run: python3 -m py_compile smart_ic_local_bridge/src/*.py tests/*.py
+
+      - name: Validate JS syntax
+        run: node --check smart_ic_local_bridge/src/assets/app.js
 
       - name: Check undefined names and unused imports
         run: |
@@ -166,4 +169,4 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | .github/workflows/deploy.yml | CI gate for smart_ic_local_bridge custom add-on repository
+# BUILD_END: bld-20261222T1050Z-4d7e2a9c | .github/workflows/deploy.yml | add node --check validation for assets/app.js in CI gate

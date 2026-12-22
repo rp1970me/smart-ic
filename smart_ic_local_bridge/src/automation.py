@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261222T1050Z-4d7e2a9c | smart_ic_local_bridge/src/automation.py
 import json
 import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -273,6 +274,32 @@ def _parse_ic_control_params(
     }
 
 
+@dataclass
+class _ControlRun:
+    store: StateStore
+    gateway: DeviceGateway
+    ctx: dict[str, Any]
+    before: dict[str, Any]
+    after: dict[str, Any]
+    had_existing_ctrl: bool
+    now_utc: datetime
+    in_window: bool
+    now_local: datetime | None
+    remote_available: bool
+    states_by_id: dict[str, dict[str, Any]] | None
+    low_thr: float = 0.0
+    high_thr: float = 0.0
+    phase_elapsed_min: float | None = None
+    slope_c_h: float | None = None
+    r2_val: float | None = None
+    n_pts: int = 0
+    t_pred: float | None = None
+
+    def commit_if_needed(self) -> None:
+        if (not self.had_existing_ctrl) or _ctrl_changed(self.before, self.after):
+            self.store.upsert_control_state(self.ctx["dev_id"], self.after)
+
+
 def _commit_ctrl_if_needed(
     store: StateStore,
     dev_id: str,
@@ -285,13 +312,7 @@ def _commit_ctrl_if_needed(
 
 
 def _send_ic_command_and_commit(
-    store: StateStore,
-    gateway: DeviceGateway,
-    ctx: dict[str, Any],
-    before: dict[str, Any],
-    after: dict[str, Any],
-    had_existing_ctrl: bool,
-    now_utc: datetime,
+    run: _ControlRun,
     *,
     turn_on: bool,
     fsm_state: str,
@@ -300,20 +321,22 @@ def _send_ic_command_and_commit(
     hold_minutes_override: int | None = None,
     retry_count_override: int | None = None,
     preserve_mismatch: bool = False,
-    states_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    ctx = run.ctx
+    after = run.after
+    now_utc = run.now_utc
     dev_id = ctx["dev_id"]
     ir_dev, cmd_name, pronto, b64 = _resolve_device_ir_payload(ctx["dev"], turn_on, ctx["season_mode"])
-    ir_res = gateway.send_ir_command(
+    ir_res = run.gateway.send_ir_command(
         ctx["remote_entity"],
         ir_dev,
         cmd_name,
         pronto_hex=pronto,
         b64_code=b64,
-        states_by_id=states_by_id,
+        states_by_id=run.states_by_id,
     )
     if bool(ir_res.get("ok")):
-        store.update_device_power(dev_id, assumed_is_on=turn_on, mark_command=True)
+        run.store.update_device_power(dev_id, assumed_is_on=turn_on, mark_command=True)
         after["fsm_state"] = fsm_state
         after["last_reason"] = reason
         after["pending_window_off"] = False
@@ -338,7 +361,7 @@ def _send_ic_command_and_commit(
             after["hold_started_at"] = None
             after["hold_start_temp_c"] = None
             after["window_reset_at"] = None
-        store.upsert_control_state(dev_id, after)
+        run.store.upsert_control_state(dev_id, after)
         return {
             "action": "on" if turn_on else "off",
             "ok": True,
@@ -367,7 +390,7 @@ def _send_ic_command_and_commit(
             },
             level="warn",
         )
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+        run.commit_if_needed()
         return {
             "action": "deferred",
             "ok": False,
@@ -399,7 +422,7 @@ def _send_ic_command_and_commit(
         },
         level="warn",
     )
-    _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+    run.commit_if_needed()
     return {
         "action": "error",
         "ok": False,
@@ -410,19 +433,8 @@ def _send_ic_command_and_commit(
     }
 
 
-def _evaluate_priority_gates(
-    store: StateStore,
-    gateway: DeviceGateway,
-    ctx: dict[str, Any],
-    before: dict[str, Any],
-    after: dict[str, Any],
-    had_existing_ctrl: bool,
-    now_utc: datetime,
-    in_window: bool,
-    now_local: datetime | None,
-    remote_available: bool,
-    states_by_id: dict[str, dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
+    ctx, before, after = run.ctx, run.before, run.after
     dev_id = ctx["dev_id"]
     assumed_is_on = ctx["assumed_is_on"]
     t_eff = ctx["t_eff"]
@@ -430,34 +442,37 @@ def _evaluate_priority_gates(
     if ctx["vacation_mode"]:
         if assumed_is_on or after.get("pending_window_off"):
             return _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-                turn_on=False, fsm_state="VACATION", reason="vacation_forced_off",
-                start_hold=False, states_by_id=states_by_id,
+                run, turn_on=False, fsm_state="VACATION", reason="vacation_forced_off", start_hold=False,
             )
-        after.update({"fsm_state": "VACATION", "hold_until": None, "hold_started_at": None, "hold_start_temp_c": None, "window_reset_at": None, "last_reason": "vacation_active"})
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+        after.update({
+            "fsm_state": "VACATION", "hold_until": None, "hold_started_at": None,
+            "hold_start_temp_c": None, "window_reset_at": None, "last_reason": "vacation_active",
+        })
+        run.commit_if_needed()
         return {"action": "none", "ok": True, "assumed_is_on": False, "fsm_state": "VACATION", "reason": "vacation_active", "t_eff": t_eff}
 
-    if not in_window:
-        eff_local = now_local if now_local is not None else now_utc.astimezone(store.get_active_tz())
+    if not run.in_window:
+        eff_local = run.now_local if run.now_local is not None else run.now_utc.astimezone(run.store.get_active_tz())
         in_close_grace = _in_window_close_grace(eff_local, str(ctx["eff_rule"].get("window_end") or ""), ctx["min_hold_min"])
         should_close_off = assumed_is_on or bool(before.get("command_mismatch")) or bool(after.get("pending_window_off"))
         need_off_now = ctx["auto_enabled"] and should_close_off and (
             (before["fsm_state"] != "OUT_OF_WINDOW" and in_close_grace) or bool(after.get("pending_window_off"))
         )
         if need_off_now:
-            if not remote_available:
+            if not run.remote_available:
                 after["pending_window_off"] = True
                 after["fsm_state"] = "OUT_OF_WINDOW"
                 after["last_reason"] = "out_of_window_pending_off"
                 if not after.get("remote_unavailable_since"):
-                    after["remote_unavailable_since"] = _to_iso_or_none(now_utc)
-                _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
-                return {"action": "deferred", "ok": False, "unavailable": True, "assumed_is_on": assumed_is_on, "fsm_state": "OUT_OF_WINDOW", "reason": "out_of_window_pending_off", "t_eff": t_eff}
+                    after["remote_unavailable_since"] = _to_iso_or_none(run.now_utc)
+                run.commit_if_needed()
+                return {
+                    "action": "deferred", "ok": False, "unavailable": True,
+                    "assumed_is_on": assumed_is_on, "fsm_state": "OUT_OF_WINDOW",
+                    "reason": "out_of_window_pending_off", "t_eff": t_eff,
+                }
             res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-                turn_on=False, fsm_state="OUT_OF_WINDOW", reason="out_of_window_forced_off",
-                start_hold=False, states_by_id=states_by_id,
+                run, turn_on=False, fsm_state="OUT_OF_WINDOW", reason="out_of_window_forced_off", start_hold=False,
             )
             append_log(
                 "ic_out_of_window_forced_off",
@@ -480,42 +495,32 @@ def _evaluate_priority_gates(
             "window_reset_at": None,
             "last_reason": "out_of_window_passive" if assumed_is_on else "out_of_window",
         })
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+        run.commit_if_needed()
         return {"action": "none", "ok": True, "assumed_is_on": assumed_is_on, "fsm_state": "OUT_OF_WINDOW", "reason": after["last_reason"], "t_eff": t_eff}
 
     if not ctx["auto_enabled"]:
         after["fsm_state"] = "ACTIVE_ON" if assumed_is_on else "IDLE_OFF"
         after["last_reason"] = "auto_disabled"
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+        run.commit_if_needed()
         return {"action": "none", "ok": True, "assumed_is_on": assumed_is_on, "fsm_state": after["fsm_state"], "reason": "auto_disabled", "t_eff": t_eff}
 
     return None
 
 
-def _verify_reaction(
-    store: StateStore,
-    gateway: DeviceGateway,
-    ctx: dict[str, Any],
-    before: dict[str, Any],
-    after: dict[str, Any],
-    had_existing_ctrl: bool,
-    now_utc: datetime,
-    hold_active: bool,
-    remote_available: bool,
-    states_by_id: dict[str, dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+def _verify_reaction(run: _ControlRun, hold_active: bool) -> dict[str, Any] | None:
+    ctx, before, after = run.ctx, run.before, run.after
     dev_id, dev_name = ctx["dev_id"], ctx["dev_name"]
     assumed_is_on = ctx["assumed_is_on"]
     max_retry = ctx["max_retry"]
     t_eff = ctx["t_eff"]
 
-    if not remote_available:
+    if not run.remote_available:
         if not after.get("remote_unavailable_since"):
-            after["remote_unavailable_since"] = _to_iso_or_none(now_utc)
+            after["remote_unavailable_since"] = _to_iso_or_none(run.now_utc)
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
         after["last_reason"] = "remote_unavailable"
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+        run.commit_if_needed()
         return {"action": "none", "ok": True, "unavailable": True, "assumed_is_on": assumed_is_on, "fsm_state": after["fsm_state"], "reason": "remote_unavailable", "t_eff": t_eff}
 
     if after.get("remote_unavailable_since"):
@@ -558,112 +563,100 @@ def _verify_reaction(
             base_hold = (ctx["min_hold_min"] + ctx["startup_delay_min"]) if assumed_is_on else ctx["min_hold_min"]
             backoff_min = _compute_retry_backoff_minutes(next_retry, base_minutes=base_hold, max_minutes=60)
             res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
+                run,
                 turn_on=assumed_is_on, fsm_state=target_fsm, reason=reason,
                 start_hold=True, hold_minutes_override=backoff_min, retry_count_override=next_retry,
-                preserve_mismatch=True, states_by_id=states_by_id,
+                preserve_mismatch=True,
             )
-            append_log("ic_command_retry", {"device_id": dev_id, "device_name": dev_name, "season_mode": ctx["season_mode"], "assumed_is_on": assumed_is_on, "t_eff": t_eff, "retry_count": next_retry, "max_retry_count": max_retry, "reason": mismatch_reason_val, "ok": res.get("ok")}, level="warn")
+            append_log(
+                "ic_command_retry",
+                {
+                    "device_id": dev_id, "device_name": dev_name, "season_mode": ctx["season_mode"],
+                    "assumed_is_on": assumed_is_on, "t_eff": t_eff, "retry_count": next_retry,
+                    "max_retry_count": max_retry, "reason": mismatch_reason_val, "ok": res.get("ok"),
+                },
+                level="warn",
+            )
             res["retry"] = True
             return res
 
     return None
 
 
-def _compute_ols_metrics(
-    store: StateStore,
-    ctx: dict[str, Any],
-    after: dict[str, Any],
-    now_utc: datetime,
-    low_thr: float,
-    high_thr: float,
-) -> tuple[float | None, float | None, int, float | None]:
+def _compute_ols_metrics(run: _ControlRun) -> tuple[float | None, float | None, int, float | None]:
+    ctx = run.ctx
     t_eff = ctx["t_eff"]
     season_mode = ctx["season_mode"]
-    need_unconfirmed = (not ctx["assumed_is_on"]) and ((t_eff <= low_thr) if season_mode == "summer" else (t_eff >= high_thr))
+    need_unconfirmed = (not ctx["assumed_is_on"]) and ((t_eff <= run.low_thr) if season_mode == "summer" else (t_eff >= run.high_thr))
     if not (ctx["predictive_enabled"] or (ctx["assumed_is_on"] and ctx["plateau_check_min"] > 0) or need_unconfirmed):
         return None, None, 0, None
-    pts = store.load_recent_temp_points(
+    pts = run.store.load_recent_temp_points(
         ctx["dev_id"], ctx["ols_window_min"],
-        min_ts=after.get("window_reset_at"), now_utc=now_utc,
+        min_ts=run.after.get("window_reset_at"), now_utc=run.now_utc,
     )
-    if not pts or (now_utc - pts[-1][0]).total_seconds() >= 5.0:
-        pts.append((now_utc, t_eff))
+    if not pts or (run.now_utc - pts[-1][0]).total_seconds() >= 5.0:
+        pts.append((run.now_utc, t_eff))
     smoothed_pts = _smooth_temp_points(pts, ctx["smooth_points"])
     slope_c_h, r2_val, n_pts = _compute_ols_trend(smoothed_pts, min_points=ctx["min_points"])
     t_pred: float | None = None
     if slope_c_h is not None and math.isfinite(slope_c_h):
         t_pred = round(t_eff + slope_c_h * (ctx["look_ahead_min"] / 60.0), 2)
-        after["last_slope_c_h"] = round(slope_c_h, 4)
-        after["last_r2"] = round(r2_val, 4) if r2_val is not None else None
-        after["last_predicted_temp_c"] = t_pred
+        run.after["last_slope_c_h"] = round(slope_c_h, 4)
+        run.after["last_r2"] = round(r2_val, 4) if r2_val is not None else None
+        run.after["last_predicted_temp_c"] = t_pred
     return slope_c_h, r2_val, n_pts, t_pred
 
 
-def _try_plateau_or_max_on_off(
-    store: StateStore,
-    gateway: DeviceGateway,
-    ctx: dict[str, Any],
-    before: dict[str, Any],
-    after: dict[str, Any],
-    had_existing_ctrl: bool,
-    now_utc: datetime,
-    phase_elapsed_min: float | None,
-    low_thr: float,
-    high_thr: float,
-    slope_c_h: float | None,
-    n_pts: int,
-    states_by_id: dict[str, dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+def _try_plateau_or_max_on_off(run: _ControlRun) -> dict[str, Any] | None:
+    ctx = run.ctx
     dev_id, dev_name = ctx["dev_id"], ctx["dev_name"]
     assumed_is_on, season_mode, t_eff = ctx["assumed_is_on"], ctx["season_mode"], ctx["t_eff"]
-    if not (assumed_is_on and phase_elapsed_min is not None):
+    if not (assumed_is_on and run.phase_elapsed_min is not None):
         return None
     if (
-        ctx["plateau_check_min"] > 0 and phase_elapsed_min >= ctx["plateau_check_min"]
-        and slope_c_h is not None and n_pts >= ctx["min_points"] and abs(slope_c_h) < ctx["plateau_slope_thr"]
+        ctx["plateau_check_min"] > 0 and run.phase_elapsed_min >= ctx["plateau_check_min"]
+        and run.slope_c_h is not None and run.n_pts >= ctx["min_points"] and abs(run.slope_c_h) < ctx["plateau_slope_thr"]
     ):
-        if (t_eff > low_thr) if season_mode == "summer" else (t_eff < high_thr):
+        if (t_eff > run.low_thr) if season_mode == "summer" else (t_eff < run.high_thr):
             res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
+                run,
                 turn_on=False, fsm_state="HOLD_OFF", reason="thermal_plateau_off",
-                start_hold=True, hold_minutes_override=ctx["plateau_rest_min"], states_by_id=states_by_id,
+                start_hold=True, hold_minutes_override=ctx["plateau_rest_min"],
             )
-            append_log("ic_thermal_plateau_off", {"device_id": dev_id, "device_name": dev_name, "season_mode": season_mode, "t_eff": t_eff, "slope_c_h": round(slope_c_h, 3), "ok": res.get("ok")}, level="info")
+            append_log(
+                "ic_thermal_plateau_off",
+                {
+                    "device_id": dev_id, "device_name": dev_name, "season_mode": season_mode,
+                    "t_eff": t_eff, "slope_c_h": round(run.slope_c_h, 3), "ok": res.get("ok"),
+                },
+                level="info",
+            )
             return res
 
-    in_corridor = (t_eff >= low_thr) if season_mode != "summer" else (t_eff <= high_thr)
-    if ctx["max_on_min"] > 0 and phase_elapsed_min >= ctx["max_on_min"] and in_corridor:
+    in_corridor = (t_eff >= run.low_thr) if season_mode != "summer" else (t_eff <= run.high_thr)
+    if ctx["max_on_min"] > 0 and run.phase_elapsed_min >= ctx["max_on_min"] and in_corridor:
         res = _send_ic_command_and_commit(
-            store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-            turn_on=False, fsm_state="HOLD_OFF", reason="max_on_cycle_off", start_hold=True, states_by_id=states_by_id,
+            run, turn_on=False, fsm_state="HOLD_OFF", reason="max_on_cycle_off", start_hold=True,
         )
-        append_log("ic_max_on_off", {"device_id": dev_id, "device_name": dev_name, "season_mode": season_mode, "t_eff": t_eff, "phase_elapsed_min": round(phase_elapsed_min, 1), "ok": res.get("ok")}, level="info")
+        append_log(
+            "ic_max_on_off",
+            {
+                "device_id": dev_id, "device_name": dev_name, "season_mode": season_mode,
+                "t_eff": t_eff, "phase_elapsed_min": round(run.phase_elapsed_min, 1), "ok": res.get("ok"),
+            },
+            level="info",
+        )
         return res
     return None
 
 
-def _try_relay_or_predictive_decision(
-    store: StateStore,
-    gateway: DeviceGateway,
-    ctx: dict[str, Any],
-    before: dict[str, Any],
-    after: dict[str, Any],
-    had_existing_ctrl: bool,
-    now_utc: datetime,
-    low_thr: float,
-    high_thr: float,
-    slope_c_h: float | None,
-    r2_val: float | None,
-    n_pts: int,
-    t_pred: float | None,
-    states_by_id: dict[str, dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+def _try_relay_or_predictive_decision(run: _ControlRun) -> dict[str, Any] | None:
+    ctx = run.ctx
     dev_id, dev_name = ctx["dev_id"], ctx["dev_name"]
     assumed_is_on, season_mode = ctx["assumed_is_on"], ctx["season_mode"]
     t_eff, target_temp = ctx["t_eff"], ctx["target_temp"]
 
-    turn_on_thr, turn_off_thr = (high_thr, low_thr) if season_mode == "summer" else (low_thr, high_thr)
+    turn_on_thr, turn_off_thr = (run.high_thr, run.low_thr) if season_mode == "summer" else (run.low_thr, run.high_thr)
     relay_on_hit = (not assumed_is_on) and (t_eff >= turn_on_thr if season_mode == "summer" else t_eff <= turn_on_thr)
     relay_off_hit = assumed_is_on and (t_eff <= turn_off_thr if season_mode == "summer" else t_eff >= turn_off_thr)
     if relay_on_hit or relay_off_hit:
@@ -672,21 +665,86 @@ def _try_relay_or_predictive_decision(
         fsm = "ACTIVE_HOLD_ON" if turn_on_req else "HOLD_OFF"
         thr_used = turn_on_thr if turn_on_req else turn_off_thr
         res = _send_ic_command_and_commit(
-            store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-            turn_on=turn_on_req, fsm_state=fsm, reason=reason, start_hold=True, states_by_id=states_by_id,
+            run, turn_on=turn_on_req, fsm_state=fsm, reason=reason, start_hold=True,
         )
-        append_log("ic_relay_decision", {"device_id": dev_id, "device_name": dev_name, "action": "on" if turn_on_req else "off", "season_mode": season_mode, "t_eff": t_eff, "target_temp_c": target_temp, "threshold_c": thr_used, "ok": res.get("ok")}, level="info")
+        append_log(
+            "ic_relay_decision",
+            {
+                "device_id": dev_id, "device_name": dev_name, "action": "on" if turn_on_req else "off",
+                "season_mode": season_mode, "t_eff": t_eff, "target_temp_c": target_temp,
+                "threshold_c": thr_used, "ok": res.get("ok"),
+            },
+            level="info",
+        )
         return res
 
-    if assumed_is_on and ctx["predictive_enabled"] and slope_c_h is not None and r2_val is not None and n_pts >= ctx["min_points"] and r2_val >= ctx["min_r2"] and t_pred is not None:
-        pred_hit = (slope_c_h <= -ctx["min_slope_c_h"] and t_pred <= low_thr) if season_mode == "summer" else (slope_c_h >= ctx["min_slope_c_h"] and t_pred >= high_thr)
+    if (
+        assumed_is_on and ctx["predictive_enabled"]
+        and run.slope_c_h is not None and run.r2_val is not None
+        and run.n_pts >= ctx["min_points"] and run.r2_val >= ctx["min_r2"] and run.t_pred is not None
+    ):
+        pred_hit = (
+            (run.slope_c_h <= -ctx["min_slope_c_h"] and run.t_pred <= run.low_thr)
+            if season_mode == "summer"
+            else (run.slope_c_h >= ctx["min_slope_c_h"] and run.t_pred >= run.high_thr)
+        )
         if pred_hit:
             res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-                turn_on=False, fsm_state="HOLD_OFF", reason=f"predictive_{season_mode}_off", start_hold=True, states_by_id=states_by_id,
+                run, turn_on=False, fsm_state="HOLD_OFF", reason=f"predictive_{season_mode}_off", start_hold=True,
             )
-            append_log("ic_predictive_decision", {"device_id": dev_id, "device_name": dev_name, "action": "off", "season_mode": season_mode, "t_eff": t_eff, "t_pred": t_pred, "slope_c_h": round(slope_c_h, 3), "r2": round(r2_val, 3), "ok": res.get("ok")}, level="info")
+            append_log(
+                "ic_predictive_decision",
+                {
+                    "device_id": dev_id, "device_name": dev_name, "action": "off", "season_mode": season_mode,
+                    "t_eff": t_eff, "t_pred": run.t_pred, "slope_c_h": round(run.slope_c_h, 3),
+                    "r2": round(run.r2_val, 3), "ok": res.get("ok"),
+                },
+                level="info",
+            )
             return res
+    return None
+
+
+def _check_cutoff_or_hold(run: _ControlRun, hold_active: bool, prev_reason: str) -> dict[str, Any] | None:
+    ctx, after = run.ctx, run.after
+    dev_id, t_eff = ctx["dev_id"], ctx["t_eff"]
+    if t_eff is None:
+        if ctx["assumed_is_on"] and ctx["max_on_min"] > 0 and run.phase_elapsed_min is not None and run.phase_elapsed_min >= ctx["max_on_min"]:
+            res = _send_ic_command_and_commit(
+                run, turn_on=False, fsm_state="HOLD_OFF", reason="no_temp_max_on_off", start_hold=True,
+            )
+            append_log("ic_no_temp_max_on_off", {"device_id": dev_id, "device_name": ctx["dev_name"], "ok": res.get("ok")}, level="warn")
+            return res
+        run.commit_if_needed()
+        return {"action": "none", "ok": True, "assumed_is_on": ctx["assumed_is_on"], "fsm_state": after["fsm_state"], "reason": "no_temp_reading", "t_eff": None}
+
+    cutoff_thr = round(ctx["target_temp"] - ctx["hyst"] - ctx["margin"], 2) if ctx["season_mode"] == "summer" else round(ctx["target_temp"] + ctx["hyst"] + ctx["margin"], 2)
+    cutoff_hit = (t_eff <= cutoff_thr) if ctx["season_mode"] == "summer" else (t_eff >= cutoff_thr)
+    if cutoff_hit and (ctx["assumed_is_on"] or (not hold_active)):
+        cutoff_reason = "emergency_cutoff" if ctx["assumed_is_on"] else "emergency_cutoff_unconfirmed"
+        res = _send_ic_command_and_commit(
+            run, turn_on=False, fsm_state="CUTOFF_HOLD_OFF", reason=cutoff_reason, start_hold=True,
+        )
+        append_log(
+            "ic_emergency_cutoff",
+            {
+                "device_id": dev_id, "device_name": ctx["dev_name"], "season_mode": ctx["season_mode"],
+                "t_eff": t_eff, "cutoff_threshold_c": cutoff_thr, "ok": res.get("ok"),
+            },
+            level="warn",
+        )
+        res["cutoff"] = True
+        return res
+
+    if hold_active:
+        if ctx["assumed_is_on"]:
+            after["fsm_state"] = "ACTIVE_HOLD_ON"
+        elif after["fsm_state"] != "CUTOFF_HOLD_OFF":
+            after["fsm_state"] = "HOLD_OFF"
+        after["last_reason"] = "command_send_failed_backoff" if prev_reason == "command_send_failed_backoff" else "hold_active"
+        run.commit_if_needed()
+        return {"action": "none", "ok": True, "assumed_is_on": ctx["assumed_is_on"], "fsm_state": after["fsm_state"], "reason": after["last_reason"], "t_eff": t_eff}
+
     return None
 
 
@@ -707,18 +765,27 @@ def evaluate_and_apply_ic_control(
     states_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     ctx = _parse_ic_control_params(dev, rule, raw_temp_c, remote_entity=remote_entity)
-    dev_id = ctx["dev_id"]
     before = _build_ctrl_snapshot(ctrl)
     after = dict(before)
     if clear_window_override:
         after["window_override_mode"] = None
         after["window_override_until"] = None
-    had_existing_ctrl = bool(ctrl)
 
-    gate_res = _evaluate_priority_gates(
-        store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-        in_window, now_local, remote_available, states_by_id,
+    run = _ControlRun(
+        store=store,
+        gateway=gateway,
+        ctx=ctx,
+        before=before,
+        after=after,
+        had_existing_ctrl=bool(ctrl),
+        now_utc=now_utc,
+        in_window=in_window,
+        now_local=now_local,
+        remote_available=remote_available,
+        states_by_id=states_by_id,
     )
+
+    gate_res = _evaluate_priority_gates(run)
     if gate_res is not None:
         return gate_res
 
@@ -726,95 +793,56 @@ def evaluate_and_apply_ic_control(
     hold_active = hold_until_dt is not None and now_utc < hold_until_dt
     prev_reason = str(before.get("last_reason") or "")
 
-    verify_res = _verify_reaction(
-        store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-        hold_active, remote_available, states_by_id,
-    )
+    verify_res = _verify_reaction(run, hold_active)
     if verify_res is not None:
         return verify_res
 
     hold_until_dt = _parse_utc_dt(after.get("hold_until"))
     hold_active = hold_until_dt is not None and now_utc < hold_until_dt
     phase_start_dt = _parse_utc_dt(after.get("window_reset_at")) or _parse_utc_dt(ctx["last_command_at"])
-    phase_elapsed_min: float | None = None
     if phase_start_dt is not None:
         elapsed = (now_utc - phase_start_dt).total_seconds() / 60.0
         if elapsed >= 0.0:
-            phase_elapsed_min = elapsed
+            run.phase_elapsed_min = elapsed
+
+    early_res = _check_cutoff_or_hold(run, hold_active, prev_reason)
+    if early_res is not None:
+        return early_res
+
+    run.low_thr = round(ctx["target_temp"] - ctx["hyst"], 2)
+    run.high_thr = round(ctx["target_temp"] + ctx["hyst"], 2)
+    run.slope_c_h, run.r2_val, run.n_pts, run.t_pred = _compute_ols_metrics(run)
+
+    for step_fn in (_try_plateau_or_max_on_off, _try_relay_or_predictive_decision):
+        res = step_fn(run)
+        if res is not None:
+            return res
 
     t_eff = ctx["t_eff"]
-    if t_eff is None:
-        if ctx["assumed_is_on"] and ctx["max_on_min"] > 0 and phase_elapsed_min is not None and phase_elapsed_min >= ctx["max_on_min"]:
-            res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-                turn_on=False, fsm_state="HOLD_OFF", reason="no_temp_max_on_off", start_hold=True, states_by_id=states_by_id,
-            )
-            append_log("ic_no_temp_max_on_off", {"device_id": dev_id, "device_name": ctx["dev_name"], "ok": res.get("ok")}, level="warn")
-            return res
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
-        return {"action": "none", "ok": True, "assumed_is_on": ctx["assumed_is_on"], "fsm_state": after["fsm_state"], "reason": "no_temp_reading", "t_eff": None}
-
-    cutoff_thr = round(ctx["target_temp"] - ctx["hyst"] - ctx["margin"], 2) if ctx["season_mode"] == "summer" else round(ctx["target_temp"] + ctx["hyst"] + ctx["margin"], 2)
-    cutoff_hit = (t_eff <= cutoff_thr) if ctx["season_mode"] == "summer" else (t_eff >= cutoff_thr)
-    if cutoff_hit and (ctx["assumed_is_on"] or (not hold_active)):
-        cutoff_reason = "emergency_cutoff" if ctx["assumed_is_on"] else "emergency_cutoff_unconfirmed"
-        res = _send_ic_command_and_commit(
-            store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-            turn_on=False, fsm_state="CUTOFF_HOLD_OFF", reason=cutoff_reason, start_hold=True, states_by_id=states_by_id,
-        )
-        append_log("ic_emergency_cutoff", {"device_id": dev_id, "device_name": ctx["dev_name"], "season_mode": ctx["season_mode"], "t_eff": t_eff, "cutoff_threshold_c": cutoff_thr, "ok": res.get("ok")}, level="warn")
-        res["cutoff"] = True
-        return res
-
-    if hold_active:
-        if ctx["assumed_is_on"]:
-            after["fsm_state"] = "ACTIVE_HOLD_ON"
-        elif after["fsm_state"] != "CUTOFF_HOLD_OFF":
-            after["fsm_state"] = "HOLD_OFF"
-        after["last_reason"] = "command_send_failed_backoff" if prev_reason == "command_send_failed_backoff" else "hold_active"
-        _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
-        return {"action": "none", "ok": True, "assumed_is_on": ctx["assumed_is_on"], "fsm_state": after["fsm_state"], "reason": after["last_reason"], "t_eff": t_eff}
-
-    low_thr = round(ctx["target_temp"] - ctx["hyst"], 2)
-    high_thr = round(ctx["target_temp"] + ctx["hyst"], 2)
-    slope_c_h, r2_val, n_pts, t_pred = _compute_ols_metrics(store, ctx, after, now_utc, low_thr, high_thr)
-
-    res = _try_plateau_or_max_on_off(
-        store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-        phase_elapsed_min, low_thr, high_thr, slope_c_h, n_pts, states_by_id,
-    )
-    if res is not None:
-        return res
-
-    res = _try_relay_or_predictive_decision(
-        store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-        low_thr, high_thr, slope_c_h, r2_val, n_pts, t_pred, states_by_id,
-    )
-    if res is not None:
-        return res
-
-    if (not ctx["assumed_is_on"]) and ctx["max_off_min"] > 0 and phase_elapsed_min is not None and phase_elapsed_min >= ctx["max_off_min"]:
+    if (not ctx["assumed_is_on"]) and ctx["max_off_min"] > 0 and run.phase_elapsed_min is not None and run.phase_elapsed_min >= ctx["max_off_min"]:
         if (t_eff > ctx["target_temp"]) if ctx["season_mode"] == "summer" else (t_eff < ctx["target_temp"]):
             res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-                turn_on=True, fsm_state="ACTIVE_HOLD_ON", reason="max_off_keepalive_on", start_hold=True, states_by_id=states_by_id,
+                run, turn_on=True, fsm_state="ACTIVE_HOLD_ON", reason="max_off_keepalive_on", start_hold=True,
             )
-            append_log("ic_max_off_on", {"device_id": dev_id, "device_name": ctx["dev_name"], "t_eff": t_eff, "ok": res.get("ok")}, level="info")
+            append_log("ic_max_off_on", {"device_id": ctx["dev_id"], "device_name": ctx["dev_name"], "t_eff": t_eff, "ok": res.get("ok")}, level="info")
             return res
 
-    if (not ctx["assumed_is_on"]) and (slope_c_h is not None) and (n_pts >= ctx["min_points"]):
-        still_active = (t_eff <= low_thr and slope_c_h <= -ctx["min_slope_c_h"]) if ctx["season_mode"] == "summer" else (t_eff >= high_thr and slope_c_h >= ctx["min_slope_c_h"])
+    if (not ctx["assumed_is_on"]) and (run.slope_c_h is not None) and (run.n_pts >= ctx["min_points"]):
+        still_active = (
+            (t_eff <= run.low_thr and run.slope_c_h <= -ctx["min_slope_c_h"])
+            if ctx["season_mode"] == "summer"
+            else (t_eff >= run.high_thr and run.slope_c_h >= ctx["min_slope_c_h"])
+        )
         if still_active:
             res = _send_ic_command_and_commit(
-                store, gateway, ctx, before, after, had_existing_ctrl, now_utc,
-                turn_on=False, fsm_state="HOLD_OFF", reason="unconfirmed_still_active_off", start_hold=True, states_by_id=states_by_id,
+                run, turn_on=False, fsm_state="HOLD_OFF", reason="unconfirmed_still_active_off", start_hold=True,
             )
-            append_log("ic_unconfirmed_forced_off", {"device_id": dev_id, "device_name": ctx["dev_name"], "t_eff": t_eff, "ok": res.get("ok")}, level="warn")
+            append_log("ic_unconfirmed_forced_off", {"device_id": ctx["dev_id"], "device_name": ctx["dev_name"], "t_eff": t_eff, "ok": res.get("ok")}, level="warn")
             return res
 
     after["fsm_state"] = "ACTIVE_ON" if ctx["assumed_is_on"] else "IDLE_OFF"
     after["last_reason"] = "in_deadband"
-    _commit_ctrl_if_needed(store, dev_id, before, after, had_existing_ctrl)
+    run.commit_if_needed()
     return {"action": "none", "ok": True, "assumed_is_on": ctx["assumed_is_on"], "fsm_state": after["fsm_state"], "reason": "in_deadband", "t_eff": t_eff}
 
 
@@ -984,4 +1012,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/automation.py | log warning on manual command telemetry read failure instead of silent pass
+# BUILD_END: bld-20261222T1050Z-4d7e2a9c | smart_ic_local_bridge/src/automation.py | introduce _ControlRun dataclass context and _check_cutoff_or_hold
