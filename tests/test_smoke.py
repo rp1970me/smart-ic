@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T0900Z-f4c2a81e | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -680,6 +680,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # 2. Profiles tab: edit description icon & POST action
         self.store.upsert_room_profile("prof1", "Ночь", {"target_temp_c": 20.0, "description": "Старое"})
         r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
+        self.assertIn("prof-desc-view", r_prof["body"])
+        self.assertIn("prof-desc-plate", r_prof["body"])
+        self.assertIn("prof-desc-edit-box", r_prof["body"])
         self.assertIn("btn-prof-edit-desc", r_prof["body"])
         self.assertIn("toggleProfileDescEdit", r_prof["body"])
         r_desc = dispatch_http_request(
@@ -734,4 +737,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T0715Z-a7c4e91f | tests/test_smoke.py | add v2.0.10 UI, backup/restore, profile description, and IR dirty-guard tests
+# BUILD_END: bld-20261222T0900Z-f4c2a81e | tests/test_smoke.py | verify profile description plate and inline edit box

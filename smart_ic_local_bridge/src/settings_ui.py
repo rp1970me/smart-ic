@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T0900Z-f4c2a81e | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -522,6 +522,12 @@ def _render_profiles_tab(
 
     has_sel = bool(matched_prof)
     dis_attr = "" if has_sel else "disabled"
+    desc_text = str(first_info.get("desc") or "").strip()
+    desc_span_html = (
+        f'<span id="ctrl_profile_desc">{html.escape(desc_text)}</span>'
+        if desc_text
+        else '<span id="ctrl_profile_desc" class="muted">Описание не задано</span>'
+    )
     profiles_card = (
         '<div class="card"><h3>Профили</h3><p class="muted">Сохранённых профилей пока нет.</p></div>'
         if not profiles
@@ -537,15 +543,19 @@ def _render_profiles_tab(
               </select>
             </label>
             <div class="muted" style="margin-top:8px;">Сезон: <strong id="ctrl_profile_season">{html.escape(first_info['season'])}</strong> · Обновлён: <strong id="ctrl_profile_created">{html.escape(first_info['created'])}</strong></div>
-            <div class="inline-row" style="margin-top:4px;gap:6px;align-items:center;">
-              <div id="ctrl_profile_desc" class="muted">{html.escape(first_info['desc'])}</div>
-              <button id="btn-prof-edit-desc" type="button" class="btn sm" {dis_attr} title="Редактировать описание профиля" aria-label="Редактировать описание профиля" style="padding:2px 7px;" onclick="toggleProfileDescEdit(true);">&#9998;</button>
-            </div>
-            <div id="prof-desc-edit-box" style="display:none;margin-top:8px;padding:8px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
-              <div class="inline-row" style="gap:8px;">
-                <input id="inp-prof-desc" type="text" name="new_profile_description" maxlength="400" value="{html.escape(first_info['desc'], quote=True)}" placeholder="Описание профиля" style="flex:1 1 220px;">
-                <button type="submit" class="btn sm primary" onclick="document.getElementById('prof-manage-action').value='profile_update_desc';">Сохранить</button>
-                <button type="button" class="btn sm" onclick="toggleProfileDescEdit(false);">Отмена</button>
+            <div id="prof-desc-wrap" style="margin-top:8px;">
+              <div id="prof-desc-view" style="display:flex;align-items:stretch;gap:8px;">
+                <div class="prof-desc-plate" style="flex:1 1 auto;min-width:0;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;padding:7px 10px;min-height:34px;box-sizing:border-box;display:flex;align-items:center;font-size:13px;color:#24292f;word-break:break-word;">
+                  {desc_span_html}
+                </div>
+                <button id="btn-prof-edit-desc" type="button" class="btn sm" {dis_attr} title="Редактировать описание профиля" aria-label="Редактировать описание профиля" style="flex:0 0 auto;min-width:34px;padding:0 10px;" onclick="toggleProfileDescEdit(true);">&#9998;</button>
+              </div>
+              <div id="prof-desc-edit-box" style="display:none;padding:5px 8px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;box-sizing:border-box;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
+                  <input id="inp-prof-desc" type="text" name="new_profile_description" maxlength="400" value="{html.escape(first_info['desc'], quote=True)}" placeholder="Описание профиля" style="flex:1 1 200px;min-width:0;margin:0;">
+                  <button type="submit" class="btn sm primary" onclick="document.getElementById('prof-manage-action').value='profile_update_desc';">Сохранить</button>
+                  <button type="button" class="btn sm" onclick="toggleProfileDescEdit(false, true);">Отмена</button>
+                </div>
               </div>
             </div>
 
@@ -1576,19 +1586,35 @@ function prepareIrCommandSubmit(form, cmd) {{
   if (bSel && bSel.value) return true;
   return prepareButtonPresetSubmit(form);
 }}
-function toggleProfileDescEdit(open) {{
+function toggleProfileDescEdit(open, reset) {{
+  const view = document.getElementById('prof-desc-view');
   const box = document.getElementById('prof-desc-edit-box');
   if (!box) return;
+  if (view) view.style.display = open ? 'none' : 'flex';
   box.style.display = open ? 'block' : 'none';
-  if (open) {{
-    const inp = document.getElementById('inp-prof-desc');
-    if (inp) inp.focus();
+  const inp = document.getElementById('inp-prof-desc');
+  if (reset && inp) {{
+    const sel = document.getElementById('ctrl_room_profile');
+    if (sel) {{
+      const m = JSON.parse(sel.getAttribute('data-profiles') || '{{}}');
+      const x = m[sel.value] || {{}};
+      inp.value = x.desc || '';
+    }}
+  }}
+  if (open && inp) {{
+    inp.focus();
+    inp.select();
   }}
 }}
 function onProfileSelectChange(sel) {{
   const m = JSON.parse(sel.getAttribute('data-profiles') || '{{}}');
   const x = m[sel.value] || {{}};
-  document.getElementById('ctrl_profile_desc').textContent = x.desc || '';
+  const descEl = document.getElementById('ctrl_profile_desc');
+  if (descEl) {{
+    const dTxt = (x.desc || '').trim();
+    descEl.textContent = dTxt || 'Описание не задано';
+    descEl.classList.toggle('muted', !dTxt);
+  }}
   document.getElementById('ctrl_profile_season').textContent = x.season || '—';
   document.getElementById('ctrl_profile_created').textContent = x.created || '—';
   const hasVal = Boolean(sel.value);
@@ -2061,4 +2087,4 @@ document.addEventListener('DOMContentLoaded', () => {{
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/settings_ui.py | v2.0.10 UI fixes: 1fr 1fr controls, tab order, POST scroll restore, full backup UI, profile desc edit, IR dirty guard, Ingress iframe zoom fix
+# BUILD_END: bld-20261222T0900Z-f4c2a81e | smart_ic_local_bridge/src/settings_ui.py | profile description plate and inline edit box in same region
