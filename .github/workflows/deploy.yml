@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1050Z-4d7e2a9c | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261222T1100Z-6e2b8f4a | .github/workflows/deploy.yml
 name: Local CI Gate (smart-ic)
 
 on:
@@ -18,11 +18,57 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Check FILE_BUILD monotonic timestamps
+        run: |
+          python3 - << 'EOF'
+          import re, subprocess, sys
+
+          if subprocess.run(["git", "rev-parse", "--verify", "HEAD~1"], capture_output=True).returncode != 0:
+              print("No parent commit (HEAD~1); skipping FILE_BUILD regression check.")
+              sys.exit(0)
+
+          diff_out = subprocess.check_output(["git", "diff", "--name-only", "HEAD~1", "HEAD"], text=True)
+          changed = [ln.strip() for ln in diff_out.splitlines() if ln.strip()]
+          re_fb = re.compile(r"(?:FILE_BUILD|BUILD_END):\s*bld-(\d{8}T\d{4}Z)-")
+
+          errors = []
+          for rel in changed:
+              if not rel.endswith((".py", ".yml", ".yaml", ".ps1", ".css", ".js")):
+                  continue
+              old_res = subprocess.run(["git", "show", f"HEAD~1:{rel}"], capture_output=True, text=True)
+              if old_res.returncode != 0:
+                  continue
+              old_ts_list = re_fb.findall(old_res.stdout)
+              if not old_ts_list:
+                  continue
+              new_res = subprocess.run(["git", "show", f"HEAD:{rel}"], capture_output=True, text=True)
+              if new_res.returncode != 0:
+                  continue
+              new_ts_list = re_fb.findall(new_res.stdout)
+              if not new_ts_list:
+                  errors.append(f"ERROR: {rel} lost FILE_BUILD/BUILD_END marker (was bld-{max(old_ts_list)}-*)")
+                  continue
+              old_max = max(old_ts_list)
+              new_min = min(new_ts_list)
+              if new_min < old_max:
+                  errors.append(
+                      f"ERROR: {rel} FILE_BUILD regression detected: {new_min} < previous {old_max}"
+                  )
+
+          if errors:
+              for e in errors:
+                  print(e)
+              sys.exit(1)
+          print(f"FILE_BUILD monotonic check passed ({len(changed)} changed files).")
+          EOF
 
       - name: Validate Python syntax
         run: python3 -m py_compile smart_ic_local_bridge/src/*.py tests/*.py
@@ -169,4 +215,4 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261222T1050Z-4d7e2a9c | .github/workflows/deploy.yml | add node --check validation for assets/app.js in CI gate
+# BUILD_END: bld-20261222T1100Z-6e2b8f4a | .github/workflows/deploy.yml | add FILE_BUILD monotonic timestamp check in Local CI Gate
