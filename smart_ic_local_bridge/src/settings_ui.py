@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -502,8 +502,9 @@ def _render_profiles_tab(
     </div>
     """
 
+    usages_map = store.get_all_room_profile_usages()
     opts_list = [f'<option value="" {"selected" if not matched_prof else ""}>— Не выбран —</option>']
-    prof_meta: dict[str, dict[str, str]] = {"": {"desc": "", "season": "—", "created": "—", "name": ""}}
+    prof_meta: dict[str, dict[str, Any]] = {"": {"desc": "", "season": "—", "created": "—", "name": "", "used_by": []}}
     for p in profiles:
         pid = str(p.get("profile_id") or "")
         pname = str(p.get("profile_name") or pid)
@@ -515,6 +516,7 @@ def _render_profiles_tab(
             "desc": str(p.get("description") or ""),
             "season": "Лето (охлаждение)" if p_season == "summer" else "Зима (обогрев)",
             "created": _fmt_local_ts(p.get("created_at") or p.get("updated_at"), tz),
+            "used_by": usages_map.get(pid) or [],
         }
     active_pid = cur_profile_id if matched_prof else ""
     first_info = prof_meta.get(active_pid, {"desc": "", "season": "—", "created": "—", "name": ""})
@@ -563,7 +565,7 @@ def _render_profiles_tab(
               <button id="btn-prof-apply" type="submit" class="btn primary" {dis_attr} onclick="document.getElementById('prof-manage-action').value='control_apply_profile';">Применить</button>
               <input id="inp-prof-rename" type="text" name="new_profile_name" maxlength="80" placeholder="Новое название" style="width:200px;">
               <button id="btn-prof-rename" type="submit" class="btn" {dis_attr} onclick="document.getElementById('prof-manage-action').value='profile_rename';">Переименовать</button>
-              <button id="btn-prof-delete" type="submit" class="btn danger" {dis_attr} onclick="if(!confirm('Удалить выбранный профиль?'))return false;document.getElementById('prof-manage-action').value='profile_delete';">Удалить</button>
+              <button id="btn-prof-delete" type="submit" class="btn danger" {dis_attr} onclick="if(!confirmDeleteProfile())return false;document.getElementById('prof-manage-action').value='profile_delete';">Удалить</button>
             </div>
           </form>
         </div>
@@ -1501,4 +1503,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/settings_ui.py | parameterize asset cache-busting version from ADDON_VERSION
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/settings_ui.py | include profile usage in prof_meta and confirmDeleteProfile

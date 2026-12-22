@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -718,6 +718,9 @@ def _post_profile_rename(ctx: _PostCtx) -> None:
     if not pid or not new_name:
         ctx.msg = "Выберите профиль и укажите новое название."
         ctx.lvl = "err"
+    elif ctx.store.find_room_profile_by_name(new_name, exclude_id=pid) is not None:
+        ctx.msg = f"Профиль с названием «{new_name}» уже существует."
+        ctx.lvl = "err"
     elif ctx.store.rename_room_profile(pid, new_name):
         ctx.msg = f"Профиль переименован в «{new_name}»."
     else:
@@ -742,8 +745,14 @@ def _post_profile_update_desc(ctx: _PostCtx) -> None:
 def _post_profile_delete(ctx: _PostCtx) -> None:
     pid = str(ctx.form.get("profile_id") or "").strip()
     if pid:
-        ctx.store.delete_room_profile(pid)
-        ctx.msg = "Профиль удалён."
+        deleted, detached = ctx.store.delete_room_profile_with_report(pid)
+        if deleted and detached:
+            ctx.msg = f"Профиль удалён (переведены в custom: {', '.join(detached)})."
+        elif deleted:
+            ctx.msg = "Профиль удалён."
+        else:
+            ctx.msg = "Профиль не найден."
+            ctx.lvl = "err"
     ctx.tab = "profiles"
 
 
@@ -957,4 +966,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/web_ui.py | decompose handle_settings_post into domain handlers and dispatch table
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/web_ui.py | report detached rooms on delete and reject duplicate profile rename

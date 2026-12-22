@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1110Z-9e4f2c1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -14,7 +14,7 @@ if str(SRC_DIR) not in sys.path:
 
 from automation import evaluate_and_apply_ic_control, run_cron_cycle
 from ha_client import DeviceGateway, pronto_to_tuya_b64, resolve_ir_b64
-from local_storage import StateStore, device_row_to_ui_dict
+from local_storage import StateStore, default_ic_regulation_rule, device_row_to_ui_dict
 from runner import dispatch_http_request
 from validator import validate_room_settings
 
@@ -1095,7 +1095,30 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("циклов ON **1**", md)
         self.assertIn("предиктор `1`", md)
         self.assertIn("нет реакции `1`", md)
+    def test_profile_delete_report_and_rename_uniqueness(self) -> None:
+        self.store.upsert_room_profile("p1", "Гостиная", {"target_temp_c": 20.0})
+        self.store.upsert_room_profile("p2", "Спальня", {"target_temp_c": 18.5})
+        rule = {**default_ic_regulation_rule("liv", "Гостиная"), "profile_id": "p1"}
+        self.store.upsert_regulation_rule(rule)
+
+        # Duplicate rename blocked (case-insensitive)
+        r_dup = self._post_follow(
+            "action=profile_rename&device_id=liv&profile_id=p1&new_profile_name=%D1%81%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F",
+            query_params={"tab": "profiles", "device_id": "liv"},
+        )
+        self.assertIn("уже существует", r_dup["body"])
+        self.assertEqual(self.store.get_room_profile("p1")["profile_name"], "Гостиная")
+
+        # Delete active profile resets rule to custom and reports room name
+        r_del = self._post_follow(
+            "action=profile_delete&device_id=liv&profile_id=p1",
+            query_params={"tab": "profiles", "device_id": "liv"},
+        )
+        self.assertIn("переведены в custom: Гостиная", r_del["body"])
+        self.assertIsNone(self.store.get_room_profile("p1"))
+        self.assertEqual(self.store.get_regulation_rule("liv")["profile_id"], "custom")
+
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1110Z-9e4f2c1b | tests/test_smoke.py | add unit and markdown report tests for v2.0.21 aggregated metrics
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py | test profile delete report and rename uniqueness

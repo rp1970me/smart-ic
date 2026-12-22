@@ -1,3 +1,4 @@
+// FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -499,3 +500,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 });
+function confirmDeleteProfile() {
+  const sel = document.getElementById('ctrl_room_profile');
+  if (!sel || !sel.value) return false;
+  const m = JSON.parse(sel.getAttribute('data-profiles') || '{}');
+  const x = m[sel.value] || {};
+  const used = Array.isArray(x.used_by) ? x.used_by : [];
+  if (used.length > 0) {
+    return confirm('Профиль «' + (x.name || sel.value) + '» используется в: ' + used.join(', ') + '. Удалить и перевести комнаты в custom (текущие параметры сохранятся)?');
+  }
+  return confirm('Удалить профиль «' + (x.name || sel.value) + '»?');
+}
+// BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/assets/app.js | add confirmDeleteProfile warning for active profiles

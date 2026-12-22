@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/storage_profiles.py
 import json
 import uuid
 from typing import Any
@@ -104,10 +104,48 @@ class _ProfilesRulesMixin:
             )
             self._conn.commit()
 
+    def find_room_profile_by_name(self, profile_name: str, *, exclude_id: str = "") -> dict[str, Any] | None:
+        clean_name = str(profile_name or "").strip().lower()
+        excl = str(exclude_id or "").strip()
+        if not clean_name:
+            return None
+        for p in self.list_room_profiles():
+            pid = str(p.get("profile_id") or "").strip()
+            if excl and pid == excl:
+                continue
+            if str(p.get("profile_name") or "").strip().lower() == clean_name:
+                return p
+        return None
+
+    def list_room_profile_usage(self, profile_id: str) -> list[str]:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT device_id, device_name FROM ic_regulation_rules WHERE profile_id=? ORDER BY device_name, device_id",
+                (pid,),
+            ).fetchall()
+            return [str(r["device_name"] or r["device_id"]) for r in rows]
+
+    def get_all_room_profile_usages(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT profile_id, device_id, device_name FROM ic_regulation_rules WHERE profile_id IS NOT NULL AND profile_id != '' AND profile_id != 'custom' ORDER BY device_name, device_id"
+            ).fetchall()
+            for r in rows:
+                pid = str(r["profile_id"] or "").strip()
+                if pid:
+                    out.setdefault(pid, []).append(str(r["device_name"] or r["device_id"]))
+        return out
+
     def rename_room_profile(self, profile_id: str, new_name: str) -> bool:
         pid = str(profile_id or "").strip()
         clean_name = str(new_name or "").strip()
         if not pid or not clean_name:
+            return False
+        if self.find_room_profile_by_name(clean_name, exclude_id=pid) is not None:
             return False
         now_iso = _utc_iso()
         with self._lock:
@@ -246,15 +284,26 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-    def delete_room_profile(self, profile_id: str) -> None:
+    def delete_room_profile_with_report(self, profile_id: str) -> tuple[bool, list[str]]:
         pid = str(profile_id or "").strip()
+        if not pid:
+            return False, []
         with self._lock:
-            self._conn.execute("DELETE FROM ic_room_profiles WHERE profile_id=?", (pid,))
+            rows = self._conn.execute(
+                "SELECT device_id, device_name FROM ic_regulation_rules WHERE profile_id=? ORDER BY device_name, device_id",
+                (pid,),
+            ).fetchall()
+            detached = [str(r["device_name"] or r["device_id"]) for r in rows]
+            cur = self._conn.execute("DELETE FROM ic_room_profiles WHERE profile_id=?", (pid,))
             self._conn.execute(
                 "UPDATE ic_regulation_rules SET profile_id='custom' WHERE profile_id=?",
                 (pid,),
             )
             self._conn.commit()
+            return cur.rowcount > 0, detached
+
+    def delete_room_profile(self, profile_id: str) -> None:
+        self.delete_room_profile_with_report(profile_id)
 
     def get_regulation_rule(self, device_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -414,4 +463,4 @@ class _ProfilesRulesMixin:
                 ),
             )
             self._conn.commit()
-# BUILD_END: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_profiles.py | extract room profiles, regulation rules, control state, and backup/restore from local_storage
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/storage_profiles.py | enforce unique profile names and report detached rooms on delete
