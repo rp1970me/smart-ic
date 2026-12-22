@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261222T1545Z-9f4e2a1c | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -27,6 +27,29 @@ from storage_helpers import (
 from storage_profiles import _ProfilesRulesMixin
 from storage_schema import SCHEMA_BACKUP_KEEP, SCHEMA_VERSION, _SchemaMixin
 from storage_telemetry import _TelemetryMixin
+
+__all__ = [
+    "SCHEMA_BACKUP_KEEP",
+    "SCHEMA_VERSION",
+    "StateStore",
+    "_opt_double",
+    "_parse_json_dict",
+    "_parse_ndjson_or_json_rows",
+    "_utc_iso",
+    "_utc_now",
+    "append_log",
+    "compute_next_window_boundary_utc",
+    "compute_window_status",
+    "default_ic_regulation_rule",
+    "device_row_to_ui_dict",
+    "diff_rule_from_profile",
+    "is_rule_matching_profile",
+    "load_builtin_ir_presets",
+    "read_raw_log_text",
+    "read_recent_logs",
+    "resolve_effective_window",
+    "resolve_seasonal_temp_offset",
+]
 
 _LOG_LOCK = threading.Lock()
 _DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
@@ -167,4 +190,4 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
 
     def set_onboarding_dismissed(self, dismissed: bool = True) -> None:
         self.set_setting("onboarding_dismissed", "1" if dismissed else "0")
-# BUILD_END: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/local_storage.py | refactor local_storage into modular facade with storage_helpers/schema/devices/profiles/telemetry
+# BUILD_END: bld-20261222T1545Z-9f4e2a1c | smart_ic_local_bridge/src/local_storage.py | declare __all__ exports on local_storage facade

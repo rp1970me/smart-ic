@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1530Z-6d9a2c4e | tests/ui_e2e.py
+# FILE_BUILD: bld-20261222T1545Z-9f4e2a1c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -23,7 +23,9 @@ os.environ.setdefault("SETTINGS_PIN", "")
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+import config  # noqa: E402
 import ha_client  # noqa: E402
+import local_auth  # noqa: E402
 import local_storage  # noqa: E402
 import runner  # noqa: E402
 
@@ -60,7 +62,7 @@ def run_e2e() -> None:
         store.upsert_device({"device_id": "dev1", "device_name": "Гостиная", "remote_alias": "rem_living", "ac_alias": "ac_living", "season_mode": "winter", "target_temp_c": 20.0, "temperature_c": 20.5, "humidity_pct": 48.0})
         store.upsert_regulation_rule(local_storage.default_ic_regulation_rule("dev1", "Гостиная"))
         cron_status: dict[str, Any] = {"last_cron_at": None, "last_cron_ok": None}
-        with patch.object(runner, "SETTINGS_PIN", ""):
+        with patch.object(config, "SETTINGS_PIN", ""), patch.object(local_auth, "SETTINGS_PIN", ""):
             handler_cls = runner.make_http_handler(store, gw, cron_status)
             server = ThreadingHTTPServer(("localhost", 0), handler_cls)
             port = server.server_address[1]
@@ -123,4 +125,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261222T1530Z-6d9a2c4e | tests/ui_e2e.py | add Playwright headless Chromium UI E2E tests
+# BUILD_END: bld-20261222T1545Z-9f4e2a1c | tests/ui_e2e.py | fix SETTINGS_PIN mock target in ui_e2e.py

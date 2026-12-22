@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1530Z-6d9a2c4e | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261222T1545Z-9f4e2a1c | .github/workflows/deploy.yml
 name: Local CI Gate (smart-ic)
 
 on:
@@ -193,11 +193,23 @@ jobs:
               unused = [(ln, nm) for ln, nm in imports if nm not in used]
               return used, undefined, unused
 
+          def extract_dunder_all(body):
+              exported = set()
+              for st in body:
+                  if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in st.targets):
+                      if isinstance(st.value, (ast.List, ast.Tuple, ast.Set)):
+                          for elt in st.value.elts:
+                              if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                  exported.add(elt.value)
+              return exported
+
           undef_cnt = 0
           unused_cnt = 0
           for p in sorted(Path("smart_ic_local_bridge/src").glob("*.py")):
               tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+              exported = extract_dunder_all(tree.body)
               _, undef, unused = check_scope(tree.body, BUILTIN_NAMES)
+              unused = [(ln, nm) for ln, nm in unused if nm not in exported]
               for ln, nm in undef:
                   print(f"ERROR: undefined name '{nm}' in {p}:{ln}")
                   undef_cnt += 1
@@ -225,4 +237,4 @@ jobs:
           python3 -m pip install --quiet playwright
           python3 -m playwright install chromium --with-deps
           python3 tests/ui_e2e.py
-# BUILD_END: bld-20261222T1530Z-6d9a2c4e | .github/workflows/deploy.yml | add Playwright UI E2E check
+# BUILD_END: bld-20261222T1545Z-9f4e2a1c | .github/workflows/deploy.yml | respect __all__ facade exports in AST static check
