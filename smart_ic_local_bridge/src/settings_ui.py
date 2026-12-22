@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -1096,66 +1096,10 @@ def _render_pair_form(
     """
 
 
-def render_settings_page(
-    store: StateStore,
-    *,
-    tab: str = "control",
-    selected_device_id: str = "",
-    pair_id: str = "",
-    view: str = "",
-    interval: str = "",
-    ac_alias: str = "",
-    selected_remote_alias: str = "",
-    selected_ac_alias: str = "",
-    open_remote_box: bool = False,
-    open_ac_box: bool = False,
-    show_help: bool = False,
-    ha_catalog: dict[str, Any] | None = None,
-    flash_msg: str = "",
-    flash_level: str = "ok",
-    validation_result: dict[str, Any] | None = None,
-    base_path: str = "",
-) -> str:
-    active_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
-    devices = [device_row_to_ui_dict(d) for d in store.list_device_states()]
-    profiles = store.list_room_profiles()
-    tz_name = store.get_active_tz_name()
-    tz = store.get_active_tz()
-    is_empty = store.is_empty_setup()
-    onboarding_dismissed = store.get_setting("onboarding_dismissed", "0") == "1"
-
-    if not selected_device_id and devices:
-        selected_device_id = str(devices[0].get("device_id") or "")
-    sel_dev = next((d for d in devices if d.get("device_id") == selected_device_id), devices[0] if devices else None)
-
-    nav_items = [
-        ("control", "Управление", False),
-        ("history", "История", False),
-        ("profiles", "Профили", True),
-        ("settings", "Настройки", True),
-    ]
-    nav_html = "".join(
-        f'<a class="tab {"active" if k == active_tab else ""}"{" data-pwa-hide=\"1\"" if pwa_hide else ""} href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
-        for k, label, pwa_hide in nav_items
-    ) + '<a class="tab" data-pwa-hide="1" title="Справка" href="/settings?tab=settings&help=1">?</a>'
-
-    tab_titles = {k: label for k, label, _ in nav_items}
-    bc_items: list[tuple[str, str]] = [(tab_titles.get(active_tab, "Управление"), "")]
-    if active_tab in ("params", "profiles", "history") and sel_dev:
-        bc_items = [
-            (tab_titles[active_tab], f"/settings?tab={active_tab}"),
-            (_format_pair_short(sel_dev), ""),
-        ]
-
-    flash_html = (
-        f'<div class="alert {html.escape(flash_level)}">{html.escape(flash_msg)}</div>'
-        if flash_msg
-        else ""
-    )
-
-    onboarding_modal_html = ""
-    if (is_empty and not onboarding_dismissed) or show_help:
-        onboarding_modal_html = f"""
+def _render_onboarding_modal_if_needed(is_empty: bool, onboarding_dismissed: bool, show_help: bool) -> str:
+    if not ((is_empty and not onboarding_dismissed) or show_help):
+        return ""
+    return f"""
         <div class="modal-backdrop">
           <div class="modal-box">
             <h3 style="margin-top:0;">Памятка Smart-IC Local Bridge</h3>
@@ -1168,45 +1112,44 @@ def render_settings_page(
         </div>
         """
 
-    body_html = ""
-    if active_tab == "control":
-        if not sel_dev:
-            body_html = '<div class="card"><p class="muted">Нет настроенных пар. Перейдите во вкладку «Настройки».</p></div>'
-        else:
-            did = str(sel_dev.get("device_id") or "")
-            did_q = html.escape(did, quote=True)
-            rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
-            ctrl = store.get_control_state(did) or {}
-            is_on = bool(sel_dev.get("assumed_is_on", False))
-            season = str(sel_dev.get("season_mode") or "winter").strip().lower()
-            target_t = sel_dev.get("target_temp_c", 24.0)
-            auto_enabled = bool(rule.get("auto_enabled", True))
-            vac = bool(sel_dev.get("vacation_mode", False))
-            fsm = str(ctrl.get("fsm_state") or "IDLE_OFF")
-            now_utc = datetime.now(timezone.utc)
-            win_info = resolve_effective_window(
-                now_utc.astimezone(tz), normalize_hhmm(rule.get("window_start")), normalize_hhmm(rule.get("window_end")), ctrl, now_utc=now_utc
-            )
-            ov_badge = ""
-            if win_info.get("override_active") and win_info.get("override_until"):
-                ov_dt = parse_utc_dt(win_info["override_until"])
-                ov_hhmm = ov_dt.astimezone(tz).strftime("%H:%M") if ov_dt else ""
-                if ov_hhmm:
-                    ov_lbl = "Досрочный старт до" if win_info.get("override_mode") == "force_in" else "Досрочный стоп до"
-                    ov_badge = f' <span class="badge warn">{ov_lbl} {html.escape(ov_hhmm)}</span>'
-            on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge off">ВЫКЛ</span>'
-            auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge warn">Авто: ВЫКЛ</span>'
-            vac_badge = '<span class="badge warn">Отпуск: ВКЛ</span>' if vac else '<span class="badge off">Отпуск: ВЫКЛ</span>'
-            t_str = f"{sel_dev['temperature_c']:.1f} °C" if sel_dev.get("temperature_c") is not None else "—"
-            h_str = f"{sel_dev['humidity_pct']:.0f} %" if sel_dev.get("humidity_pct") is not None else "—"
-            upd_str = _fmt_local_ts(sel_dev.get("updated_at"), tz)
 
-            cycle_btn_html = ""
-            if win_info.get("has_window"):
-                cmd_val, cmd_lbl = ("cycle_stop", "Завершить цикл") if win_info.get("in_window") else ("cycle_start", "Запустить цикл")
-                cycle_btn_html = f'<button type="submit" name="mode_cmd" value="{cmd_val}" class="btn btn-neutral">{cmd_lbl}</button>'
+def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_dev: dict[str, Any] | None, tz: tzinfo) -> str:
+    if not sel_dev:
+        return '<div class="card"><p class="muted">Нет настроенных пар. Перейдите во вкладку «Настройки».</p></div>'
+    did = str(sel_dev.get("device_id") or "")
+    did_q = html.escape(did, quote=True)
+    rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
+    ctrl = store.get_control_state(did) or {}
+    is_on = bool(sel_dev.get("assumed_is_on", False))
+    season = str(sel_dev.get("season_mode") or "winter").strip().lower()
+    target_t = sel_dev.get("target_temp_c", 24.0)
+    auto_enabled = bool(rule.get("auto_enabled", True))
+    vac = bool(sel_dev.get("vacation_mode", False))
+    fsm = str(ctrl.get("fsm_state") or "IDLE_OFF")
+    now_utc = datetime.now(timezone.utc)
+    win_info = resolve_effective_window(
+        now_utc.astimezone(tz), normalize_hhmm(rule.get("window_start")), normalize_hhmm(rule.get("window_end")), ctrl, now_utc=now_utc
+    )
+    ov_badge = ""
+    if win_info.get("override_active") and win_info.get("override_until"):
+        ov_dt = parse_utc_dt(win_info["override_until"])
+        ov_hhmm = ov_dt.astimezone(tz).strftime("%H:%M") if ov_dt else ""
+        if ov_hhmm:
+            ov_lbl = "Досрочный старт до" if win_info.get("override_mode") == "force_in" else "Досрочный стоп до"
+            ov_badge = f' <span class="badge warn">{ov_lbl} {html.escape(ov_hhmm)}</span>'
+    on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge off">ВЫКЛ</span>'
+    auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge warn">Авто: ВЫКЛ</span>'
+    vac_badge = '<span class="badge warn">Отпуск: ВКЛ</span>' if vac else '<span class="badge off">Отпуск: ВЫКЛ</span>'
+    t_str = f"{sel_dev['temperature_c']:.1f} °C" if sel_dev.get("temperature_c") is not None else "—"
+    h_str = f"{sel_dev['humidity_pct']:.0f} %" if sel_dev.get("humidity_pct") is not None else "—"
+    upd_str = _fmt_local_ts(sel_dev.get("updated_at"), tz)
 
-            body_html = _render_device_selector("control", devices, did) + f"""
+    cycle_btn_html = ""
+    if win_info.get("has_window"):
+        cmd_val, cmd_lbl = ("cycle_stop", "Завершить цикл") if win_info.get("in_window") else ("cycle_start", "Запустить цикл")
+        cycle_btn_html = f'<button type="submit" name="mode_cmd" value="{cmd_val}" class="btn btn-neutral">{cmd_lbl}</button>'
+
+    return _render_device_selector("control", devices, did) + f"""
             <div class="card">
               <div class="card-head" style="margin-bottom:6px;">
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
@@ -1260,49 +1203,52 @@ def render_settings_page(
             </div>
             """
 
-    elif active_tab == "profiles":
-        body_html = _render_profiles_tab(store, devices, profiles, sel_dev, tz)
 
-    elif active_tab == "history":
-        if not sel_dev:
-            body_html = '<div class="card"><p class="muted">Нет пар для отображения истории.</p></div>'
-        else:
-            did = str(sel_dev.get("device_id") or "")
-            rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
-            win_start = normalize_hhmm(rule.get("window_start"))
-            win_end = normalize_hhmm(rule.get("window_end"))
-            hyst = max(0.0, float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0))
-            target_t = safe_float(sel_dev.get("target_temp_c"), 24.0)
-            low_thr, high_thr = round(target_t - hyst, 2), round(target_t + hyst, 2)
+def _render_history_tab(
+    store: StateStore,
+    devices: list[dict[str, Any]],
+    sel_dev: dict[str, Any] | None,
+    interval: str,
+    tz: tzinfo,
+) -> str:
+    if not sel_dev:
+        return '<div class="card"><p class="muted">Нет пар для отображения истории.</p></div>'
+    did = str(sel_dev.get("device_id") or "")
+    rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    hyst = max(0.0, float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0))
+    target_t = safe_float(sel_dev.get("target_temp_c"), 24.0)
+    low_thr, high_thr = round(target_t - hyst, 2), round(target_t + hyst, 2)
 
-            min_ts, max_ts = store.query_telemetry_bounds(did)
-            intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, tz, max_items=8)
-            active_iv = next((iv for iv in intervals if iv["key"] == interval), intervals[0])
-            pts = store.query_telemetry_range(
-                did,
-                active_iv["plot_start"].astimezone(timezone.utc),
-                active_iv["plot_end"].astimezone(timezone.utc),
-            )
-            svg_html, stats = _render_history_svg(
-                pts,
-                active_iv["plot_start"],
-                active_iv["plot_end"],
-                tz,
-                low_thr,
-                high_thr,
-                win_start_local=active_iv["win_start"],
-                win_end_local=active_iv["win_end"],
-            )
-            dev_opts = "".join(
-                f'<option value="{html.escape(str(d.get("device_id") or ""), quote=True)}" {"selected" if d.get("device_id") == did else ""}>'
-                f'{html.escape(_format_pair_short(d))}</option>'
-                for d in devices
-            )
-            iv_opts = "".join(
-                f'<option value="{html.escape(iv["key"], quote=True)}" {"selected" if iv["key"] == active_iv["key"] else ""}>{html.escape(iv["label"])}</option>'
-                for iv in intervals
-            )
-            body_html = f"""
+    min_ts, max_ts = store.query_telemetry_bounds(did)
+    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, tz, max_items=8)
+    active_iv = next((iv for iv in intervals if iv["key"] == interval), intervals[0])
+    pts = store.query_telemetry_range(
+        did,
+        active_iv["plot_start"].astimezone(timezone.utc),
+        active_iv["plot_end"].astimezone(timezone.utc),
+    )
+    svg_html, stats = _render_history_svg(
+        pts,
+        active_iv["plot_start"],
+        active_iv["plot_end"],
+        tz,
+        low_thr,
+        high_thr,
+        win_start_local=active_iv["win_start"],
+        win_end_local=active_iv["win_end"],
+    )
+    dev_opts = "".join(
+        f'<option value="{html.escape(str(d.get("device_id") or ""), quote=True)}" {"selected" if d.get("device_id") == did else ""}>'
+        f'{html.escape(_format_pair_short(d))}</option>'
+        for d in devices
+    )
+    iv_opts = "".join(
+        f'<option value="{html.escape(iv["key"], quote=True)}" {"selected" if iv["key"] == active_iv["key"] else ""}>{html.escape(iv["label"])}</option>'
+        for iv in intervals
+    )
+    return f"""
             <div class="card">
               <form method="get" action="/settings" class="grid2" style="margin-bottom:10px;">
                 <input type="hidden" name="tab" value="history">
@@ -1335,85 +1281,73 @@ def render_settings_page(
             </div>
             """
 
-    elif active_tab == "settings":
-        cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
-        saved_remotes = store.list_remotes()
-        saved_acs = store.list_air_conditioners()
-        if view == "ir":
-            target_ac_alias = ac_alias or (str(sel_dev.get("ac_alias") or sel_dev.get("ir_device_name") or "") if sel_dev else "")
-            ac_obj = store.get_air_conditioner(target_ac_alias)
-            if ac_obj:
-                pair_rem_eid = ""
-                if pair_id:
-                    pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
-                    if pdev:
-                        pair_rem_eid = str((pdev.get("entity_mapping") or {}).get("remote_entity") or "")
-                ac_title = str(ac_obj.get("ac_name") or target_ac_alias or "Кондиционер").strip()
-                bc_items = [("Настройки", "/settings?tab=settings")]
-                if pair_id:
-                    pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
-                    p_lbl = f"Пара: {_format_pair_short(pdev)}" if pdev else f"Пара: {pair_id}"
-                    bc_items.append((p_lbl, f"/settings?tab=settings&pair_id={pair_id}"))
-                bc_items.append((f"ИК-коды: {ac_title}", ""))
-                body_html = _render_ir_config_view(
-                    ac_obj,
-                    saved_acs,
-                    cat,
-                    pair_id=pair_id,
-                    pair_remote_eid=pair_rem_eid,
-                )
-            else:
-                body_html = '<div class="card"><p class="muted">Кондиционер для настройки ИК-кодов не найден.</p></div>'
-        elif pair_id == "__new__":
-            bc_items = [("Настройки", "/settings?tab=settings"), ("Новая пара", "")]
-            body_html = _render_pair_form(
-                cat,
-                None,
-                saved_remotes,
-                saved_acs,
-                is_new=True,
-                selected_remote_alias=selected_remote_alias,
-                selected_ac_alias=selected_ac_alias,
-                open_remote_box=open_remote_box,
-                open_ac_box=open_ac_box,
-                validation_result=validation_result,
-                base_path=base_path,
-            )
-        elif pair_id:
-            target = next((d for d in devices if d.get("device_id") == pair_id), None)
-            if target:
-                bc_items = [("Настройки", "/settings?tab=settings"), (f"Пара: {_format_pair_short(target)}", "")]
-                body_html = _render_pair_form(
-                    cat,
-                    target,
-                    saved_remotes,
-                    saved_acs,
-                    is_new=False,
-                    selected_remote_alias=selected_remote_alias,
-                    selected_ac_alias=selected_ac_alias,
-                    open_remote_box=open_remote_box,
-                    open_ac_box=open_ac_box,
-                    validation_result=validation_result,
-                    base_path=base_path,
-                )
-            else:
-                body_html = '<div class="card"><p class="muted">Пара не найдена.</p></div>'
-        else:
-            pair_rows: list[str] = []
-            for d in devices:
-                did = str(d.get("device_id") or "")
-                did_q = html.escape(did, quote=True)
-                pair_lbl = _format_pair_label(d)
-                pair_rows.append(
-                    f'<a class="pair-row-link" href="/settings?tab=settings&pair_id={did_q}">{html.escape(pair_lbl)}</a>'
-                )
-            pairs_list_html = "".join(pair_rows) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
 
-            tz_opts = "".join(
-                f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
-                for t in SUPPORTED_TIMEZONES
-            )
-            body_html = f"""
+def _render_settings_tab_body(
+    store: StateStore,
+    devices: list[dict[str, Any]],
+    sel_dev: dict[str, Any] | None,
+    tz_name: str,
+    *,
+    pair_id: str,
+    view: str,
+    ac_alias: str,
+    selected_remote_alias: str,
+    selected_ac_alias: str,
+    open_remote_box: bool,
+    open_ac_box: bool,
+    ha_catalog: dict[str, Any] | None,
+    validation_result: dict[str, Any] | None,
+    base_path: str,
+) -> tuple[str, list[tuple[str, str]] | None]:
+    cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
+    saved_remotes = store.list_remotes()
+    saved_acs = store.list_air_conditioners()
+    if view == "ir":
+        target_ac_alias = ac_alias or (str(sel_dev.get("ac_alias") or sel_dev.get("ir_device_name") or "") if sel_dev else "")
+        ac_obj = store.get_air_conditioner(target_ac_alias)
+        if not ac_obj:
+            return '<div class="card"><p class="muted">Кондиционер для настройки ИК-кодов не найден.</p></div>', None
+        pair_rem_eid = ""
+        bc_items: list[tuple[str, str]] = [("Настройки", "/settings?tab=settings")]
+        if pair_id:
+            pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
+            if pdev:
+                pair_rem_eid = str((pdev.get("entity_mapping") or {}).get("remote_entity") or "")
+            p_lbl = f"Пара: {_format_pair_short(pdev)}" if pdev else f"Пара: {pair_id}"
+            bc_items.append((p_lbl, f"/settings?tab=settings&pair_id={pair_id}"))
+        ac_title = str(ac_obj.get("ac_name") or target_ac_alias or "Кондиционер").strip()
+        bc_items.append((f"ИК-коды: {ac_title}", ""))
+        return _render_ir_config_view(ac_obj, saved_acs, cat, pair_id=pair_id, pair_remote_eid=pair_rem_eid), bc_items
+
+    if pair_id == "__new__":
+        return _render_pair_form(
+            cat, None, saved_remotes, saved_acs, is_new=True,
+            selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
+            open_remote_box=open_remote_box, open_ac_box=open_ac_box,
+            validation_result=validation_result, base_path=base_path,
+        ), [("Настройки", "/settings?tab=settings"), ("Новая пара", "")]
+
+    if pair_id:
+        target = next((d for d in devices if d.get("device_id") == pair_id), None)
+        if not target:
+            return '<div class="card"><p class="muted">Пара не найдена.</p></div>', None
+        return _render_pair_form(
+            cat, target, saved_remotes, saved_acs, is_new=False,
+            selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
+            open_remote_box=open_remote_box, open_ac_box=open_ac_box,
+            validation_result=validation_result, base_path=base_path,
+        ), [("Настройки", "/settings?tab=settings"), (f"Пара: {_format_pair_short(target)}", "")]
+
+    pair_rows = [
+        f'<a class="pair-row-link" href="/settings?tab=settings&pair_id={html.escape(str(d.get("device_id") or ""), quote=True)}">{html.escape(_format_pair_label(d))}</a>'
+        for d in devices
+    ]
+    pairs_list_html = "".join(pair_rows) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
+    tz_opts = "".join(
+        f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
+        for t in SUPPORTED_TIMEZONES
+    )
+    body = f"""
             <div class="card">
               <div class="card-head">
                 <h3>Пары (Пульт / Кондиционер)</h3>
@@ -1449,6 +1383,79 @@ def render_settings_page(
               </div>
             </div>
             """
+    return body, None
+
+
+def render_settings_page(
+    store: StateStore,
+    *,
+    tab: str = "control",
+    selected_device_id: str = "",
+    pair_id: str = "",
+    view: str = "",
+    interval: str = "",
+    ac_alias: str = "",
+    selected_remote_alias: str = "",
+    selected_ac_alias: str = "",
+    open_remote_box: bool = False,
+    open_ac_box: bool = False,
+    show_help: bool = False,
+    ha_catalog: dict[str, Any] | None = None,
+    flash_msg: str = "",
+    flash_level: str = "ok",
+    validation_result: dict[str, Any] | None = None,
+    base_path: str = "",
+) -> str:
+    active_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
+    devices = [device_row_to_ui_dict(d) for d in store.list_device_states()]
+    profiles = store.list_room_profiles()
+    tz_name = store.get_active_tz_name()
+    tz = store.get_active_tz()
+
+    if not selected_device_id and devices:
+        selected_device_id = str(devices[0].get("device_id") or "")
+    sel_dev = next((d for d in devices if d.get("device_id") == selected_device_id), devices[0] if devices else None)
+
+    nav_items = [
+        ("control", "Управление", False),
+        ("history", "История", False),
+        ("profiles", "Профили", True),
+        ("settings", "Настройки", True),
+    ]
+    nav_html = "".join(
+        f'<a class="tab {"active" if k == active_tab else ""}"{" data-pwa-hide=\"1\"" if pwa_hide else ""} href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
+        for k, label, pwa_hide in nav_items
+    ) + '<a class="tab" data-pwa-hide="1" title="Справка" href="/settings?tab=settings&help=1">?</a>'
+
+    tab_titles = {k: label for k, label, _ in nav_items}
+    bc_items: list[tuple[str, str]] = [(tab_titles.get(active_tab, "Управление"), "")]
+    if active_tab in ("params", "profiles", "history") and sel_dev:
+        bc_items = [
+            (tab_titles[active_tab], f"/settings?tab={active_tab}"),
+            (_format_pair_short(sel_dev), ""),
+        ]
+
+    flash_html = f'<div class="alert {html.escape(flash_level)}">{html.escape(flash_msg)}</div>' if flash_msg else ""
+    onboarding_modal_html = _render_onboarding_modal_if_needed(
+        store.is_empty_setup(), store.get_setting("onboarding_dismissed", "0") == "1", show_help
+    )
+
+    if active_tab == "control":
+        body_html = _render_control_tab(store, devices, sel_dev, tz)
+    elif active_tab == "profiles":
+        body_html = _render_profiles_tab(store, devices, profiles, sel_dev, tz)
+    elif active_tab == "history":
+        body_html = _render_history_tab(store, devices, sel_dev, interval, tz)
+    else:
+        body_html, custom_bc = _render_settings_tab_body(
+            store, devices, sel_dev, tz_name,
+            pair_id=pair_id, view=view, ac_alias=ac_alias,
+            selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
+            open_remote_box=open_remote_box, open_ac_box=open_ac_box,
+            ha_catalog=ha_catalog, validation_result=validation_result, base_path=base_path,
+        )
+        if custom_bc:
+            bc_items = custom_bc
 
     if show_help:
         bc_items = [("Настройки", "/settings?tab=settings"), ("Справка", "")]
@@ -1503,4 +1510,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/settings_ui.py | include profile usage in prof_meta and confirmDeleteProfile
+# BUILD_END: bld-20261222T1400Z-8e2f4a9c | smart_ic_local_bridge/src/settings_ui.py | decompose render_settings_page into tab helpers

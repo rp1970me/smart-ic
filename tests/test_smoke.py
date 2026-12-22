@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -858,6 +858,10 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         from config import ADDON_VERSION
         self.assertNotEqual(ADDON_VERSION, 'dev')
         self.assertIn(f'/assets/app.css?v={ADDON_VERSION}', body)
+        css_txt = (SRC_DIR / "assets" / "app.css").read_text(encoding="utf-8")
+        self.assertTrue(css_txt.lstrip().startswith("/* FILE_BUILD:"))
+        self.assertIn("/* BUILD_END:", css_txt)
+
         self.assertIn(f'/assets/app.js?v={ADDON_VERSION}', body)
         r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
         self.assertEqual(r_css["statusCode"], 200)
@@ -1121,4 +1125,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py | test profile delete report and rename uniqueness
+# BUILD_END: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py | assert FILE_BUILD/BUILD_END markers in app.css
