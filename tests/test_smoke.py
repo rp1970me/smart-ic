@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0950Z-4c8a2e1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1015Z-6f2a9d31 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -336,8 +336,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("icon-btn", r_pair_open["body"])
         self.assertIn("id=\"remote-obj-box\" style=\"display:block;", r_pair_open["body"])
         self.assertIn("id=\"ac-obj-box\" style=\"display:block;", r_pair_open["body"])
-        self.assertIn("ir-preset-", r_pair_open["body"])
-        self.assertIn("ir-existing-", r_pair_open["body"])
+        import base64 as _b64
+        r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        js_txt = _b64.b64decode(r_js["body"]).decode("utf-8") if r_js.get("isBase64Encoded") else str(r_js["body"])
+        self.assertIn("ir-preset-", js_txt)
+        self.assertIn("ir-existing-", js_txt)
 
 
 
@@ -676,9 +679,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
         self.assertEqual(r_ctrl["statusCode"], 200)
         b_ctrl = r_ctrl["body"]
-        self.assertIn("grid-template-columns:1fr 1fr", b_ctrl)
-        self.assertIn("smart_ic_scroll_post", b_ctrl)
-        self.assertIn("applyZoomLayout", b_ctrl)
+        import base64 as _b64_css
+        r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
+        css_txt = _b64_css.b64decode(r_css["body"]).decode("utf-8") if r_css.get("isBase64Encoded") else str(r_css["body"])
+        self.assertIn("grid-template-columns:1fr 1fr", css_txt)
+        r_js2 = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        js_txt2 = _b64_css.b64decode(r_js2["body"]).decode("utf-8") if r_js2.get("isBase64Encoded") else str(r_js2["body"])
+        self.assertIn("smart_ic_scroll_post", js_txt2)
+        self.assertIn("applyZoomLayout", js_txt2)
         # Tab order: Управление -> История -> Профили -> Настройки
         i_ctrl = b_ctrl.index(">Управление</a>")
         i_hist = b_ctrl.index(">История</a>")
@@ -845,9 +853,17 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         r_pair = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
         self.assertEqual(r_pair["statusCode"], 200)
+        import base64 as _b64
         body = r_pair["body"]
-        fn_rem = body.split("function onPairRemoteSelectChange()", 1)[1].split("function onPairAcSelectChange()", 1)[0]
-        fn_ac = body.split("function onPairAcSelectChange()", 1)[1].split("function onRemoteDeviceChanged()", 1)[0]
+        self.assertIn('/assets/app.css?v=2.0.15', body)
+        self.assertIn('/assets/app.js?v=2.0.15', body)
+        r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
+        self.assertEqual(r_css["statusCode"], 200)
+        r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        self.assertEqual(r_js["statusCode"], 200)
+        js_body = _b64.b64decode(r_js["body"]).decode("utf-8") if r_js.get("isBase64Encoded") else str(r_js["body"])
+        fn_rem = js_body.split("function onPairRemoteSelectChange()", 1)[1].split("function onPairAcSelectChange()", 1)[0]
+        fn_ac = js_body.split("function onPairAcSelectChange()", 1)[1].split("function onRemoteDeviceChanged()", 1)[0]
         self.assertNotIn("acDot", fn_rem)
         self.assertIn("acDot.className = 'rem-status-dot st-' + aCls;", fn_ac)
 
@@ -1021,4 +1037,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T0950Z-4c8a2e1d | tests/test_smoke.py | add v2.0.14 tests for remote rename, local_settings backup, clone_ir_*, and legacy upsert_device
+# BUILD_END: bld-20261222T1015Z-6f2a9d31 | tests/test_smoke.py | verify external /assets/app.css and /assets/app.js delivery

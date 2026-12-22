@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -122,6 +122,10 @@ def dispatch_http_request(
         return _asset_response("smart-ic-192.png", "image/png")
     if clean_path == "/smart-ic-512.png":
         return _asset_response("smart-ic-512.png", "image/png")
+    if clean_path == "/assets/app.css":
+        return _asset_response("app.css", "text/css; charset=utf-8")
+    if clean_path == "/assets/app.js":
+        return _asset_response("app.js", "application/javascript; charset=utf-8")
 
     if clean_path == "/settings":
         if m == "POST":
@@ -376,4 +380,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/runner.py | add GET /api/v1/settings/backup endpoint
+# BUILD_END: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/runner.py | serve /assets/app.css and /assets/app.js static assets
