@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1355Z-d9f3a2e1 | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -1207,6 +1207,134 @@ class StateStore:
             self._conn.commit()
             return cur.rowcount > 0
 
+    def update_room_profile_description(self, profile_id: str, new_description: str) -> bool:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return False
+        desc = str(new_description or "").strip()
+        now_iso = _utc_iso()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT params_json FROM ic_room_profiles WHERE profile_id=?",
+                (pid,),
+            ).fetchone()
+            if not row:
+                return False
+            try:
+                params = json.loads(str(row["params_json"] or "{}"))
+            except (json.JSONDecodeError, TypeError):
+                params = {}
+            if not isinstance(params, dict):
+                params = {}
+            params["description"] = desc
+            cur = self._conn.execute(
+                "UPDATE ic_room_profiles SET params_json=?, updated_at=? WHERE profile_id=?",
+                (json.dumps(params, ensure_ascii=False), now_iso, pid),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def export_all_settings_backup(self) -> str:
+        with self._lock:
+            local_settings = {
+                str(r["key"]): str(r["value"] or "")
+                for r in self._conn.execute("SELECT key, value FROM local_settings ORDER BY key").fetchall()
+            }
+            remotes = [dict(r) for r in self._conn.execute("SELECT * FROM ic_remotes ORDER BY remote_alias").fetchall()]
+            air_conditioners = [dict(r) for r in self._conn.execute("SELECT * FROM ic_air_conditioners ORDER BY ac_alias").fetchall()]
+            devices = [dict(r) for r in self._conn.execute("SELECT * FROM ic_devices ORDER BY device_id").fetchall()]
+            room_profiles = [dict(r) for r in self._conn.execute("SELECT * FROM ic_room_profiles ORDER BY profile_name, profile_id").fetchall()]
+            regulation_rules = [dict(r) for r in self._conn.execute("SELECT * FROM ic_regulation_rules ORDER BY device_id").fetchall()]
+        return json.dumps(
+            {
+                "schema": "smart-ic-settings-v1",
+                "exported_at": _utc_iso(),
+                "local_settings": local_settings,
+                "remotes": remotes,
+                "air_conditioners": air_conditioners,
+                "devices": devices,
+                "room_profiles": room_profiles,
+                "regulation_rules": regulation_rules,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    def import_all_settings_backup(self, raw_text: str) -> dict[str, int]:
+        s = str(raw_text or "").strip()
+        if not s:
+            raise ValueError("Файл настроек пуст.")
+        try:
+            parsed = json.loads(s)
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise ValueError(f"Некорректный JSON в файле настроек: {exc}") from exc
+        if not isinstance(parsed, dict) or parsed.get("schema") != "smart-ic-settings-v1":
+            raise ValueError("Неверный формат файла настроек (ожидается schema: smart-ic-settings-v1).")
+
+        local_settings = parsed.get("local_settings") if isinstance(parsed.get("local_settings"), dict) else {}
+        remotes = [r for r in (parsed.get("remotes") or []) if isinstance(r, dict) and str(r.get("remote_alias") or "").strip()]
+        acs = [a for a in (parsed.get("air_conditioners") or []) if isinstance(a, dict) and str(a.get("ac_alias") or "").strip()]
+        devices = [d for d in (parsed.get("devices") or []) if isinstance(d, dict) and str(d.get("device_id") or "").strip()]
+        profiles = [p for p in (parsed.get("room_profiles") or []) if isinstance(p, dict) and str(p.get("profile_id") or "").strip()]
+        rules = [r for r in (parsed.get("regulation_rules") or []) if isinstance(r, dict) and str(r.get("device_id") or "").strip()]
+
+        now_iso = _utc_iso()
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM ic_regulation_rules")
+            self._conn.execute("DELETE FROM ic_devices")
+            self._conn.execute("DELETE FROM ic_air_conditioners")
+            self._conn.execute("DELETE FROM ic_remotes")
+            self._conn.execute("DELETE FROM ic_room_profiles")
+
+            for k, v in local_settings.items():
+                key_s = str(k or "").strip()
+                if key_s:
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO local_settings(key, value) VALUES (?, ?)",
+                        (key_s, "" if v is None else str(v)),
+                    )
+
+            def _bulk_restore(table: str, items: list[dict[str, Any]]) -> None:
+                cols = [str(c[1]) for c in self._conn.execute(f"PRAGMA table_info({table})").fetchall()]
+                if not cols:
+                    return
+                for item in items:
+                    row_map = {c: item[c] for c in cols if c in item}
+                    if "updated_at" in cols and not row_map.get("updated_at"):
+                        row_map["updated_at"] = now_iso
+                    if not row_map:
+                        continue
+                    use_cols = list(row_map.keys())
+                    cols_sql = ", ".join(use_cols)
+                    ph_sql = ", ".join("?" for _ in use_cols)
+                    self._conn.execute(
+                        f"INSERT OR REPLACE INTO {table} ({cols_sql}) VALUES ({ph_sql})",
+                        tuple(row_map[c] for c in use_cols),
+                    )
+
+            _bulk_restore("ic_remotes", remotes)
+            _bulk_restore("ic_air_conditioners", acs)
+            _bulk_restore("ic_devices", devices)
+            _bulk_restore("ic_room_profiles", profiles)
+            _bulk_restore("ic_regulation_rules", rules)
+
+            valid_dids = [str(d.get("device_id") or "").strip() for d in devices if str(d.get("device_id") or "").strip()]
+            if valid_dids:
+                ph = ",".join("?" for _ in valid_dids)
+                self._conn.execute(f"DELETE FROM ic_telemetry_points WHERE device_id NOT IN ({ph})", tuple(valid_dids))
+                self._conn.execute(f"DELETE FROM ic_control_state WHERE device_id NOT IN ({ph})", tuple(valid_dids))
+            else:
+                self._conn.execute("DELETE FROM ic_telemetry_points")
+                self._conn.execute("DELETE FROM ic_control_state")
+
+        return {
+            "remotes": len(remotes),
+            "air_conditioners": len(acs),
+            "devices": len(devices),
+            "profiles": len(profiles),
+            "rules": len(rules),
+        }
+
     def delete_room_profile(self, profile_id: str) -> None:
         pid = str(profile_id or "").strip()
         with self._lock:
@@ -1803,4 +1931,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261221T1355Z-d9f3a2e1 | smart_ic_local_bridge/src/local_storage.py | add window helpers and telemetry range queries
+# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/local_storage.py | add profile description update, full settings backup export and transactional restore with orphan cleanup

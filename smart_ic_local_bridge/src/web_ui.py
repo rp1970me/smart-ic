@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -746,6 +746,32 @@ def handle_settings_post(
             lvl = "err"
         tab = "profiles"
 
+    elif action == "profile_update_desc":
+        pid = str(form.get("profile_id") or "").strip()
+        new_desc = str(form.get("new_profile_description") or "").strip()
+        if not pid:
+            msg = "Выберите профиль."
+            lvl = "err"
+        elif store.update_room_profile_description(pid, new_desc):
+            msg = "Описание профиля обновлено."
+        else:
+            msg = "Профиль не найден."
+            lvl = "err"
+        tab = "profiles"
+
+    elif action == "restore_all_settings":
+        raw_txt = str(form.get("settings_backup_text") or "")
+        try:
+            counts = store.import_all_settings_backup(raw_txt)
+            msg = (
+                f"Настройки восстановлены: пар {counts['devices']}, пультов {counts['remotes']}, "
+                f"кондиционеров {counts['air_conditioners']}, профилей {counts['profiles']}, правил {counts['rules']}."
+            )
+        except Exception as exc:
+            msg = f"Ошибка загрузки настроек: {exc}"
+            lvl = "err"
+        tab = "settings"
+
     elif action == "profile_delete":
         pid = str(form.get("profile_id") or "").strip()
         if pid:
@@ -867,4 +893,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/web_ui.py | PRG 302 redirects, save_ac pair_id sync, ir_tested_json, and HA WS skip on settings list
+# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/web_ui.py | add profile_update_desc and restore_all_settings POST handlers

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1435Z-e9a4c2b7 | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -656,6 +656,82 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("ac-status-dot", r_pair["body"])
         self.assertIn("rem-status-dot", r_pair["body"])
 
+
+    def test_v210_ui_fixes_backup_desc_dirty_guard_and_tabs(self) -> None:
+        from runner import dispatch_http_request
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт Спальня", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "lg_bed", "device_name": "Спальня", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
+
+        # 1. Control tab: aligned 1fr 1fr grid, tab order, scroll-restore, zoom fix
+        r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
+        self.assertEqual(r_ctrl["statusCode"], 200)
+        b_ctrl = r_ctrl["body"]
+        self.assertIn("grid-template-columns:1fr 1fr", b_ctrl)
+        self.assertIn("smart_ic_scroll_post", b_ctrl)
+        self.assertIn("applyZoomLayout", b_ctrl)
+        # Tab order: Управление -> История -> Профили -> Настройки
+        i_ctrl = b_ctrl.index(">Управление</a>")
+        i_hist = b_ctrl.index(">История</a>")
+        i_prof = b_ctrl.index(">Профили</a>")
+        i_sett = b_ctrl.index(">Настройки</a>")
+        self.assertTrue(i_ctrl < i_hist < i_prof < i_sett)
+
+        # 2. Profiles tab: edit description icon & POST action
+        self.store.upsert_room_profile("prof1", "Ночь", {"target_temp_c": 20.0, "description": "Старое"})
+        r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
+        self.assertIn("btn-prof-edit-desc", r_prof["body"])
+        self.assertIn("toggleProfileDescEdit", r_prof["body"])
+        r_desc = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"},
+            body_text="action=profile_update_desc&profile_id=prof1&new_profile_description=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5+%D0%BE%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D0%B5",
+        )
+        self.assertEqual(r_desc["statusCode"], 302)
+        self.assertEqual(self.store.get_room_profile("prof1")["params"]["description"], "Новое описание")
+
+        # 3. IR editor: dirty-guard modal & Save/Discard buttons
+        r_ir = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_bed", "pair_id": "lg_bed"})
+        self.assertEqual(r_ir["statusCode"], 200)
+        self.assertIn("irDirtyModal", r_ir["body"])
+        self.assertIn("irDirtySaveBtn", r_ir["body"])
+        self.assertIn("irDirtyDiscardBtn", r_ir["body"])
+
+        # 4. Full settings backup & hard restore with orphan telemetry cleanup
+        with self.store._lock:
+            self.store._conn.execute("INSERT INTO ic_telemetry_points(device_id, ts, temperature_c, expires_at) VALUES ('lg_bed', '2026-12-22T01:00:00Z', 20.0, 9999999999)")
+            self.store._conn.execute("INSERT INTO ic_telemetry_points(device_id, ts, temperature_c, expires_at) VALUES ('orphan_dev', '2026-12-22T01:00:00Z', 18.0, 9999999999)")
+            self.store._conn.commit()
+        self.store.upsert_control_state("orphan_dev", {"assumed_is_on": False, "fsm_state": "IDLE_OFF"})
+
+        r_bkp = dispatch_http_request(self.store, self.gw, "GET", "/api/v1/settings/backup", query_params={"download": "1"})
+        self.assertEqual(r_bkp["statusCode"], 200)
+        bkp_json = json.loads(r_bkp["body"])
+        self.assertEqual(bkp_json["schema"], "smart-ic-settings-v1")
+
+        # Add extra profile after backup, then restore backup -> extra profile must be gone, orphan telemetry cleaned
+        self.store.upsert_room_profile("extra_prof", "Лишний", {"target_temp_c": 25.0})
+        from urllib.parse import urlencode
+        r_rest = dispatch_http_request(
+            self.store,
+            self.gw,
+            "POST",
+            "/settings", query_params={"tab": "settings"},
+            body_text=urlencode({"action": "restore_all_settings", "settings_backup_text": r_bkp["body"]}),
+        )
+        self.assertEqual(r_rest["statusCode"], 302)
+        self.assertIsNone(self.store.get_room_profile("extra_prof"))
+        self.assertIsNotNone(self.store.get_room_profile("prof1"))
+        with self.store._lock:
+            orphan_pts = self.store._conn.execute("SELECT COUNT(*) FROM ic_telemetry_points WHERE device_id='orphan_dev'").fetchone()[0]
+            orphan_st = self.store._conn.execute("SELECT COUNT(*) FROM ic_control_state WHERE device_id='orphan_dev'").fetchone()[0]
+            kept_pts = self.store._conn.execute("SELECT COUNT(*) FROM ic_telemetry_points WHERE device_id='lg_bed'").fetchone()[0]
+        self.assertEqual(orphan_pts, 0)
+        self.assertEqual(orphan_st, 0)
+        self.assertEqual(kept_pts, 1)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261221T1435Z-e9a4c2b7 | tests/test_smoke.py | add v2.0.9 layout, short selector, priority, and 3-state dot tests
+# BUILD_END: bld-20261222T0715Z-a7c4e91f | tests/test_smoke.py | add v2.0.10 UI, backup/restore, profile description, and IR dirty-guard tests

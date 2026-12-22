@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -164,6 +164,23 @@ def dispatch_http_request(
                 vacation_mode=payload.get("vacation_mode"),
             )
             return _json_response(res, status_code=200 if res.get("ok") else 400)
+        if clean_path == "/api/v1/settings/backup" and m == "GET":
+            backup_body = store.export_all_settings_backup()
+            dl = str(q.get("download") or "").strip().lower()
+            if dl in ("1", "true", "yes"):
+                return {
+                    "statusCode": 200,
+                    "headers": {
+                        "Content-Type": "application/json; charset=utf-8",
+                        "Content-Disposition": 'attachment; filename="smart_ic_settings_backup.json"',
+                    },
+                    "body": backup_body,
+                }
+            return {
+                "statusCode": 200,
+                "headers": {"Content-Type": "application/json; charset=utf-8"},
+                "body": backup_body,
+            }
         if clean_path == "/api/v1/profiles/backup" and m == "GET":
             backup_body = store.export_room_profiles_backup()
             dl = str(q.get("download") or "").strip().lower()
@@ -359,4 +376,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/runner.py | pass device_id to report endpoint
+# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/runner.py | add GET /api/v1/settings/backup endpoint

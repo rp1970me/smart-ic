@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -537,7 +537,17 @@ def _render_profiles_tab(
               </select>
             </label>
             <div class="muted" style="margin-top:8px;">Сезон: <strong id="ctrl_profile_season">{html.escape(first_info['season'])}</strong> · Обновлён: <strong id="ctrl_profile_created">{html.escape(first_info['created'])}</strong></div>
-            <div id="ctrl_profile_desc" class="muted" style="margin-top:4px;">{html.escape(first_info['desc'])}</div>
+            <div class="inline-row" style="margin-top:4px;gap:6px;align-items:center;">
+              <div id="ctrl_profile_desc" class="muted">{html.escape(first_info['desc'])}</div>
+              <button id="btn-prof-edit-desc" type="button" class="btn sm" {dis_attr} title="Редактировать описание профиля" aria-label="Редактировать описание профиля" style="padding:2px 7px;" onclick="toggleProfileDescEdit(true);">&#9998;</button>
+            </div>
+            <div id="prof-desc-edit-box" style="display:none;margin-top:8px;padding:8px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
+              <div class="inline-row" style="gap:8px;">
+                <input id="inp-prof-desc" type="text" name="new_profile_description" maxlength="400" value="{html.escape(first_info['desc'], quote=True)}" placeholder="Описание профиля" style="flex:1 1 220px;">
+                <button type="submit" class="btn sm primary" onclick="document.getElementById('prof-manage-action').value='profile_update_desc';">Сохранить</button>
+                <button type="button" class="btn sm" onclick="toggleProfileDescEdit(false);">Отмена</button>
+              </div>
+            </div>
 
             <div class="inline-row" style="margin-top:12px;">
               <button id="btn-prof-apply" type="submit" class="btn primary" {dis_attr} onclick="document.getElementById('prof-manage-action').value='control_apply_profile';">Применить</button>
@@ -1108,8 +1118,8 @@ def render_settings_page(
 
     nav_items = [
         ("control", "Управление", False),
-        ("profiles", "Профили", True),
         ("history", "История", False),
+        ("profiles", "Профили", True),
         ("settings", "Настройки", True),
     ]
     nav_html = "".join(
@@ -1409,6 +1419,23 @@ def render_settings_page(
                 <button type="submit" class="btn primary">Сохранить</button>
               </form>
             </div>
+
+            <div class="card">
+              <h3>Резервное копирование</h3>
+              <div class="inline-row" style="justify-content:space-between;gap:12px;">
+                <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">Выгрузить все настройки</a>
+                <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
+              </div>
+              <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
+                <form method="post" action="/settings?tab=settings" class="inline-row" onsubmit="return submitAllSettingsRestore(this);">
+                  <input type="hidden" name="action" value="restore_all_settings">
+                  <input type="hidden" name="settings_backup_text" value="">
+                  <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
+                  <button type="submit" class="btn danger">Загрузить с перезаписью</button>
+                </form>
+                <p class="muted" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие пары, пульты, кондиционеры, ИК-коды, профили и правила, а также удалит телеметрию отсутствующих в файле пар.</p>
+              </div>
+            </div>
             """
 
     if show_help:
@@ -1450,7 +1477,8 @@ def render_settings_page(
   .pair-summary{{display:flex;flex-wrap:wrap;gap:16px;font-size:14px;}}
   h2,h3{{margin:0 0 8px 0;}}
   .grid2{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:end;}}
-  .grid2-ctrl{{display:grid;grid-template-columns:1fr 110px;gap:12px;align-items:end;}}
+  .grid2-ctrl{{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:end;}}
+  .grid2-ctrl select,.grid2-ctrl input[type=number]{{height:38px;min-height:38px;box-sizing:border-box;}}
   .grid3{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}}
   label{{font-size:12px;font-weight:600;color:#24292f;display:flex;flex-direction:column;gap:4px;min-width:0;}}
   label.chk{{flex-direction:row;align-items:center;gap:6px;}}
@@ -1484,12 +1512,12 @@ def render_settings_page(
   .stat-card{{border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;background:#f6f8fa;}}
   .stat-lbl{{font-size:10.5px;color:#57606a;margin-bottom:2px;}}
   .stat-val{{font-size:13px;font-weight:700;color:#1f2328;}}
-  .hist-zoom-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:14px;}}
+  .hist-zoom-ov{{display:none;position:fixed;top:0;left:0;right:0;bottom:0;z-index:9998;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:12px;overflow:hidden;box-sizing:border-box;}}
   .hist-zoom-ov.open{{display:flex;}}
-  .hist-zoom-stage{{position:relative;background:#fff;border-radius:10px;padding:10px 12px;width:94vw;max-width:1100px;max-height:92vh;overflow:auto;box-shadow:0 12px 32px rgba(0,0,0,.35);}}
+  .hist-zoom-stage{{position:relative;flex:0 0 auto;background:#fff;border-radius:10px;padding:10px 12px;width:min(94%,1100px);max-height:90%;overflow:auto;box-sizing:border-box;box-shadow:0 12px 32px rgba(0,0,0,.35);}}
   .hist-zoom-stage svg{{width:100%;height:auto;display:block;}}
-  .hist-zoom-close{{position:fixed;top:12px;right:14px;z-index:9999;width:36px;height:36px;margin:0;padding:0;border-radius:999px;background:#fff;color:#1f2328;font-size:22px;line-height:1;font-weight:700;border:1px solid #d0d7de;cursor:pointer;}}
-  @media (orientation:portrait){{.hist-zoom-stage{{width:92vh;max-width:none;max-height:92vw;transform:rotate(90deg);}}}}
+  .hist-zoom-close{{position:absolute;top:12px;right:14px;z-index:9999;width:36px;height:36px;margin:0;padding:0;border-radius:999px;background:#fff;color:#1f2328;font-size:22px;line-height:1;font-weight:700;border:1px solid #d0d7de;cursor:pointer;}}
+  @media (orientation:portrait){{.hist-zoom-stage.is-portrait{{max-width:none;transform:rotate(90deg);transform-origin:center center;}}}}
   .pwa-bar{{display:none;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid #c5d1de;border-radius:10px;background:#f2f6fa;font-size:12.5px;color:#1f3a5f;}}
   .pwa-bar.show{{display:flex;}}
   .pwa-close{{margin:0;padding:2px 6px;background:transparent;color:#1f3a5f;font-size:16px;line-height:1;border:0;cursor:pointer;}}
@@ -1499,6 +1527,7 @@ def render_settings_page(
   body.is-pwa .tabs{{flex-wrap:nowrap;overflow-x:auto;gap:6px;width:100%;}}
   body.is-pwa .tab{{flex:1 1 0;text-align:center;padding:9px 10px;}}
   body.is-pwa input[type=text],body.is-pwa input[type=number],body.is-pwa input[type=time],body.is-pwa select{{font-size:16px;padding:10px 12px;}}
+  body.is-pwa .grid2-ctrl select,body.is-pwa .grid2-ctrl input[type=number]{{height:44px;min-height:44px;}}
   body.is-pwa .btn{{min-height:44px;}}
   .pair-selectors{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;align-items:end;margin-bottom:14px;}}
   .breadcrumbs{{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px 0;padding:6px 10px;background:#fff;border:1px solid #d0d7de;border-radius:8px;font-size:12px;color:#57606a;}}
@@ -1547,6 +1576,15 @@ function prepareIrCommandSubmit(form, cmd) {{
   if (bSel && bSel.value) return true;
   return prepareButtonPresetSubmit(form);
 }}
+function toggleProfileDescEdit(open) {{
+  const box = document.getElementById('prof-desc-edit-box');
+  if (!box) return;
+  box.style.display = open ? 'block' : 'none';
+  if (open) {{
+    const inp = document.getElementById('inp-prof-desc');
+    if (inp) inp.focus();
+  }}
+}}
 function onProfileSelectChange(sel) {{
   const m = JSON.parse(sel.getAttribute('data-profiles') || '{{}}');
   const x = m[sel.value] || {{}};
@@ -1554,12 +1592,15 @@ function onProfileSelectChange(sel) {{
   document.getElementById('ctrl_profile_season').textContent = x.season || '—';
   document.getElementById('ctrl_profile_created').textContent = x.created || '—';
   const hasVal = Boolean(sel.value);
-  ['btn-prof-apply', 'btn-prof-rename', 'btn-prof-delete'].forEach(id => {{
+  ['btn-prof-apply', 'btn-prof-rename', 'btn-prof-delete', 'btn-prof-edit-desc'].forEach(id => {{
     const b = document.getElementById(id);
     if (b) b.disabled = !hasVal;
   }});
   const ren = document.getElementById('inp-prof-rename');
   if (ren && hasVal) ren.placeholder = x.name || 'Новое название';
+  const descInp = document.getElementById('inp-prof-desc');
+  if (descInp) descInp.value = x.desc || '';
+  toggleProfileDescEdit(false);
 }}
 function onPairRemoteSelectChange() {{
   const sel = document.getElementById('sel-pair-remote');
@@ -1740,6 +1781,21 @@ async function submitProfileRestore(form) {{
   form.submit();
   return false;
 }}
+async function submitAllSettingsRestore(form) {{
+  const inp = document.getElementById('settings-restore-input');
+  if (!inp || !inp.files || inp.files.length === 0) {{ alert('Выберите файл настроек smart_ic_settings_backup.json'); return false; }}
+  if (!confirm('Все текущие настройки, пары, пульты, кондиционеры, ИК-коды и профили будут полностью перезаписаны, а телеметрия отсутствующих пар удалена. Продолжить?')) return false;
+  form.querySelector('input[name="settings_backup_text"]').value = await inp.files[0].text();
+  saveScrollForPost();
+  form.submit();
+  return false;
+}}
+function saveScrollForPost() {{
+  try {{
+    sessionStorage.setItem('smart_ic_scroll_post', '1');
+    sessionStorage.setItem('smart_ic_scroll_y', String(window.scrollY || window.pageYOffset || 0));
+  }} catch (_e) {{}}
+}}
 async function loadButtonPresetFile(inp) {{
   const form = inp.closest('form');
   const pSel = form.querySelector('.btn-preset-sel');
@@ -1829,19 +1885,145 @@ document.addEventListener('DOMContentLoaded', () => {{
       }});
     }}
   }}
+  try {{
+    if (sessionStorage.getItem('smart_ic_scroll_post') === '1') {{
+      sessionStorage.removeItem('smart_ic_scroll_post');
+      const sy = parseInt(sessionStorage.getItem('smart_ic_scroll_y') || '0', 10);
+      if (sy > 0) window.scrollTo(0, sy);
+    }}
+  }} catch (_e) {{}}
+  document.addEventListener('submit', (e) => {{
+    const f = e.target;
+    if (f && f.tagName === 'FORM' && (f.method || '').toLowerCase() === 'post') {{
+      saveScrollForPost();
+    }}
+  }});
+
   const ov = document.getElementById('histZoomOverlay');
   const stage = document.getElementById('histZoomStage');
   const closeBtn = document.getElementById('histZoomClose');
+  const applyZoomLayout = () => {{
+    if (!ov || !stage || !ov.classList.contains('open')) return;
+    const w = ov.clientWidth || window.innerWidth;
+    const h = ov.clientHeight || window.innerHeight;
+    if (h > w) {{
+      stage.classList.add('is-portrait');
+      stage.style.width = Math.max(240, Math.floor(h * 0.88)) + 'px';
+      stage.style.maxHeight = Math.max(200, Math.floor(w * 0.88)) + 'px';
+    }} else {{
+      stage.classList.remove('is-portrait');
+      stage.style.width = '';
+      stage.style.maxHeight = '';
+    }}
+  }};
   document.querySelectorAll('.hist-chart-wrap svg').forEach((svg) => {{
     svg.addEventListener('click', () => {{
       if (!ov || !stage) return;
       stage.innerHTML = '';
-      stage.appendChild(svg.cloneNode(true));
+      const clone = svg.cloneNode(true);
+      clone.removeAttribute('width');
+      clone.removeAttribute('height');
+      clone.style.width = '100%';
+      clone.style.height = 'auto';
+      clone.style.display = 'block';
+      stage.appendChild(clone);
       ov.classList.add('open');
+      applyZoomLayout();
     }});
   }});
+  window.addEventListener('resize', applyZoomLayout);
   if (closeBtn && ov) closeBtn.addEventListener('click', () => ov.classList.remove('open'));
   if (ov) ov.addEventListener('click', (e) => {{ if (e.target === ov) ov.classList.remove('open'); }});
+  document.addEventListener('keydown', (e) => {{ if (e.key === 'Escape' && ov) ov.classList.remove('open'); }});
+
+  const irForms = Array.from(document.querySelectorAll('form[id^="ir-form-"]'));
+  if (irForms.length > 0) {{
+    let irSubmitting = false;
+    let pendingHref = '';
+    const snapForm = (form) => {{
+      const vals = [];
+      form.querySelectorAll('input, select, textarea').forEach((el) => {{
+        if (el.type === 'hidden' || el.type === 'file' || el.type === 'submit' || el.type === 'button') return;
+        const key = el.name || el.className || el.tagName;
+        if (el.type === 'radio' || el.type === 'checkbox') {{
+          vals.push(key + ':' + el.value + '=' + (el.checked ? '1' : '0'));
+        }} else {{
+          vals.push(key + '=' + el.value);
+        }}
+      }});
+      return vals.join('|');
+    }};
+    irForms.forEach((form) => {{
+      form.dataset.initSnap = snapForm(form);
+      const syncDirty = () => {{
+        form.dataset.dirty = (snapForm(form) !== form.dataset.initSnap) ? '1' : '0';
+      }};
+      form.addEventListener('input', syncDirty);
+      form.addEventListener('change', syncDirty);
+      form.addEventListener('submit', () => {{ irSubmitting = true; }});
+    }});
+    const getDirtyIrForms = () => irForms.filter((f) => f.dataset.dirty === '1');
+    const modal = document.getElementById('irDirtyModal');
+    const btnSave = document.getElementById('irDirtySaveBtn');
+    const btnDiscard = document.getElementById('irDirtyDiscardBtn');
+    const btnStay = document.getElementById('irDirtyStayBtn');
+    window.addEventListener('beforeunload', (e) => {{
+      if (!irSubmitting && getDirtyIrForms().length > 0) {{
+        e.preventDefault();
+        e.returnValue = '';
+      }}
+    }});
+    document.addEventListener('click', (e) => {{
+      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a) return;
+      const href = a.getAttribute('href') || '';
+      if (!href || href.startsWith('#') || a.hasAttribute('download')) return;
+      if (getDirtyIrForms().length === 0) return;
+      e.preventDefault();
+      pendingHref = a.href;
+      if (modal) modal.style.display = 'flex';
+    }});
+    if (btnStay && modal) {{
+      btnStay.addEventListener('click', () => {{
+        modal.style.display = 'none';
+        pendingHref = '';
+      }});
+    }}
+    if (btnDiscard) {{
+      btnDiscard.addEventListener('click', () => {{
+        irSubmitting = true;
+        irForms.forEach((f) => {{ f.dataset.dirty = '0'; }});
+        if (modal) modal.style.display = 'none';
+        if (pendingHref) window.location.href = pendingHref;
+      }});
+    }}
+    if (btnSave) {{
+      btnSave.addEventListener('click', async () => {{
+        const dirty = getDirtyIrForms();
+        btnSave.disabled = true;
+        try {{
+          for (const f of dirty) {{
+            const cmd = f.getAttribute('data-default-alias') || '';
+            const actInp = document.getElementById('ir-act-' + cmd);
+            if (actInp) actInp.value = 'save_ir_button';
+            await fetch(f.action, {{
+              method: 'POST',
+              body: new URLSearchParams(new FormData(f)),
+              credentials: 'same-origin',
+            }});
+            f.dataset.dirty = '0';
+          }}
+          irSubmitting = true;
+          if (modal) modal.style.display = 'none';
+          if (pendingHref) window.location.href = pendingHref;
+        }} catch (err) {{
+          alert('Не удалось сохранить изменения: ' + err);
+        }} finally {{
+          btnSave.disabled = false;
+        }}
+      }});
+    }}
+  }}
 }});
 </script>
 </head>
@@ -1858,6 +2040,17 @@ document.addEventListener('DOMContentLoaded', () => {{
     {onboarding_modal_html}
     {body_html}
   </div>
+  <div id="irDirtyModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-label="Несохранённые изменения">
+    <div class="modal-box" style="max-width:420px;">
+      <h3 style="margin-top:0;">Несохранённые изменения</h3>
+      <p class="muted" style="font-size:13px;margin:8px 0 14px;">В редакторе ИК-команд есть несохранённые правки. Сохранить их перед уходом со страницы?</p>
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" id="irDirtyStayBtn" class="btn">Остаться</button>
+        <button type="button" id="irDirtyDiscardBtn" class="btn danger">Отказаться</button>
+        <button type="button" id="irDirtySaveBtn" class="btn primary">Сохранить</button>
+      </div>
+    </div>
+  </div>
   <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
   <script>
   if ('serviceWorker' in navigator) {{
@@ -1868,4 +2061,4 @@ document.addEventListener('DOMContentLoaded', () => {{
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261221T1435Z-e9a4c2b7 | smart_ic_local_bridge/src/settings_ui.py | 640px narrow wrap for control/history, grid2-ctrl, short pair selector, 3-state remote & AC status dots
+# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/settings_ui.py | v2.0.10 UI fixes: 1fr 1fr controls, tab order, POST scroll restore, full backup UI, profile desc edit, IR dirty guard, Ingress iframe zoom fix
