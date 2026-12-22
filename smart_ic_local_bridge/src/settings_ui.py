@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -6,7 +6,7 @@ from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinf
 from pathlib import Path
 from typing import Any
 
-from config import SUPPORTED_TIMEZONES
+from config import ADDON_VERSION, SUPPORTED_TIMEZONES
 from ha_client import resolve_ir_b64
 from local_storage import (
     StateStore,
@@ -1464,8 +1464,8 @@ def render_settings_page(
 <title>Smart-IC Local Bridge</title>
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
-<link rel="stylesheet" href="/assets/app.css?v=2.0.15">
-<script src="/assets/app.js?v=2.0.15"></script>
+<link rel="stylesheet" href="/assets/app.css?v={html.escape(ADDON_VERSION, quote=True)}">
+<script src="/assets/app.js?v={html.escape(ADDON_VERSION, quote=True)}"></script>
 </head>
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
@@ -1501,4 +1501,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/settings_ui.py | extract inline CSS and JS to src/assets/app.css and src/assets/app.js
+# BUILD_END: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/settings_ui.py | parameterize asset cache-busting version from ADDON_VERSION

@@ -1,5 +1,7 @@
-# FILE_BUILD: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/config.py
 import os
+import re
+from pathlib import Path
 from datetime import timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -49,6 +51,20 @@ TEMP_OFFSET_MAX_C = 10.0
 HYSTERESIS_MIN_C = 0.1
 HYSTERESIS_MAX_C = 5.0
 
+def _read_addon_version() -> str:
+    cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    try:
+        txt = cfg_path.read_text(encoding="utf-8")
+        m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return "dev"
+
+
+ADDON_VERSION = _read_addon_version()
+
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261221T0800Z-7a4e9c12 | smart_ic_local_bridge/src/config.py | local HAOS configuration for Smart-IC Local Bridge
+# BUILD_END: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/config.py | read ADDON_VERSION from config.yaml

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1000Z-7e4b91c2 | .github/workflows/sync-notebook-snapshot.yml
+# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot
 
 on:
@@ -58,7 +58,7 @@ jobs:
           release_tag = os.environ.get("RELEASE_TAG", "verified-release").strip()
 
           skip_parts = {".git", "dist", "__pycache__", ".venv", "venv", "node_modules"}
-          include_exts = {".py", ".yml", ".yaml", ".yql", ".sql", ".ps1", ".txt"}
+          include_exts = {".py", ".yml", ".yaml", ".yql", ".sql", ".ps1", ".txt", ".json", ".html", ".css", ".js"}
           max_bytes = 300_000
 
           root = pathlib.Path(".")
@@ -135,6 +135,10 @@ jobs:
                   else "python" if ext == "py"
                   else "sql" if ext in ("yql", "sql")
                   else "powershell" if ext == "ps1"
+                  else "json" if ext == "json"
+                  else "html" if ext == "html"
+                  else "css" if ext == "css"
+                  else "javascript" if ext == "js"
                   else ""
               )
               print(f"### `{rel}`\n```{fence}\n{content}\n```\n")
@@ -148,4 +152,4 @@ jobs:
           name: ${{ env.SNAPSHOT_ARTIFACT }}
           path: ${{ env.SNAPSHOT_FILE }}
           if-no-files-found: error
-# BUILD_END: bld-20261222T1000Z-7e4b91c2 | .github/workflows/sync-notebook-snapshot.yml | render local vs cloud components in snapshot header by branch
+# BUILD_END: bld-20261222T1030Z-5b8e2d1a | .github/workflows/sync-notebook-snapshot.yml | include json, html, css, js in snapshot

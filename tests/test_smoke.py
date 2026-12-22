@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1015Z-6f2a9d31 | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -855,8 +855,10 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_pair["statusCode"], 200)
         import base64 as _b64
         body = r_pair["body"]
-        self.assertIn('/assets/app.css?v=2.0.15', body)
-        self.assertIn('/assets/app.js?v=2.0.15', body)
+        from config import ADDON_VERSION
+        self.assertNotEqual(ADDON_VERSION, 'dev')
+        self.assertIn(f'/assets/app.css?v={ADDON_VERSION}', body)
+        self.assertIn(f'/assets/app.js?v={ADDON_VERSION}', body)
         r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
         self.assertEqual(r_css["statusCode"], 200)
         r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
@@ -1037,4 +1039,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1015Z-6f2a9d31 | tests/test_smoke.py | verify external /assets/app.css and /assets/app.js delivery
+# BUILD_END: bld-20261222T1030Z-5b8e2d1a | tests/test_smoke.py | assert dynamic ADDON_VERSION in UI asset links
