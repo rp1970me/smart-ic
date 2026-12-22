@@ -1,8 +1,9 @@
-# FILE_BUILD: bld-20261222T0920Z-d3e7a1b4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T0925Z-e2f4a81c | tests/test_smoke.py
 import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,12 +44,18 @@ class _FakeGateway(DeviceGateway):
 
 class SmartIcLocalSmokeTests(unittest.TestCase):
     def setUp(self) -> None:
+        import local_storage
         self.tmp = tempfile.TemporaryDirectory()
+        self._log_patcher = unittest.mock.patch.object(
+            local_storage, "LOCAL_LOG_DIR", str(Path(self.tmp.name) / "logs")
+        )
+        self._log_patcher.start()
         self.db_path = str(Path(self.tmp.name) / "test.db")
         self.store = StateStore(self.db_path)
         self.gw = _FakeGateway()
 
     def tearDown(self) -> None:
+        self._log_patcher.stop()
         self.store.close()
         self.tmp.cleanup()
 
@@ -853,4 +860,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T0920Z-d3e7a1b4 | tests/test_smoke.py | add audit fix tests for acDot JS and manual telemetry read warning
+# BUILD_END: bld-20261222T0925Z-e2f4a81c | tests/test_smoke.py | isolate LOCAL_LOG_DIR to temp dir in smoke tests for CI
