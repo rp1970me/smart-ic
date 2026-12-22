@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1530Z-6d9a2c4e | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1605Z-4c8e2a9b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1241,6 +1241,90 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertLessEqual(js_txt.count("confirm("), 1)
 
 
+
+    def test_v228_save_pair_remote_entity_ir_preset_single_select_and_update_profile(self) -> None:
+        import re
+        # 1) save_pair updates remote_entity on existing remote
+        self.store.upsert_remote({
+            "remote_alias": "rem_bed",
+            "remote_name": "Пульт Спальня",
+            "ha_device_id": "ha_bed_1",
+            "remote_entity": "infrared.bedroom_smartir",
+            "temperature_sensor": "sensor.bed_t",
+            "humidity_sensor": "sensor.bed_h",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "AC_Bed", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "AC_Bed",
+            "device_name": "Спальня",
+            "remote_alias": "rem_bed",
+            "ac_alias": "AC_Bed",
+        })
+        r_pair = self._post_follow(
+            "action=save_pair&orig_device_id=AC_Bed&device_id=AC_Bed"
+            "&selected_remote_alias=rem_bed&orig_remote_alias=rem_bed"
+            "&remote_ha_device_id=ha_bed_1&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F"
+            "&remote_alias=rem_bed&remote_entity=remote.bedroom_smartir"
+            "&temperature_sensor=sensor.bed_t&humidity_sensor=sensor.bed_h"
+            "&selected_ac_alias=AC_Bed&orig_ac_alias=AC_Bed&device_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F&ir_device_name=AC_Bed&ir_vendor=LG",
+            query_params={"tab": "settings"},
+        )
+        self.assertEqual(r_pair["statusCode"], 200)
+        self.assertEqual((self.store.get_remote("rem_bed") or {}).get("remote_entity"), "remote.bedroom_smartir")
+
+        # 2) IR view has at most 1 selected option per builtin_preset_select, save_ir_button in preset mode applies code, bulk apply works
+        r_ir = dispatch_http_request(
+            self.store, self.gw, "GET", "/settings",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "AC_Bed", "pair_id": "AC_Bed"},
+        )
+        self.assertEqual(r_ir["statusCode"], 200)
+        selects = re.findall(r'<select name="builtin_preset_select"[^>]*>(.*?)</select>', r_ir["body"], flags=re.DOTALL)
+        self.assertEqual(len(selects), 3)
+        for sel_html in selects:
+            sel_cnt = len(re.findall(r'<option[^>]*\bselected\b', sel_html))
+            self.assertLessEqual(sel_cnt, 1, f"Multiple selected options in builtin_preset_select: {sel_html}")
+
+        r_save_preset = self._post_follow(
+            "action=save_ir_button&ac_alias=AC_Bed&pair_id=AC_Bed&cmd_name=off&btn_mode=preset"
+            "&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aoff",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "AC_Bed", "pair_id": "AC_Bed"},
+        )
+        self.assertEqual(r_save_preset["statusCode"], 200)
+        ac_after_one = self.store.get_air_conditioner("AC_Bed") or {}
+        self.assertIn("0075 0177", ac_after_one.get("ir_pronto_off") or "")
+
+        r_bulk = self._post_follow(
+            "action=apply_ir_preset_all&ac_alias=AC_Bed&pair_id=AC_Bed&builtin_preset_profile=lg_presets%3Alg_thinq_short",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "AC_Bed", "pair_id": "AC_Bed"},
+        )
+        self.assertEqual(r_bulk["statusCode"], 200)
+        ac_after_bulk = self.store.get_air_conditioner("AC_Bed") or {}
+        self.assertIn("0080 0177", ac_after_bulk.get("ir_pronto_winter") or "")
+        self.assertIn("0080 0177", ac_after_bulk.get("ir_pronto_summer") or "")
+        self.assertIn("0075 0177", ac_after_bulk.get("ir_pronto_off") or "")
+
+        # 3) update_profile updates existing bound profile without creating a duplicate
+        self._post_follow(
+            "action=control_params&sub_action=create_profile&device_id=AC_Bed&season_mode=winter&target_temp_c=18.5"
+            "&hysteresis_c=0.5&offset_winter=0.0&win_start=21%3A00&win_end=10%3A00&auto_enabled=1&predictive_enabled=1"
+            "&new_profile_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F+%D0%B7%D0%B8%D0%BC%D0%B0&new_profile_description=",
+            query_params={"tab": "profiles", "device_id": "AC_Bed"},
+        )
+        profs_before = self.store.list_room_profiles()
+        self.assertEqual(len(profs_before), 1)
+        pid = profs_before[0]["profile_id"]
+        r_upd = self._post_follow(
+            f"action=control_params&sub_action=update_profile&target_profile_id={pid}&device_id=AC_Bed&season_mode=winter&target_temp_c=19.5"
+            "&hysteresis_c=0.5&offset_winter=0.0&win_start=21%3A00&win_end=10%3A00&auto_enabled=1&predictive_enabled=1",
+            query_params={"tab": "profiles", "device_id": "AC_Bed"},
+        )
+        self.assertEqual(r_upd["statusCode"], 200)
+        profs_after = self.store.list_room_profiles()
+        self.assertEqual(len(profs_after), 1)
+        self.assertEqual(profs_after[0]["target_temp_c"], 19.5)
+        self.assertIn("Таргет: 19.5°C", profs_after[0]["description"])
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1530Z-6d9a2c4e | tests/test_smoke.py | add HTML-JS cross-check and UI structural contract tests
+# BUILD_END: bld-20261222T1605Z-4c8e2a9b | tests/test_smoke.py | add tests for save_pair remote_entity update, IR preset single-select/bulk apply, and update_profile

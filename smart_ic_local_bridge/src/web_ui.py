@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -457,6 +457,31 @@ def _post_delete_ac(ctx: _PostCtx) -> None:
 def _ensure_remote_for_pair(ctx: _PostCtx) -> str:
     ra = ctx.selected_remote_alias
     if ra and ra != "__new__":
+        existing = ctx.store.get_remote(ra)
+        if existing and any(
+            k in ctx.form
+            for k in ("remote_entity", "remote_ha_device_id", "remote_ha_device_name", "temperature_sensor", "humidity_sensor")
+        ):
+            rdata = _extract_remote_payload(ctx.form, ctx.gateway)
+            merged = {
+                "remote_alias": ra,
+                "remote_name": rdata["remote_name"] if str(ctx.form.get("remote_ha_device_name") or "").strip() else str(existing.get("remote_name") or ra),
+                "ha_device_id": rdata["ha_device_id"] if "remote_ha_device_id" in ctx.form else str(existing.get("ha_device_id") or ""),
+                "remote_entity": rdata["remote_entity"] if "remote_entity" in ctx.form else str(existing.get("remote_entity") or ""),
+                "sensor_ha_device_id": rdata["sensor_ha_device_id"] if "sensor_ha_device_id" in ctx.form else str(existing.get("sensor_ha_device_id") or ""),
+                "sensor_ha_device_name": rdata["sensor_ha_device_name"] if "sensor_ha_device_id" in ctx.form else str(existing.get("sensor_ha_device_name") or ""),
+                "temperature_sensor": rdata["temperature_sensor"] if "temperature_sensor" in ctx.form else str(existing.get("temperature_sensor") or ""),
+                "humidity_sensor": rdata["humidity_sensor"] if "humidity_sensor" in ctx.form else str(existing.get("humidity_sensor") or ""),
+            }
+            orig_ra = str(ctx.form.get("orig_remote_alias") or ra).strip()
+            try:
+                ra = ctx.store.upsert_remote(merged, old_alias=orig_ra if orig_ra == ra else ra)
+                ctx.selected_remote_alias = ra
+            except ValueError as exc:
+                ctx.msg = str(exc)
+                ctx.lvl = "err"
+                ctx.open_remote_box = True
+                return ""
         return ra
     rdata = _extract_remote_payload(ctx.form, ctx.gateway)
     if not rdata["remote_alias"]:
@@ -483,6 +508,22 @@ def _ensure_remote_for_pair(ctx: _PostCtx) -> str:
 def _ensure_ac_for_pair(ctx: _PostCtx) -> str:
     aa = ctx.selected_ac_alias
     if aa and aa != "__new__":
+        existing_ac = ctx.store.get_air_conditioner(aa)
+        if existing_ac and any(k in ctx.form for k in ("device_name", "ir_vendor")):
+            aname = str(ctx.form.get("device_name") or "").strip() or str(existing_ac.get("ac_name") or aa)
+            vendor = str(ctx.form.get("ir_vendor") or "").strip() if "ir_vendor" in ctx.form else str(existing_ac.get("ir_vendor") or "")
+            if aname != str(existing_ac.get("ac_name") or "") or vendor != str(existing_ac.get("ir_vendor") or ""):
+                try:
+                    aa = ctx.store.upsert_air_conditioner(
+                        {"ac_alias": aa, "ac_name": aname, "ir_vendor": vendor},
+                        old_alias=aa,
+                    )
+                    ctx.selected_ac_alias = aa
+                except ValueError as exc:
+                    ctx.msg = str(exc)
+                    ctx.lvl = "err"
+                    ctx.open_ac_box = True
+                    return ""
         return aa
     cand_aa = str(ctx.form.get("ir_device_name") or "").strip()
     cand_aname = str(ctx.form.get("device_name") or cand_aa).strip()
@@ -575,6 +616,12 @@ def _post_save_ir_button(ctx: _PostCtx) -> None:
     btn_mode = str(ctx.form.get("btn_mode") or "existing").strip().lower()
     if btn_mode not in ("existing", "learn", "manual", "preset", "clone"):
         btn_mode = "existing"
+    if btn_mode == "preset" and (
+        str(ctx.form.get("custom_preset_cmd_json") or "").strip()
+        or str(ctx.form.get("builtin_preset_select") or "").strip()
+    ):
+        _post_apply_ir_preset_button(ctx)
+        return
     modes[cmd_name] = btn_mode
     pf, bf = _CMD_FIELDS[cmd_name]
     pronto = str(ctx.form.get("pronto_code") or "").strip()
@@ -682,6 +729,59 @@ def _post_apply_ir_preset_button(ctx: _PostCtx) -> None:
     except Exception as exc:
         ctx.msg = f"Ошибка загрузки пресета: {exc}"
         ctx.lvl = "err"
+
+
+def _post_apply_ir_preset_all(ctx: _PostCtx) -> None:
+    target_ac = _resolve_target_ac(ctx)
+    _set_ir_view(ctx, target_ac)
+    if not target_ac:
+        ctx.msg = "Не указан кондиционер."
+        ctx.lvl = "err"
+        return
+    prof_sel = str(ctx.form.get("builtin_preset_profile") or "").strip()
+    parts = prof_sel.split(":", 1)
+    if len(parts) != 2:
+        ctx.msg = "Выберите профиль встроенного пресета."
+        ctx.lvl = "err"
+        return
+    f_key, p_key = parts
+    grouped = load_builtin_ir_presets_grouped()
+    prof_obj = grouped.get(f_key, {}).get("profiles", {}).get(p_key)
+    if not isinstance(prof_obj, dict):
+        ctx.msg = "Выбранный профиль пресета не найден."
+        ctx.lvl = "err"
+        return
+    cmds = prof_obj.get("commands") or {}
+    ac_obj = ctx.store.get_air_conditioner(target_ac) or {}
+    modes = _parse_json_dict_safe(ac_obj.get("ir_cmd_modes_json"))
+    upd: dict[str, Any] = {"ac_alias": target_ac, "ir_cmd_modes": modes}
+    applied: list[str] = []
+    skipped: list[str] = []
+    for cmd_name, (pf, bf) in _CMD_FIELDS.items():
+        entry = cmds.get(cmd_name) if isinstance(cmds, dict) else None
+        pronto = str(entry.get("pronto") or "").strip() if isinstance(entry, dict) else ""
+        b64 = str(entry.get("b64") or "").strip() if isinstance(entry, dict) else ""
+        if not pronto and not b64:
+            skipped.append(cmd_name)
+            continue
+        if pronto and not b64:
+            try:
+                b64 = resolve_ir_b64(pronto_hex=pronto)
+            except ValueError as exc:
+                ctx.msg = f"Ошибка Pronto Hex ({cmd_name}): {exc}"
+                ctx.lvl = "err"
+                return
+        modes[cmd_name] = "manual"
+        upd[pf] = pronto
+        upd[bf] = b64
+        applied.append(cmd_name)
+    if not applied:
+        ctx.msg = "В выбранном пресете нет команд с ИК-кодами."
+        ctx.lvl = "err"
+        return
+    ctx.store.upsert_air_conditioner(upd)
+    skip_note = f" Пропущены (пустые): {', '.join(skipped)}." if skipped else ""
+    ctx.msg = f"Пресет применён к командам: {', '.join(applied)}.{skip_note}"
 
 
 def _post_clone_ir_button(ctx: _PostCtx) -> None:
@@ -801,6 +901,29 @@ def _post_control_params(ctx: _PostCtx) -> None:
         updated["profile_id"] = pid
         ctx.store.upsert_regulation_rule(updated)
         ctx.msg = f"Профиль «{pname}» создан и привязан к паре."
+    elif ctx.form.get("sub_action") == "update_profile":
+        pid = str(ctx.form.get("target_profile_id") or existing.get("profile_id") or "").strip()
+        prof = ctx.store.get_room_profile(pid) if pid and pid != "custom" else None
+        if not prof:
+            ctx.store.upsert_regulation_rule(updated)
+            ctx.msg = "Нет привязанного профиля для обновления. Выберите и примените профиль или создайте новый."
+            ctx.lvl = "err"
+            return
+        old_desc = str(prof.get("description") or "").strip()
+        params = {
+            **{k: v for k, v in updated.items() if k not in ("device_id", "device_name", "profile_id", "updated_at")},
+            "target_temp_c": target_t,
+            "season_mode": season,
+        }
+        if prof.get("created_at"):
+            params["created_at"] = prof["created_at"]
+        is_auto_desc = not old_desc or (old_desc.startswith("Таргет:") and "| Окно:" in old_desc)
+        params["description"] = build_ic_profile_description(params) if is_auto_desc else old_desc
+        pname = str(prof.get("profile_name") or pid)
+        ctx.store.upsert_room_profile(pid, pname, params)
+        updated["profile_id"] = pid
+        ctx.store.upsert_regulation_rule(updated)
+        ctx.msg = f"Профиль «{pname}» обновлён."
     else:
         ctx.store.upsert_regulation_rule(updated)
         ctx.msg = "Параметры регулирования сохранены."
@@ -851,6 +974,7 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "ir_button_learn": _post_ir_button_learn,
     "ir_button_test": _post_ir_button_test,
     "apply_ir_preset_button": _post_apply_ir_preset_button,
+    "apply_ir_preset_all": _post_apply_ir_preset_all,
     "clone_ir_button": _post_clone_ir_button,
     "control_apply_profile": _post_control_apply_profile,
     "profile_rename": _post_profile_rename,
@@ -967,4 +1091,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/web_ui.py | auto-fill full profile description via build_ic_profile_description
+# BUILD_END: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/web_ui.py | save_pair updates remote/ac fields, save_ir_button preset fallback, apply_ir_preset_all, and update_profile

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -485,8 +485,10 @@ def _render_profiles_tab(
             </div>
           </div>
         </details>
+        <input type="hidden" name="target_profile_id" value="{html.escape(cur_profile_id if matched_prof else '', quote=True)}">
         <div class="row" style="margin-top:12px;">
           <button type="submit" class="btn primary" onclick="document.getElementById('params-sub-action').value='save';">Сохранить</button>
+          <button id="btn-prof-update" type="submit" class="btn" {'' if matched_prof else 'disabled title="Сначала примените профиль ниже"'} onclick="document.getElementById('params-sub-action').value='update_profile';">Обновить профиль</button>
           <button type="button" class="btn" onclick="var b=document.getElementById('create-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Создать профиль</button>
         </div>
         <div id="create-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
@@ -614,13 +616,23 @@ def _render_ir_config_view(
                 pronto_sources.append((f"{sa}:{c_alias}", f"{sname} ({sa}) — {c_title} ({c_alias})"))
 
     grouped_presets = load_builtin_ir_presets_grouped()
-    preset_items: list[tuple[str, str]] = []
+    preset_items: list[tuple[str, str, str, str]] = []
+    preset_profiles_list: list[tuple[str, str]] = []
     for f_stem, f_data in grouped_presets.items():
         for p_key, p_obj in (f_data.get("profiles") or {}).items():
             p_label = str((p_obj or {}).get("label") or p_key)
+            has_any_cmd = False
             for a_key, c_obj in ((p_obj or {}).get("commands") or {}).items():
                 if isinstance(c_obj, dict) and (c_obj.get("pronto") or c_obj.get("b64")):
-                    preset_items.append((f"{f_stem}:{p_key}:{a_key}", f"{f_data['filename']} / {p_label} / {a_key}"))
+                    has_any_cmd = True
+                    preset_items.append((
+                        f"{f_stem}:{p_key}:{a_key}",
+                        f"{f_data['filename']} / {p_label} / {a_key}",
+                        str(c_obj.get("pronto") or "").strip(),
+                        str(c_obj.get("b64") or "").strip(),
+                    ))
+            if has_any_cmd:
+                preset_profiles_list.append((f"{f_stem}:{p_key}", f"{f_data['filename']} / {p_label}"))
 
     back_href = f"/settings?tab=settings&pair_id={pair_q}" if pair_id else "/settings?tab=settings"
     post_url = f"/settings?tab=settings&view=ir&ac_alias={ac_q}" + (f"&pair_id={pair_q}" if pair_id else "")
@@ -640,9 +652,19 @@ def _render_ir_config_view(
             for eid, lbl in remote_choices
         ) or '<option value="">— нет доступных пультов —</option>'
 
+        selected_preset_val = ""
+        for val, _lbl, p_pronto, p_b64 in preset_items:
+            if (cur_pronto and p_pronto and cur_pronto == p_pronto) or (cur_b64 and p_b64 and cur_b64 == p_b64):
+                selected_preset_val = val
+                break
+        if not selected_preset_val:
+            for val, _lbl, _pp, _pb in preset_items:
+                if val.endswith(":" + cmd_alias):
+                    selected_preset_val = val
+                    break
         builtin_opts = "".join(
-            f'<option value="{html.escape(val, quote=True)}" {"selected" if val.endswith(":" + cmd_alias) else ""}>{html.escape(lbl)}</option>'
-            for val, lbl in preset_items
+            f'<option value="{html.escape(val, quote=True)}" {"selected" if val == selected_preset_val else ""}>{html.escape(lbl)}</option>'
+            for val, lbl, _pp, _pb in preset_items
         )
 
         clone_opts = "".join(
@@ -729,6 +751,26 @@ def _render_ir_config_view(
             """
         )
 
+    prof_opts = "".join(
+        f'<option value="{html.escape(val, quote=True)}">{html.escape(lbl)}</option>'
+        for val, lbl in preset_profiles_list
+    )
+    apply_all_html = (
+        f"""
+        <form method="post" action="{post_url}" id="ir-form-apply-all" style="margin-top:10px;padding-top:10px;border-top:1px solid #d0d7de;">
+          <input type="hidden" name="action" value="apply_ir_preset_all">
+          <input type="hidden" name="ac_alias" value="{ac_q}">
+          <input type="hidden" name="pair_id" value="{pair_q}">
+          <div class="inline-row">
+            <span class="inline-lbl">Пресет для всех 3 команд:</span>
+            <select name="builtin_preset_profile" style="width:auto;min-width:260px;">{prof_opts}</select>
+            <button type="submit" class="btn primary">Применить пресет ко всем 3 командам</button>
+          </div>
+        </form>
+        """
+        if prof_opts
+        else ""
+    )
     return f"""
     <div class="card">
       <div class="card-head">
@@ -737,6 +779,7 @@ def _render_ir_config_view(
           <div class="muted">Кондиционер: <strong>{html.escape(ac_name)}</strong> · Алиас: <code>{ac_q}</code></div>
         </div>
       </div>
+      {apply_all_html}
     </div>
     {"".join(blocks_html)}
     """
@@ -1520,4 +1563,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/settings_ui.py | replace native confirm() with in-page appConfirmModal for Ingress/PWA compatibility
+# BUILD_END: bld-20261222T1605Z-4c8e2a9b | smart_ic_local_bridge/src/settings_ui.py | single selected IR preset option, bulk apply preset form, and update_profile button
