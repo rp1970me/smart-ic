@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1110Z-9e4f2c1b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1037,6 +1037,65 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(json.loads(leg_dev["entity_mapping_json"])["temperature_sensor"], "sensor.leg_t")
 
 
+
+    def test_v221_report_metrics_and_no_reaction_events(self) -> None:
+        from local_storage import append_log
+        from report import _compute_device_metrics, build_markdown_report
+
+        self.store.upsert_remote({"remote_alias": "rem_liv", "remote_name": "Пульт Гостиная", "remote_entity": "remote.liv", "temperature_sensor": "sensor.liv_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_liv", "ac_name": "Гостиная", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_liv",
+            "device_name": "Гостиная",
+            "remote_alias": "rem_liv",
+            "ac_alias": "ac_liv",
+            "season_mode": "winter",
+            "target_temp_c": 20.0,
+        })
+        self.store.upsert_regulation_rule({"device_id": "ac_liv", "hysteresis_c": 1.0, "overshoot_margin_c": 2.0})
+
+        t0 = datetime.now(timezone.utc) - timedelta(hours=2)
+        sample = [
+            (0, 18.5, False, "OUT_OF_WINDOW", -0.2),
+            (5, 18.8, True, "ACTIVE_HOLD_ON", 1.2),
+            (10, 19.6, True, "ACTIVE_ON", 2.0),
+            (15, 20.5, True, "ACTIVE_ON", 1.5),
+            (20, 21.2, False, "HOLD_OFF", 0.3),
+            (25, 20.6, False, "IDLE_OFF", -0.4),
+        ]
+        for mins, temp, is_on, fsm, slope in sample:
+            self.store.write_telemetry_point_if_needed(
+                device_id="ac_liv",
+                device_name="Гостиная",
+                raw_temp_c=temp,
+                t_eff=temp,
+                humidity_pct=55.0,
+                assumed_is_on=is_on,
+                fsm_state=fsm,
+                season_mode="winter",
+                slope_c_h=slope,
+                now_utc=t0 + timedelta(minutes=mins),
+            )
+
+        append_log("ic_command_no_reaction", {"device_id": "ac_liv", "reason": "winter_on_no_rise"}, level="warn")
+        append_log("ic_predictive_decision", {"device_id": "ac_liv", "action": "off"}, level="info")
+
+        pts = self.store.query_telemetry_history("ac_liv", hours=24)
+        m = _compute_device_metrics(pts, target_temp_c=20.0, hysteresis_c=1.0, overshoot_margin_c=2.0, season_mode="winter")
+        self.assertEqual(m["cycles_on"], 1)
+        self.assertEqual(m["avg_cycle_on_min"], 15.0)
+        self.assertAlmostEqual(m["max_overshoot_c"], 0.2, places=2)
+        self.assertEqual(m["cutoff_points"], 0)
+        self.assertGreater(m["comfort_pct"], 0.0)
+        self.assertGreater(m["discomfort_pct"], 0.0)
+
+        md = build_markdown_report(self.store, hours=24, device_id="ac_liv")
+        self.assertIn("## 2. Сводные метрики качества регулирования", md)
+        self.assertIn("Коридор комфорта (`19.0–21.0 °C`)", md)
+        self.assertIn("циклов ON **1**", md)
+        self.assertIn("предиктор `1`", md)
+        self.assertIn("нет реакции `1`", md)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1030Z-5b8e2d1a | tests/test_smoke.py | assert dynamic ADDON_VERSION in UI asset links
+# BUILD_END: bld-20261222T1110Z-9e4f2c1b | tests/test_smoke.py | add unit and markdown report tests for v2.0.21 aggregated metrics
