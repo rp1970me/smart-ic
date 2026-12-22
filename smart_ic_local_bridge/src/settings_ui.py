@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -565,7 +565,7 @@ def _render_profiles_tab(
               <button id="btn-prof-apply" type="submit" class="btn primary" {dis_attr} onclick="document.getElementById('prof-manage-action').value='control_apply_profile';">Применить</button>
               <input id="inp-prof-rename" type="text" name="new_profile_name" maxlength="80" placeholder="Новое название" style="width:200px;">
               <button id="btn-prof-rename" type="submit" class="btn" {dis_attr} onclick="document.getElementById('prof-manage-action').value='profile_rename';">Переименовать</button>
-              <button id="btn-prof-delete" type="submit" class="btn danger" {dis_attr} onclick="if(!confirmDeleteProfile())return false;document.getElementById('prof-manage-action').value='profile_delete';">Удалить</button>
+              <button id="btn-prof-delete" type="button" class="btn danger" {dis_attr} onclick="confirmDeleteProfile();">Удалить</button>
             </div>
           </form>
         </div>
@@ -993,17 +993,17 @@ def _render_pair_form(
         else '<a class="btn sm disabled" id="btn-ac-detail" href="#" onclick="return false;" title="Сначала сохраните кондиционер" style="pointer-events:none;opacity:.5;">Детально</a>'
     )
     del_rem_btn = (
-        '<button type="submit" class="btn sm danger" id="btn-rem-del" onclick="if(!confirm(\'Удалить этот пульт?\'))return false;document.getElementById(\'pair-action\').value=\'delete_remote\';"'
+        '<button type="button" class="btn sm danger" id="btn-rem-del" onclick="openConfirmModal(\'Удалить этот пульт?\', function(){{document.getElementById(\'pair-action\').value=\'delete_remote\';document.getElementById(\'pair-form\').submit();}}, \'Удалить\');"'
         + (' style="display:none;"' if is_rem_new else '')
         + '>Удалить</button>'
     )
     del_ac_btn = (
-        '<button type="submit" class="btn sm danger" id="btn-ac-del" onclick="if(!confirm(\'Удалить этот кондиционер и все его сохранённые ИК-коды?\'))return false;document.getElementById(\'pair-action\').value=\'delete_ac\';"'
+        '<button type="button" class="btn sm danger" id="btn-ac-del" onclick="openConfirmModal(\'Удалить этот кондиционер и все его сохранённые ИК-коды?\', function(){{document.getElementById(\'pair-action\').value=\'delete_ac\';document.getElementById(\'pair-form\').submit();}}, \'Удалить\');"'
         + (' style="display:none;"' if is_ac_new else '')
         + '>Удалить</button>'
     )
     del_pair_btn = (
-        '<button type="submit" class="btn danger" onclick="if(!confirm(\'Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе.\'))return false;document.getElementById(\'pair-action\').value=\'delete_pair\';">Удалить</button>'
+        '<button type="button" class="btn danger" onclick="openConfirmModal(\'Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе.\', function(){{document.getElementById(\'pair-action\').value=\'delete_pair\';document.getElementById(\'pair-form\').submit();}}, \'Удалить\');">Удалить</button>'
         if not is_new and cur_did
         else ""
     )
@@ -1500,6 +1500,16 @@ def render_settings_page(
       </div>
     </div>
   </div>
+  <div id="appConfirmModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-label="Подтверждение действия">
+    <div class="modal-box" style="max-width:420px;">
+      <h3 style="margin-top:0;">Подтверждение</h3>
+      <p id="appConfirmMsg" class="muted" style="font-size:13px;margin:8px 0 14px;"></p>
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" id="appConfirmCancelBtn" class="btn">Отмена</button>
+        <button type="button" id="appConfirmOkBtn" class="btn danger">Подтвердить</button>
+      </div>
+    </div>
+  </div>
   <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
   <script>
   if ('serviceWorker' in navigator) {{
@@ -1510,4 +1520,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1400Z-8e2f4a9c | smart_ic_local_bridge/src/settings_ui.py | decompose render_settings_page into tab helpers
+# BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/settings_ui.py | replace native confirm() with in-page appConfirmModal for Ingress/PWA compatibility

@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -256,13 +256,15 @@ async function submitProfileRestore(form) {
   form.submit();
   return false;
 }
-async function submitAllSettingsRestore(form) {
+function submitAllSettingsRestore(form) {
   const inp = document.getElementById('settings-restore-input');
   if (!inp || !inp.files || inp.files.length === 0) { alert('Выберите файл настроек smart_ic_settings_backup.json'); return false; }
-  if (!confirm('Все текущие настройки, пары, пульты, кондиционеры, ИК-коды и профили будут полностью перезаписаны, а телеметрия отсутствующих пар удалена. Продолжить?')) return false;
-  form.querySelector('input[name="settings_backup_text"]').value = await inp.files[0].text();
-  saveScrollForPost();
-  form.submit();
+  const msg = 'Все текущие настройки, пары, пульты, кондиционеры, ИК-коды и профили будут полностью перезаписаны, а телеметрия отсутствующих пар удалена. Продолжить?';
+  openConfirmModal(msg, async function() {
+    form.querySelector('input[name="settings_backup_text"]').value = await inp.files[0].text();
+    saveScrollForPost();
+    form.submit();
+  }, 'Перезаписать');
   return false;
 }
 function saveScrollForPost() {
@@ -500,15 +502,64 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 });
+let _appConfirmCb = null;
+function openConfirmModal(msg, onConfirm, okLabel) {
+  const modal = document.getElementById('appConfirmModal');
+  const msgEl = document.getElementById('appConfirmMsg');
+  const okBtn = document.getElementById('appConfirmOkBtn');
+  if (!modal || !msgEl || !okBtn) {
+    if (window.confirm(msg) && typeof onConfirm === 'function') onConfirm();
+    return;
+  }
+  _appConfirmCb = (typeof onConfirm === 'function') ? onConfirm : null;
+  msgEl.textContent = String(msg || '');
+  okBtn.textContent = okLabel || 'Подтвердить';
+  modal.style.display = 'flex';
+}
+function closeConfirmModal() {
+  const modal = document.getElementById('appConfirmModal');
+  if (modal) modal.style.display = 'none';
+  _appConfirmCb = null;
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const cModal = document.getElementById('appConfirmModal');
+  const cCancel = document.getElementById('appConfirmCancelBtn');
+  const cOk = document.getElementById('appConfirmOkBtn');
+  if (cCancel) cCancel.addEventListener('click', closeConfirmModal);
+  if (cOk) {
+    cOk.addEventListener('click', () => {
+      const cb = _appConfirmCb;
+      closeConfirmModal();
+      if (cb) cb();
+    });
+  }
+  if (cModal) {
+    cModal.addEventListener('click', (e) => {
+      if (e.target === cModal) closeConfirmModal();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && cModal && cModal.style.display !== 'none') closeConfirmModal();
+  });
+});
 function confirmDeleteProfile() {
   const sel = document.getElementById('ctrl_room_profile');
   if (!sel || !sel.value) return false;
   const m = JSON.parse(sel.getAttribute('data-profiles') || '{}');
   const x = m[sel.value] || {};
   const used = Array.isArray(x.used_by) ? x.used_by : [];
-  if (used.length > 0) {
-    return confirm('Профиль «' + (x.name || sel.value) + '» используется в: ' + used.join(', ') + '. Удалить и перевести комнаты в custom (текущие параметры сохранятся)?');
-  }
-  return confirm('Удалить профиль «' + (x.name || sel.value) + '»?');
+  const msg = used.length > 0
+    ? ('Профиль «' + (x.name || sel.value) + '» используется в: ' + used.join(', ') + '. Удалить и перевести комнаты в custom (текущие параметры сохранятся)?')
+    : ('Удалить профиль «' + (x.name || sel.value) + '»?');
+  openConfirmModal(msg, function() {
+    const act = document.getElementById('prof-manage-action');
+    const form = document.getElementById('prof-manage-form');
+    if (act) act.value = 'profile_delete';
+    if (form) {
+      saveScrollForPost();
+      form.submit();
+    }
+  }, 'Удалить');
+  return false;
 }
-// BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/assets/app.js | add confirmDeleteProfile warning for active profiles
+// BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/assets/app.js | use in-page appConfirmModal for profile/pair/restore confirmation

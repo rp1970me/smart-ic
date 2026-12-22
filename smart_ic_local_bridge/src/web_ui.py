@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -23,6 +23,7 @@ from local_storage import (
     device_row_to_ui_dict,
 )
 from settings_ui import load_builtin_ir_presets_grouped, render_settings_page
+from storage_helpers import build_ic_profile_description
 from utils import (
     extract_ingress_path,
     normalize_hhmm,
@@ -794,8 +795,8 @@ def _post_control_params(ctx: _PostCtx) -> None:
             **{k: v for k, v in updated.items() if k not in ("device_id", "device_name", "profile_id", "updated_at")},
             "target_temp_c": target_t,
             "season_mode": season,
-            "description": pdesc or f"T={target_t}°C, {season}, hyst={updated.get('hysteresis_c', 1.0)}°C",
         }
+        params["description"] = pdesc or build_ic_profile_description(params)
         ctx.store.upsert_room_profile(pid, pname, params)
         updated["profile_id"] = pid
         ctx.store.upsert_regulation_rule(updated)
@@ -966,4 +967,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/web_ui.py | report detached rooms on delete and reject duplicate profile rename
+# BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/web_ui.py | auto-fill full profile description via build_ic_profile_description

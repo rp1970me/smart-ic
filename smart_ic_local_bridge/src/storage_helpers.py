@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -13,6 +13,7 @@ from utils import (
     parse_temp_offset,
     parse_utc_dt,
     safe_float,
+    safe_int,
 )
 
 
@@ -355,6 +356,45 @@ def is_rule_matching_profile(
     return len(diff_rule_from_profile(dev, rule, prof)) == 0
 
 
+def build_ic_profile_description(params: dict[str, Any]) -> str:
+    p = params if isinstance(params, dict) else {}
+    target_t = safe_float(p.get("target_temp_c"), 24.0)
+    ws = normalize_hhmm(p.get("window_start")) or "00:00"
+    we = normalize_hhmm(p.get("window_end")) or "00:00"
+    auto_s = "да" if bool(p.get("auto_enabled", True)) else "нет"
+    ols_s = "да" if bool(p.get("predictive_enabled", True)) else "нет"
+    hyst = safe_float(p.get("hysteresis_c"), 1.0)
+    margin = safe_float(p.get("overshoot_margin_c"), 2.0)
+    off_b = parse_temp_offset(p.get("temp_offset_c"), 0.0)
+    off_w = parse_temp_offset(p.get("temp_offset_winter_c"), 0.0)
+    off_s = parse_temp_offset(p.get("temp_offset_summer_c"), 0.0)
+    hold_m = safe_int(p.get("min_hold_minutes"), 15)
+    start_m = safe_int(p.get("startup_delay_minutes"), 5)
+    max_on = safe_int(p.get("max_on_minutes"), 90)
+    max_off = safe_int(p.get("max_off_minutes"), 0)
+    pl_chk = safe_int(p.get("plateau_check_minutes"), 50)
+    pl_slp = safe_float(p.get("plateau_slope_c_h"), 0.08)
+    pl_rst = safe_int(p.get("plateau_rest_minutes"), 35)
+    ols_win = safe_int(p.get("ols_window_minutes"), 30)
+    look_m = safe_int(p.get("look_ahead_minutes"), 15)
+    min_r2 = safe_float(p.get("min_r2"), 0.6)
+    min_slp = safe_float(p.get("min_slope_c_h"), 0.2)
+    min_pts = safe_int(p.get("min_points"), 5)
+    sm_pts = safe_int(p.get("smooth_points"), 3)
+    grad_d = safe_float(p.get("gradient_check_min_delta_c"), 0.1)
+    max_ret = safe_int(p.get("max_retry_count"), 3)
+    desc = (
+        f"Таргет: {target_t:.1f}°C | Окно: {ws}–{we} | Авто: {auto_s}, OLS: {ols_s} | "
+        f"Гистерезис: {hyst:.1f}°C, cut-off: +{margin:.1f}°C | "
+        f"Калибровка (баз./зима/лето): {off_b:+.1f} / {off_w:+.1f} / {off_s:+.1f}°C | "
+        f"Удержание: {hold_m}м, задержка старта: {start_m}м, max ON/OFF: {max_on}/{max_off}м | "
+        f"Плато: проверка {pl_chk}м, порог {pl_slp:.2f}°C/ч, отдых {pl_rst}м | "
+        f"OLS: окно {ols_win}м, горизонт {look_m}м, R²>={min_r2:.2f}, slope>={min_slp:.2f}°C/ч, "
+        f"min_pts={min_pts}, smooth={sm_pts} | Градиент: {grad_d:.1f}°C, retry={max_ret}"
+    )
+    return desc[:400]
+
+
 def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
     base_dir = Path(__file__).resolve().parent.parent / "ir_presets"
     if not base_dir.is_dir():
@@ -375,4 +415,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return out
-# BUILD_END: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_helpers.py | extract regulation rule, window, UI dict, preset, and profile helpers from local_storage
+# BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/storage_helpers.py | add build_ic_profile_description helper for auto-filling profile descriptions

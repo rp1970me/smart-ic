@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1123,6 +1123,33 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(self.store.get_regulation_rule("liv")["profile_id"], "custom")
 
 
+    def test_v224_profile_auto_description_and_inpage_confirm_modal(self) -> None:
+        self.store.upsert_device({"device_id": "bed", "device_name": "Спальня", "season_mode": "winter", "target_temp_c": 18.5})
+        r_create = self._post_follow(
+            "action=control_params&sub_action=create_profile&device_id=bed&season_mode=winter&target_temp_c=18.5"
+            "&hysteresis_c=0.5&offset_winter=0.0&win_start=21%3A00&win_end=10%3A00&auto_enabled=1&predictive_enabled=1"
+            "&new_profile_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F+%D0%B0%D0%B2%D1%82%D0%BE&new_profile_description=",
+            query_params={"tab": "profiles", "device_id": "bed"},
+        )
+        self.assertIn("создан и привязан к паре", r_create["body"])
+        profs = self.store.list_room_profiles()
+        created = next((p for p in profs if p["profile_name"] == "Спальня авто"), None)
+        self.assertIsNotNone(created)
+        desc = created["description"]
+        self.assertIn("Таргет: 18.5°C", desc)
+        self.assertIn("Окно: 21:00–10:00", desc)
+        self.assertIn("Калибровка", desc)
+        self.assertIn("OLS:", desc)
+        self.assertLessEqual(len(desc), 400)
+
+        # In-page modal present and native confirm() not used on delete buttons
+        self.assertIn('id="appConfirmModal"', r_create["body"])
+        src_dir = Path(__file__).resolve().parents[1] / "smart_ic_local_bridge" / "src"
+        settings_py = (src_dir / "settings_ui.py").read_text(encoding="utf-8")
+        self.assertNotIn("!confirm(", settings_py)
+        self.assertNotIn("window.confirm(", settings_py)
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py | assert FILE_BUILD/BUILD_END markers in app.css
+# BUILD_END: bld-20261222T1430Z-5c8e1a2b | tests/test_smoke.py | add tests for profile auto-description and in-page confirm modal
