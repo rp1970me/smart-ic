@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -126,6 +126,7 @@ def handle_settings_get(
     gateway: DeviceGateway,
     query_params: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
+    cron_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     q = query_params or {}
     hdrs = headers or {}
@@ -167,6 +168,7 @@ def handle_settings_get(
         flash_msg=str(q.get("msg") or ""),
         flash_level=str(q.get("lvl") or "ok"),
         base_path=base_path,
+        last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
     )
     return _html_response(page)
 
@@ -755,7 +757,7 @@ def _post_apply_ir_preset_button(ctx: _PostCtx) -> None:
             raise ValueError("В выбранном алиасе пресета пустой код")
         ac_obj = ctx.store.get_air_conditioner(target_ac) or {}
         modes = _parse_json_dict_safe(ac_obj.get("ir_cmd_modes_json"))
-        modes[cmd_name] = "manual"
+        modes[cmd_name] = "preset"
         pf, bf = _CMD_FIELDS[cmd_name]
         ctx.store.upsert_air_conditioner({"ac_alias": target_ac, pf: pronto, bf: b64, "ir_cmd_modes": modes})
         ctx.msg = f"Код для «{cmd_name}» загружен из пресета."
@@ -804,7 +806,7 @@ def _post_apply_ir_preset_all(ctx: _PostCtx) -> None:
                 ctx.msg = f"Ошибка Pronto Hex ({cmd_name}): {exc}"
                 ctx.lvl = "err"
                 return
-        modes[cmd_name] = "manual"
+        modes[cmd_name] = "preset"
         upd[pf] = pronto
         upd[bf] = b64
         applied.append(cmd_name)
@@ -1124,4 +1126,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/web_ui.py | auto-update readonly remote_alias when switching remote_entity
+# BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/web_ui.py | keep preset mode on preset apply and pass last_cron_at to settings UI

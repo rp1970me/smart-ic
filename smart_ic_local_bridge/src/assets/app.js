@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -288,6 +288,20 @@ function submitAllSettingsRestore(form) {
   }, 'Перезаписать');
   return false;
 }
+function confirmDeletePair(did) {
+  openConfirmModal(
+    'Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе.',
+    function() {
+      const f = document.getElementById('pair-list-delete-form');
+      const inp = document.getElementById('pair-list-delete-id');
+      if (f && inp) {
+        inp.value = did || '';
+        f.submit();
+      }
+    },
+    'Удалить'
+  );
+}
 function saveScrollForPost() {
   try {
     sessionStorage.setItem('smart_ic_scroll_post', '1');
@@ -414,21 +428,89 @@ document.addEventListener('DOMContentLoaded', () => {
       stage.style.maxHeight = '';
     }
   };
-  document.querySelectorAll('.hist-chart-wrap svg').forEach((svg) => {
-    svg.addEventListener('click', () => {
-      if (!ov || !stage) return;
-      stage.innerHTML = '';
-      const clone = svg.cloneNode(true);
-      clone.removeAttribute('width');
-      clone.removeAttribute('height');
-      clone.style.width = '100%';
-      clone.style.height = 'auto';
-      clone.style.display = 'block';
-      stage.appendChild(clone);
-      ov.classList.add('open');
-      applyZoomLayout();
+  const bindHistZoom = () => {
+    document.querySelectorAll('.hist-chart-wrap svg').forEach((svg) => {
+      svg.addEventListener('click', () => {
+        if (!ov || !stage) return;
+        stage.innerHTML = '';
+        const clone = svg.cloneNode(true);
+        clone.removeAttribute('width');
+        clone.removeAttribute('height');
+        clone.style.width = '100%';
+        clone.style.height = 'auto';
+        clone.style.display = 'block';
+        stage.appendChild(clone);
+        ov.classList.add('open');
+        applyZoomLayout();
+      });
     });
-  });
+  };
+  bindHistZoom();
+
+  const activeTab = document.body.getAttribute('data-active-tab') || '';
+  if (activeTab === 'control' || activeTab === 'history') {
+    let refreshTimer = null;
+    let refreshing = false;
+    const getRefreshTargetMs = () => {
+      const ivSec = Math.max(30, parseInt(document.body.getAttribute('data-cron-interval') || '300', 10) || 300);
+      const rawLast = document.body.getAttribute('data-last-cron-at') || '';
+      const parsedLast = rawLast ? Date.parse(rawLast) : NaN;
+      if (Number.isFinite(parsedLast)) return parsedLast + ivSec * 1000 + 5000;
+      return Date.now() + ivSec * 1000;
+    };
+    const canAutoRefreshNow = () => {
+      if (document.hidden || refreshing) return false;
+      if (ov && ov.classList.contains('open')) return false;
+      const ae = document.activeElement;
+      if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return false;
+      return true;
+    };
+    const buildCleanRefreshUrl = () => {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('msg');
+      u.searchParams.delete('lvl');
+      return u.toString();
+    };
+    const runAutoRefresh = async () => {
+      if (!canAutoRefreshNow()) {
+        scheduleAutoRefresh(10000);
+        return;
+      }
+      refreshing = true;
+      try {
+        const resp = await fetch(buildCleanRefreshUrl(), { credentials: 'same-origin', cache: 'no-store' });
+        if (resp.ok) {
+          const htmlText = await resp.text();
+          const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+          const newWrap = doc.querySelector('.wrap');
+          const curWrap = document.querySelector('.wrap');
+          if (newWrap && curWrap && doc.body && doc.body.getAttribute('data-active-tab') === activeTab) {
+            const newLast = doc.body.getAttribute('data-last-cron-at') || '';
+            if (newLast) document.body.setAttribute('data-last-cron-at', newLast);
+            curWrap.innerHTML = newWrap.innerHTML;
+            bindHistZoom();
+          }
+        }
+      } catch (_e) {
+      } finally {
+        refreshing = false;
+        scheduleAutoRefresh();
+      }
+    };
+    const scheduleAutoRefresh = (overrideDelayMs) => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      const delay = (typeof overrideDelayMs === 'number')
+        ? overrideDelayMs
+        : Math.max(10000, getRefreshTargetMs() - Date.now());
+      refreshTimer = setTimeout(runAutoRefresh, delay);
+    };
+    scheduleAutoRefresh();
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() >= getRefreshTargetMs()) {
+        runAutoRefresh();
+      }
+    });
+  }
   window.addEventListener('resize', applyZoomLayout);
   if (closeBtn && ov) closeBtn.addEventListener('click', () => ov.classList.remove('open'));
   if (ov) ov.addEventListener('click', (e) => { if (e.target === ov) ov.classList.remove('open'); });
@@ -583,4 +665,4 @@ function confirmDeleteProfile() {
   }, 'Удалить');
   return false;
 }
-// BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/assets/app.js | add onRemoteEntityChanged auto-alias and require remote.* for green dot
+// BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/assets/app.js | add confirmDeletePair and cron-aligned auto-refresh for control and history tabs

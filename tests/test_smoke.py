@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -303,7 +303,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         dev = self.store.get_device_state("lg_cab")
         self.assertIsNotNone(dev)
         self.assertEqual(dev["remote_alias"], "cab_ir")
-        self.assertIn("SmartIR Cab (cab_ir) — Кабинет (lg_cab)", r_save["body"])
+        self.assertIn("SmartIR Cab — Кабинет", r_save["body"])
 
         # Rename alias
         r_ren = self._post_follow(
@@ -390,7 +390,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         )
         self.assertEqual(r_pair["statusCode"], 200)
         self.assertIn("pair-row-link", r_pair["body"])
-        self.assertIn("Пульт Гостевая (smartir_guest) — Гостевая (lg_guest)", r_pair["body"])
+        self.assertIn("Пульт Гостевая — Гостевая", r_pair["body"])
+        self.assertNotIn("Пульт Гостевая (smartir_guest)", r_pair["body"])
 
         # Cannot delete remote or AC while in pair
         ok_r, _ = self.store.delete_remote("smartir_guest")
@@ -1387,6 +1388,66 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(new_rem["remote_entity"], "remote.bed_smartir")
         self.assertEqual((self.store.get_device_state("AC_Bed2") or {}).get("remote_alias"), "bed_smartir")
 
+
+    def test_v230_pair_cards_preset_mode_last24h_and_cron_refresh(self) -> None:
+        from datetime import datetime, timezone
+        from settings_ui import _build_available_intervals
+
+        self.store.upsert_remote({"remote_alias": "rem_cab", "remote_name": "Пульт Кабинет", "remote_entity": "remote.cab_ir", "temperature_sensor": "sensor.cab_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "AC_Cab", "ac_name": "Кондиционер Кабинет", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "AC_Cab",
+            "device_name": "Кондиционер Кабинет",
+            "remote_alias": "rem_cab",
+            "ac_alias": "AC_Cab",
+        })
+
+        # 1) Pair list renders cards without aliases, edit/delete buttons, and pair form has no delete_pair button
+        r_list = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings"})
+        self.assertEqual(r_list["statusCode"], 200)
+        self.assertIn('class="pair-item"', r_list["body"])
+        self.assertIn("Пульт Кабинет — Кондиционер Кабинет", r_list["body"])
+        self.assertNotIn("(rem_cab) — Кондиционер Кабинет (AC_Cab)", r_list["body"])
+        self.assertIn("Редактировать", r_list["body"])
+        self.assertIn("confirmDeletePair(", r_list["body"])
+
+        r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Cab"})
+        self.assertEqual(r_edit["statusCode"], 200)
+        self.assertNotIn("value=\'delete_pair\'", r_edit["body"])
+        self.assertNotIn("Удалить эту пару?", r_edit["body"])
+
+        # 2) Applying IR preset keeps btn_mode as 'preset' (single & bulk)
+        self._post_follow(
+            "action=apply_ir_preset_button&ac_alias=AC_Cab&pair_id=AC_Cab&cmd_name=on_winter&builtin_preset_select=lg_presets%3Alg_thinq_short%3Aon_winter",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "AC_Cab", "pair_id": "AC_Cab"},
+        )
+        ac_one = self.store.get_air_conditioner("AC_Cab") or {}
+        self.assertEqual(json.loads(ac_one.get("ir_cmd_modes_json") or "{}").get("on_winter"), "preset")
+
+        self._post_follow(
+            "action=apply_ir_preset_all&ac_alias=AC_Cab&pair_id=AC_Cab&builtin_preset_profile=lg_presets%3Alg_thinq_short",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "AC_Cab", "pair_id": "AC_Cab"},
+        )
+        ac_all = self.store.get_air_conditioner("AC_Cab") or {}
+        modes_all = json.loads(ac_all.get("ir_cmd_modes_json") or "{}")
+        self.assertEqual(modes_all.get("on_winter"), "preset")
+        self.assertEqual(modes_all.get("on_summer"), "preset")
+        self.assertEqual(modes_all.get("off"), "preset")
+
+        # 3) History tab includes 'last24h' interval and renders it cleanly
+        ivs = _build_available_intervals(datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc), datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc), "09:00", "22:00", self.store.get_active_tz())
+        self.assertEqual(ivs[0]["key"], "last24h")
+        self.assertTrue(ivs[0]["is_rolling"])
+        r_hist = dispatch_http_request(
+            self.store, self.gw, "GET", "/settings",
+            query_params={"tab": "history", "device_id": "AC_Cab", "interval": "last24h"},
+            cron_status={"last_cron_at": "2026-12-22T10:00:00Z", "last_cron_ok": True},
+        )
+        self.assertEqual(r_hist["statusCode"], 200)
+        self.assertIn("Последние 24 часа", r_hist["body"])
+        self.assertIn('data-active-tab="history"', r_hist["body"])
+        self.assertIn('data-last-cron-at="2026-12-22T10:00:00Z"', r_hist["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1620Z-7a3c5e1f | tests/test_smoke.py | add tests for remote.* filter, strict validation, and auto remote_alias
+# BUILD_END: bld-20261222T2045Z-8d3a1f7c | tests/test_smoke.py | add v2.0.30 tests for pair cards, preset mode, last24h interval, and cron refresh attrs

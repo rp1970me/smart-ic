@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -6,7 +6,7 @@ from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinf
 from pathlib import Path
 from typing import Any
 
-from config import ADDON_VERSION, SUPPORTED_TIMEZONES
+from config import ADDON_VERSION, CRON_INTERVAL_SEC, SUPPORTED_TIMEZONES
 from ha_client import resolve_ir_b64
 from local_storage import (
     StateStore,
@@ -118,9 +118,21 @@ def _build_available_intervals(
         max_d = datetime.now(active_tz).date()
         min_d = max_d
 
-    items: list[dict[str, Any]] = []
+    now_local = datetime.now(active_tz)
+    items: list[dict[str, Any]] = [
+        {
+            "key": "last24h",
+            "label": "Последние 24 часа",
+            "win_start": now_local - timedelta(hours=24),
+            "win_end": now_local,
+            "plot_start": now_local - timedelta(hours=24),
+            "plot_end": now_local,
+            "is_rolling": True,
+        }
+    ]
     cur_d = max_d
-    while cur_d >= min_d and len(items) < max(1, int(max_items)):
+    win_items = 0
+    while cur_d >= min_d and win_items < max(1, int(max_items)):
         win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz)
         items.append({
             "key": cur_d.isoformat(),
@@ -129,8 +141,10 @@ def _build_available_intervals(
             "win_end": win_e,
             "plot_start": win_s - timedelta(hours=1),
             "plot_end": win_e + timedelta(hours=1),
+            "is_rolling": False,
         })
         cur_d -= timedelta(days=1)
+        win_items += 1
     return items
 
 
@@ -842,7 +856,7 @@ def _compute_ac_dot_status(ac_obj: dict[str, Any] | None, *, is_new: bool = Fals
         m = str(modes.get(cmd_k) or "").strip().lower()
         if not m:
             m = "manual" if (pronto or b64) else "existing"
-        if m == "manual":
+        if m in ("manual", "preset", "clone"):
             if not pronto and not b64:
                 missing.append(label)
             else:
@@ -1133,7 +1147,6 @@ def _render_pair_form(
 
         <div class="row" style="margin-top:12px;">
           <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_pair';">Сохранить</button>
-          {del_pair_btn}
         </div>
       </form>
     </div>
@@ -1267,7 +1280,9 @@ def _render_history_tab(
 
     min_ts, max_ts = store.query_telemetry_bounds(did)
     intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, tz, max_items=8)
-    active_iv = next((iv for iv in intervals if iv["key"] == interval), intervals[0])
+    rolling_iv = next((iv for iv in intervals if iv.get("is_rolling")), intervals[0])
+    default_iv = next((iv for iv in intervals if not iv.get("is_rolling")), rolling_iv)
+    active_iv = next((iv for iv in intervals if iv["key"] == interval), default_iv)
     pts = store.query_telemetry_range(
         did,
         active_iv["plot_start"].astimezone(timezone.utc),
@@ -1280,8 +1295,8 @@ def _render_history_tab(
         tz,
         low_thr,
         high_thr,
-        win_start_local=active_iv["win_start"],
-        win_end_local=active_iv["win_end"],
+        win_start_local=None if active_iv.get("is_rolling") else active_iv["win_start"],
+        win_end_local=None if active_iv.get("is_rolling") else active_iv["win_end"],
     )
     dev_opts = "".join(
         f'<option value="{html.escape(str(d.get("device_id") or ""), quote=True)}" {"selected" if d.get("device_id") == did else ""}>'
@@ -1382,11 +1397,28 @@ def _render_settings_tab_body(
             validation_result=validation_result, base_path=base_path,
         ), [("Настройки", "/settings?tab=settings"), (f"Пара: {_format_pair_short(target)}", "")]
 
-    pair_rows = [
-        f'<a class="pair-row-link" href="/settings?tab=settings&pair_id={html.escape(str(d.get("device_id") or ""), quote=True)}">{html.escape(_format_pair_label(d))}</a>'
-        for d in devices
-    ]
-    pairs_list_html = "".join(pair_rows) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
+    pair_rows: list[str] = []
+    for d in devices:
+        did_val = str(d.get("device_id") or "")
+        did_q = html.escape(did_val, quote=True)
+        did_js = html.escape(json.dumps(did_val, ensure_ascii=False), quote=True)
+        pair_title = html.escape(_format_pair_short(d))
+        pair_rows.append(
+            f'<div class="pair-item">'
+            f'<div class="pair-title">{pair_title}</div>'
+            f'<div class="pair-acts">'
+            f'<a class="btn sm pair-row-link" href="/settings?tab=settings&pair_id={did_q}">Редактировать</a>'
+            f'<button type="button" class="btn sm danger" onclick="confirmDeletePair({did_js});">Удалить</button>'
+            f'</div>'
+            f'</div>'
+        )
+    pairs_list_html = (
+        "".join(pair_rows)
+        + '<form id="pair-list-delete-form" method="post" action="/settings?tab=settings" style="display:none;">'
+        + '<input type="hidden" name="action" value="delete_pair">'
+        + '<input type="hidden" name="device_id" id="pair-list-delete-id" value="">'
+        + '</form>'
+    ) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
     tz_opts = "".join(
         f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
         for t in SUPPORTED_TIMEZONES
@@ -1449,6 +1481,7 @@ def render_settings_page(
     flash_level: str = "ok",
     validation_result: dict[str, Any] | None = None,
     base_path: str = "",
+    last_cron_at: str = "",
 ) -> str:
     active_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
     devices = [device_row_to_ui_dict(d) for d in store.list_device_states()]
@@ -1520,7 +1553,7 @@ def render_settings_page(
 <link rel="stylesheet" href="/assets/app.css?v={html.escape(ADDON_VERSION, quote=True)}">
 <script src="/assets/app.js?v={html.escape(ADDON_VERSION, quote=True)}"></script>
 </head>
-<body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
+<body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}" data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
       <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge</div>
@@ -1564,4 +1597,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/settings_ui.py | require remote.* for green dot and bind onRemoteEntityChanged
+# BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/settings_ui.py | pair cards without aliases, remove pair delete button in form, last24h interval, and cron refresh attrs

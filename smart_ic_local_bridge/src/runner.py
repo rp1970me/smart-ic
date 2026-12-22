@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -130,7 +130,7 @@ def dispatch_http_request(
     if clean_path == "/settings":
         if m == "POST":
             return handle_settings_post(store, gateway, body_text, q, hdrs)
-        return handle_settings_get(store, gateway, q, hdrs)
+        return handle_settings_get(store, gateway, q, hdrs, cron_status=cron_status)
 
     if clean_path.startswith("/api/v1/"):
         if not is_request_authenticated(hdrs):
@@ -380,4 +380,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/runner.py | serve app.js and app.css with Cache-Control: no-cache
+# BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/runner.py | pass cron_status to handle_settings_get
