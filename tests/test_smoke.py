@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0925Z-e2f4a81c | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T0950Z-4c8a2e1d | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -112,7 +112,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(res["telemetry_points"], 1)
         dev = self.store.get_device_state("bedroom_ac")
         self.assertIsNotNone(dev)
-        self.assertEqual(dev["cloud_ir_hub_id"], "bf123")
+        self.assertEqual(dev["device_name"], "Спальня")
+        self.assertEqual(dev["target_temp_c"], 23.5)
+        self.assertNotIn("cloud_ir_hub_id", dev)
         self.assertFalse(self.store.is_empty_setup())
 
     def test_remote_outage_does_not_corrupt_retry_and_defers_window_off(self) -> None:
@@ -806,12 +808,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         try:
             self.assertEqual(migrated.get_schema_version(), SCHEMA_VERSION)
             # Backup file must exist
-            baks = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v1_*.db"))
+            baks = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v2_from_v0_*.db"))
             self.assertEqual(len(baks), 1)
-            # Legacy columns added & split objects populated
+            # Legacy columns dropped in v2 & split objects populated
             cols = {str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
-            for c in ("ir_vendor", "ir_cmd_modes_json", "remote_alias", "ac_alias"):
+            for c in ("device_id", "device_name", "remote_alias", "ac_alias", "assumed_is_on", "season_mode", "target_temp_c"):
                 self.assertIn(c, cols)
+            for leg in ("ir_vendor", "ir_cmd_modes_json", "entity_mapping_json", "ir_pronto_winter", "cloud_ir_hub_id"):
+                self.assertNotIn(leg, cols)
             self.assertIsNotNone(migrated.get_air_conditioner("lg_living"))
             self.assertIsNotNone(migrated.get_remote("living_ir"))
             dev = migrated.get_device_state("living_ac")
@@ -825,7 +829,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         reopened = StateStore(str(legacy_db))
         try:
             self.assertEqual(reopened.get_schema_version(), SCHEMA_VERSION)
-            baks2 = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v1_*.db"))
+            baks2 = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v2_from_v0_*.db"))
             self.assertEqual(len(baks2), 1)
         finally:
             reopened.close()
@@ -858,6 +862,163 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertTrue(any(e.get("event") == "ic_manual_telemetry_read_failed" and e.get("level") == "warn" for e in logs))
 
 
+    def test_v214_sqlite_migration_v1_to_v2_drops_legacy_columns(self) -> None:
+        import sqlite3
+        from local_storage import SCHEMA_VERSION
+
+        self.assertEqual(SCHEMA_VERSION, 2)
+        v1_db = Path(self.tmp.name) / "v1_db.db"
+        conn = sqlite3.connect(str(v1_db))
+        conn.executescript(
+            """
+            CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE ic_devices (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                remote_ha_device_id TEXT NOT NULL DEFAULT '',
+                remote_ha_device_name TEXT NOT NULL DEFAULT '',
+                remote_alias TEXT NOT NULL DEFAULT '',
+                ac_alias TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                entity_mapping_json TEXT NOT NULL DEFAULT '{}',
+                ir_mode TEXT NOT NULL DEFAULT 'learn',
+                ir_device_name TEXT NOT NULL DEFAULT '',
+                ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                ir_pronto_off TEXT NOT NULL DEFAULT '',
+                ir_b64_winter TEXT NOT NULL DEFAULT '',
+                ir_b64_summer TEXT NOT NULL DEFAULT '',
+                ir_b64_off TEXT NOT NULL DEFAULT '',
+                ir_vendor TEXT NOT NULL DEFAULT '',
+                ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
+                ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                cloud_ir_hub_id TEXT NOT NULL DEFAULT '',
+                cloud_sensor_id TEXT NOT NULL DEFAULT '',
+                assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                season_mode TEXT NOT NULL DEFAULT 'winter',
+                target_temp_c REAL NOT NULL DEFAULT 24.0,
+                vacation_mode INTEGER NOT NULL DEFAULT 0,
+                temperature_c REAL,
+                humidity_pct REAL,
+                last_command_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE ic_remotes (
+                remote_alias TEXT PRIMARY KEY,
+                remote_name TEXT NOT NULL DEFAULT '',
+                ha_device_id TEXT NOT NULL DEFAULT '',
+                remote_entity TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                temperature_sensor TEXT NOT NULL DEFAULT '',
+                humidity_sensor TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE ic_air_conditioners (
+                ac_alias TEXT PRIMARY KEY,
+                ac_name TEXT NOT NULL DEFAULT '',
+                ir_vendor TEXT NOT NULL DEFAULT '',
+                ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                ir_pronto_off TEXT NOT NULL DEFAULT '',
+                ir_b64_winter TEXT NOT NULL DEFAULT '',
+                ir_b64_summer TEXT NOT NULL DEFAULT '',
+                ir_b64_off TEXT NOT NULL DEFAULT '',
+                ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
+                ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE ic_room_profiles (profile_id TEXT PRIMARY KEY, profile_name TEXT NOT NULL, params_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_control_state (device_id TEXT PRIMARY KEY, fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_telemetry_points (device_id TEXT NOT NULL, ts TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (device_id, ts));
+            INSERT INTO ic_remotes VALUES ('rem_liv', 'Пульт Гостиная', 'ha_r1', 'remote.living_ir', 'ha_s1', 'Датчик', 'sensor.living_t', 'sensor.living_h', '2026-12-22T00:00:00Z');
+            INSERT INTO ic_air_conditioners VALUES ('ac_liv', 'Гостиная', 'LG', '0000 006D', '', '', '', '', '', '{}', '{}', '2026-12-22T00:00:00Z');
+            INSERT INTO ic_devices (
+                device_id, device_name, remote_alias, ac_alias, assumed_is_on, season_mode, target_temp_c, updated_at
+            ) VALUES ('ac_liv', 'Гостиная', 'rem_liv', 'ac_liv', 1, 'winter', 20.0, '2026-12-22T00:00:00Z');
+            PRAGMA user_version = 1;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = StateStore(str(v1_db))
+        try:
+            self.assertEqual(migrated.get_schema_version(), 2)
+            baks = list((v1_db.parent / "backups").glob("v1_db_pre_v2_from_v1_*.db"))
+            self.assertEqual(len(baks), 1)
+            cols = [str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_devices)").fetchall()]
+            self.assertEqual(
+                set(cols),
+                {
+                    "device_id",
+                    "device_name",
+                    "remote_alias",
+                    "ac_alias",
+                    "assumed_is_on",
+                    "season_mode",
+                    "target_temp_c",
+                    "vacation_mode",
+                    "temperature_c",
+                    "humidity_pct",
+                    "last_command_at",
+                    "updated_at",
+                },
+            )
+            dev = migrated.get_device_state("ac_liv")
+            self.assertIsNotNone(dev)
+            self.assertTrue(dev["assumed_is_on"])
+            self.assertEqual(dev["target_temp_c"], 20.0)
+            self.assertEqual(dev["ir_pronto_winter"], "0000 006D")
+            self.assertEqual(json.loads(dev["entity_mapping_json"])["temperature_sensor"], "sensor.living_t")
+        finally:
+            migrated.close()
+
+    def test_v214_post_migration_fixes_rename_backup_and_clone(self) -> None:
+        # 1. Rename remote in v2 (must not reference dropped remote_ha_device_name)
+        self.store.upsert_remote({"remote_alias": "rem_old", "remote_name": "Пульт 1", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_1", "ac_name": "Комната 1", "ir_vendor": "LG", "ir_pronto_winter": "0000 006D 0002 0000 0010 0010"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_2", "ac_name": "Комната 2", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "ac_1", "device_name": "Комната 1", "remote_alias": "rem_old", "ac_alias": "ac_1"})
+        self.store.upsert_device({"device_id": "ac_2", "device_name": "Комната 2", "remote_alias": "rem_old", "ac_alias": "ac_2"})
+
+        self.store.upsert_remote({"remote_alias": "rem_new", "remote_name": "Пульт 1 Нов", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"}, old_alias="rem_old")
+        d1 = self.store.get_device_state("ac_1")
+        self.assertEqual(d1["remote_alias"], "rem_new")
+        self.assertEqual(d1["remote_ha_device_name"], "Пульт 1 Нов")
+
+        # 2. clone_ir_button and clone_ir_settings update ic_air_conditioners in v2
+        self.assertTrue(self.store.clone_ir_button("ac_2", "on_winter", "ac_1", "on_winter"))
+        d2 = self.store.get_device_state("ac_2")
+        self.assertEqual(d2["ir_pronto_winter"], "0000 006D 0002 0000 0010 0010")
+        self.assertTrue(self.store.clone_ir_settings("ac_2", "ac_1"))
+        self.assertEqual(self.store.get_air_conditioner("ac_2")["ir_pronto_winter"], "0000 006D 0002 0000 0010 0010")
+
+        # 3. import_all_settings_backup with non-empty local_settings (updated_at NOT NULL)
+        self.store.set_setting("tz_name", "Europe/Podgorica")
+        self.store.set_setting("onboarding_dismissed", "1")
+        bkp = self.store.export_all_settings_backup()
+        self.store.set_setting("tz_name", "UTC")
+        cnts = self.store.import_all_settings_backup(bkp)
+        self.assertEqual(cnts["devices"], 2)
+        self.assertEqual(self.store.get_setting("tz_name"), "Europe/Podgorica")
+        self.assertEqual(self.store.get_setting("onboarding_dismissed"), "1")
+
+        # 4. upsert_device with legacy entity_mapping creates ic_remotes row
+        self.store.upsert_device({
+            "device_id": "leg_room",
+            "device_name": "Легаси",
+            "ac_alias": "ac_1",
+            "entity_mapping": {"remote_entity": "remote.leg", "temperature_sensor": "sensor.leg_t"},
+        })
+        leg_dev = self.store.get_device_state("leg_room")
+        self.assertEqual(leg_dev["remote_alias"], "rem_leg_room")
+        self.assertIsNotNone(self.store.get_remote("rem_leg_room"))
+        self.assertEqual(json.loads(leg_dev["entity_mapping_json"])["temperature_sensor"], "sensor.leg_t")
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T0925Z-e2f4a81c | tests/test_smoke.py | isolate LOCAL_LOG_DIR to temp dir in smoke tests for CI
+# BUILD_END: bld-20261222T0950Z-4c8a2e1d | tests/test_smoke.py | add v2.0.14 tests for remote rename, local_settings backup, clone_ir_*, and legacy upsert_device

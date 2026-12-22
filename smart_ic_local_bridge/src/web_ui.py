@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T0940Z-9a1c5e3f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -511,17 +511,7 @@ def handle_settings_post(
                                 "device_id": did,
                                 "device_name": str(ac_obj.get("ac_name") or did),
                                 "ac_alias": aa,
-                                "ir_device_name": aa,
-                                "ir_vendor": str(ac_obj.get("ir_vendor") or ""),
                                 "remote_alias": ra,
-                                "remote_ha_device_id": str(rem_obj.get("ha_device_id") or ""),
-                                "remote_ha_device_name": str(rem_obj.get("remote_name") or ra),
-                                "sensor_ha_device_id": str(rem_obj.get("sensor_ha_device_id") or ""),
-                                "entity_mapping": {
-                                    "remote_entity": str(rem_obj.get("remote_entity") or ""),
-                                    "temperature_sensor": str(rem_obj.get("temperature_sensor") or ""),
-                                    "humidity_sensor": str(rem_obj.get("humidity_sensor") or ""),
-                                },
                             }
                         )
                         if not store.get_regulation_rule(did):
@@ -893,4 +883,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/web_ui.py | add profile_update_desc and restore_all_settings POST handlers
+# BUILD_END: bld-20261222T0940Z-9a1c5e3f | smart_ic_local_bridge/src/web_ui.py | decouple save_pair upsert_device from legacy ic_devices columns
