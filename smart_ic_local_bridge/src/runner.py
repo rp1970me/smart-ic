@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -55,14 +55,14 @@ def _json_response(data: Any, status_code: int = 200) -> dict[str, Any]:
     }
 
 
-def _asset_response(filename: str, content_type: str) -> dict[str, Any]:
+def _asset_response(filename: str, content_type: str, cache_control: str = "public, max-age=86400") -> dict[str, Any]:
     fp = ASSETS_DIR / filename
     if not fp.exists():
         return {"statusCode": 404, "headers": {"Content-Type": "text/plain"}, "body": "Not found"}
     raw = fp.read_bytes()
     return {
         "statusCode": 200,
-        "headers": {"Content-Type": content_type, "Cache-Control": "public, max-age=86400"},
+        "headers": {"Content-Type": content_type, "Cache-Control": cache_control},
         "body": base64.b64encode(raw).decode("ascii"),
         "isBase64Encoded": True,
     }
@@ -123,9 +123,9 @@ def dispatch_http_request(
     if clean_path == "/smart-ic-512.png":
         return _asset_response("smart-ic-512.png", "image/png")
     if clean_path == "/assets/app.css":
-        return _asset_response("app.css", "text/css; charset=utf-8")
+        return _asset_response("app.css", "text/css; charset=utf-8", cache_control="no-cache")
     if clean_path == "/assets/app.js":
-        return _asset_response("app.js", "application/javascript; charset=utf-8")
+        return _asset_response("app.js", "application/javascript; charset=utf-8", cache_control="no-cache")
 
     if clean_path == "/settings":
         if m == "POST":
@@ -380,4 +380,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261222T1015Z-6f2a9d31 | smart_ic_local_bridge/src/runner.py | serve /assets/app.css and /assets/app.js static assets
+# BUILD_END: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/runner.py | serve app.js and app.css with Cache-Control: no-cache

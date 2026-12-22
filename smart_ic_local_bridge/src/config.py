@@ -1,4 +1,5 @@
-# FILE_BUILD: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/config.py
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -51,6 +52,21 @@ TEMP_OFFSET_MAX_C = 10.0
 HYSTERESIS_MIN_C = 0.1
 HYSTERESIS_MAX_C = 5.0
 
+def _assets_fingerprint() -> str:
+    assets_dir = Path(__file__).resolve().parent / "assets"
+    h = hashlib.sha256()
+    any_file = False
+    for name in ("app.js", "app.css"):
+        fp = assets_dir / name
+        if fp.is_file():
+            try:
+                h.update(fp.read_bytes())
+                any_file = True
+            except OSError:
+                pass
+    return f"h-{h.hexdigest()[:8]}" if any_file else "h-0"
+
+
 def _read_addon_version() -> str:
     cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
     try:
@@ -60,11 +76,11 @@ def _read_addon_version() -> str:
             return m.group(1)
     except OSError:
         pass
-    return "dev"
+    return _assets_fingerprint()
 
 
 ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261222T1030Z-5b8e2d1a | smart_ic_local_bridge/src/config.py | read ADDON_VERSION from config.yaml
+# BUILD_END: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/config.py | fallback ADDON_VERSION to assets sha256 fingerprint instead of static dev

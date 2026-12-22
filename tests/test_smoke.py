@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1500Z-3a7c9e4d | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1150,6 +1150,22 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("window.confirm(", settings_py)
 
 
+    def test_v225_asset_version_fallback_and_no_cache_headers(self) -> None:
+        import config as cfg_mod
+        from unittest.mock import patch
+        with patch.object(Path, "read_text", side_effect=OSError("missing config.yaml")):
+            v = cfg_mod._read_addon_version()
+        self.assertTrue(v.startswith("h-"), f"Unexpected fallback version: {v}")
+        self.assertNotEqual(v, "dev")
+
+        r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
+        self.assertEqual(r_js["statusCode"], 200)
+        self.assertEqual(r_css["statusCode"], 200)
+        self.assertEqual(r_js["headers"].get("Cache-Control"), "no-cache")
+        self.assertEqual(r_css["headers"].get("Cache-Control"), "no-cache")
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1430Z-5c8e1a2b | tests/test_smoke.py | add tests for profile auto-description and in-page confirm modal
+# BUILD_END: bld-20261222T1500Z-3a7c9e4d | tests/test_smoke.py | test asset version fallback and no-cache headers for app.js/app.css
