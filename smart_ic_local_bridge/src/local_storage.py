@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261222T0915Z-8b4d2e19 | smart_ic_local_bridge/src/local_storage.py
 import json
 import math
 import sqlite3
@@ -26,6 +26,8 @@ from utils import normalize_hhmm, normalize_target_temp, parse_hhmm_tuple, parse
 
 _LOG_LOCK = threading.Lock()
 _DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+SCHEMA_VERSION = 1
+SCHEMA_BACKUP_KEEP = 5
 
 
 def _utc_now() -> datetime:
@@ -312,170 +314,272 @@ class StateStore:
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
+    def get_schema_version(self) -> int:
+        with self._lock:
+            row = self._conn.execute("PRAGMA user_version").fetchone()
+            return int(row[0]) if row else 0
+
+    def _create_base_tables_locked(self) -> None:
+        ddl_statements = [
+            """
+            CREATE TABLE IF NOT EXISTS local_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_devices (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                remote_ha_device_id TEXT NOT NULL DEFAULT '',
+                remote_ha_device_name TEXT NOT NULL DEFAULT '',
+                remote_alias TEXT NOT NULL DEFAULT '',
+                ac_alias TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                entity_mapping_json TEXT NOT NULL DEFAULT '{}',
+                ir_mode TEXT NOT NULL DEFAULT 'learn',
+                ir_device_name TEXT NOT NULL DEFAULT '',
+                ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                ir_pronto_off TEXT NOT NULL DEFAULT '',
+                ir_b64_winter TEXT NOT NULL DEFAULT '',
+                ir_b64_summer TEXT NOT NULL DEFAULT '',
+                ir_b64_off TEXT NOT NULL DEFAULT '',
+                ir_vendor TEXT NOT NULL DEFAULT '',
+                ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
+                ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                cloud_ir_hub_id TEXT NOT NULL DEFAULT '',
+                cloud_sensor_id TEXT NOT NULL DEFAULT '',
+                assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                season_mode TEXT NOT NULL DEFAULT 'winter',
+                target_temp_c REAL NOT NULL DEFAULT 24.0,
+                vacation_mode INTEGER NOT NULL DEFAULT 0,
+                temperature_c REAL,
+                humidity_pct REAL,
+                last_command_at TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_room_profiles (
+                profile_id TEXT PRIMARY KEY,
+                profile_name TEXT NOT NULL,
+                params_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_regulation_rules (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL DEFAULT '',
+                profile_id TEXT NOT NULL DEFAULT 'custom',
+                auto_enabled INTEGER NOT NULL DEFAULT 1,
+                predictive_enabled INTEGER NOT NULL DEFAULT 1,
+                hysteresis_c REAL NOT NULL DEFAULT 1.0,
+                overshoot_margin_c REAL NOT NULL DEFAULT 2.0,
+                temp_offset_c REAL NOT NULL DEFAULT 0.0,
+                temp_offset_winter_c REAL NOT NULL DEFAULT 0.0,
+                temp_offset_summer_c REAL NOT NULL DEFAULT 0.0,
+                window_start TEXT NOT NULL DEFAULT '22:00',
+                window_end TEXT NOT NULL DEFAULT '10:00',
+                min_hold_minutes INTEGER NOT NULL DEFAULT 15,
+                startup_delay_minutes INTEGER NOT NULL DEFAULT 5,
+                max_on_minutes INTEGER NOT NULL DEFAULT 90,
+                max_off_minutes INTEGER NOT NULL DEFAULT 0,
+                plateau_check_minutes INTEGER NOT NULL DEFAULT 45,
+                plateau_slope_c_h REAL NOT NULL DEFAULT 0.08,
+                plateau_rest_minutes INTEGER NOT NULL DEFAULT 35,
+                ols_window_minutes INTEGER NOT NULL DEFAULT 30,
+                look_ahead_minutes INTEGER NOT NULL DEFAULT 15,
+                min_r2 REAL NOT NULL DEFAULT 0.55,
+                min_slope_c_h REAL NOT NULL DEFAULT 0.15,
+                min_points INTEGER NOT NULL DEFAULT 5,
+                smooth_points INTEGER NOT NULL DEFAULT 3,
+                gradient_check_min_delta_c REAL NOT NULL DEFAULT 0.1,
+                max_retry_count INTEGER NOT NULL DEFAULT 3,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_control_state (
+                device_id TEXT PRIMARY KEY,
+                fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF',
+                hold_until TEXT,
+                hold_started_at TEXT,
+                hold_start_temp_c REAL,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                command_mismatch INTEGER NOT NULL DEFAULT 0,
+                window_reset_at TEXT,
+                window_override_mode TEXT,
+                window_override_until TEXT,
+                last_slope_c_h REAL,
+                last_r2 REAL,
+                last_predicted_temp_c REAL,
+                last_reason TEXT NOT NULL DEFAULT '',
+                pending_window_off INTEGER NOT NULL DEFAULT 0,
+                remote_unavailable_since TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_telemetry_points (
+                device_id TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                device_name TEXT NOT NULL DEFAULT '',
+                raw_temp_c REAL,
+                temperature_c REAL,
+                humidity_pct REAL,
+                assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF',
+                season_mode TEXT NOT NULL DEFAULT 'winter',
+                slope_c_h REAL,
+                status TEXT NOT NULL DEFAULT 'ok',
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (device_id, ts)
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_ic_telemetry_expires
+                ON ic_telemetry_points(expires_at)
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_remotes (
+                remote_alias TEXT PRIMARY KEY,
+                remote_name TEXT NOT NULL DEFAULT '',
+                ha_device_id TEXT NOT NULL DEFAULT '',
+                remote_entity TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                temperature_sensor TEXT NOT NULL DEFAULT '',
+                humidity_sensor TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_air_conditioners (
+                ac_alias TEXT PRIMARY KEY,
+                ac_name TEXT NOT NULL DEFAULT '',
+                ir_vendor TEXT NOT NULL DEFAULT '',
+                ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                ir_pronto_off TEXT NOT NULL DEFAULT '',
+                ir_b64_winter TEXT NOT NULL DEFAULT '',
+                ir_b64_summer TEXT NOT NULL DEFAULT '',
+                ir_b64_off TEXT NOT NULL DEFAULT '',
+                ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
+                ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            )
+            """,
+        ]
+        for stmt in ddl_statements:
+            self._conn.execute(stmt)
+
+    def _backup_before_migration_locked(self, from_version: int) -> Path | None:
+        if self.db_path == ":memory:":
+            return None
+        src_path = Path(self.db_path)
+        if not src_path.exists():
+            return None
+        bak_dir = src_path.parent / "backups"
+        bak_dir.mkdir(parents=True, exist_ok=True)
+        ts_tag = _utc_now().strftime("%Y%m%dT%H%M%SZ")
+        bak_path = bak_dir / f"{src_path.stem}_pre_v{SCHEMA_VERSION}_from_v{from_version}_{ts_tag}.db"
+        bak_conn = sqlite3.connect(str(bak_path), timeout=15.0)
+        try:
+            self._conn.backup(bak_conn)
+            bak_conn.commit()
+        finally:
+            bak_conn.close()
+        existing_baks = sorted(
+            bak_dir.glob(f"{src_path.stem}_pre_v*.db"),
+            key=lambda p: (p.stat().st_mtime, p.name),
+            reverse=True,
+        )
+        for old_bak in existing_baks[SCHEMA_BACKUP_KEEP:]:
+            try:
+                old_bak.unlink()
+            except OSError:
+                pass
+        return bak_path
+
+    def _migrate_v0_to_v1_locked(self) -> None:
+        self._create_base_tables_locked()
+        cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
+        if "ir_vendor" not in cols:
+            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_vendor TEXT NOT NULL DEFAULT ''")
+        if "ir_cmd_modes_json" not in cols:
+            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}'")
+        if "remote_alias" not in cols:
+            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN remote_alias TEXT NOT NULL DEFAULT ''")
+        if "ac_alias" not in cols:
+            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ac_alias TEXT NOT NULL DEFAULT ''")
+        self._migrate_split_objects_locked()
+
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.execute("PRAGMA busy_timeout=5000;")
-            self._conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS local_settings (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
 
-                CREATE TABLE IF NOT EXISTS ic_devices (
-                    device_id TEXT PRIMARY KEY,
-                    device_name TEXT NOT NULL,
-                    remote_ha_device_id TEXT NOT NULL DEFAULT '',
-                    remote_ha_device_name TEXT NOT NULL DEFAULT '',
-                    remote_alias TEXT NOT NULL DEFAULT '',
-                    sensor_ha_device_id TEXT NOT NULL DEFAULT '',
-                    sensor_ha_device_name TEXT NOT NULL DEFAULT '',
-                    entity_mapping_json TEXT NOT NULL DEFAULT '{}',
-                    ir_mode TEXT NOT NULL DEFAULT 'learn',
-                    ir_device_name TEXT NOT NULL DEFAULT '',
-                    ir_pronto_winter TEXT NOT NULL DEFAULT '',
-                    ir_pronto_summer TEXT NOT NULL DEFAULT '',
-                    ir_pronto_off TEXT NOT NULL DEFAULT '',
-                    ir_b64_winter TEXT NOT NULL DEFAULT '',
-                    ir_b64_summer TEXT NOT NULL DEFAULT '',
-                    ir_b64_off TEXT NOT NULL DEFAULT '',
-                    ir_vendor TEXT NOT NULL DEFAULT '',
-                    ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
-                    ir_tested_json TEXT NOT NULL DEFAULT '{}',
-                    cloud_ir_hub_id TEXT NOT NULL DEFAULT '',
-                    cloud_sensor_id TEXT NOT NULL DEFAULT '',
-                    assumed_is_on INTEGER NOT NULL DEFAULT 0,
-                    season_mode TEXT NOT NULL DEFAULT 'winter',
-                    target_temp_c REAL NOT NULL DEFAULT 24.0,
-                    vacation_mode INTEGER NOT NULL DEFAULT 0,
-                    temperature_c REAL,
-                    humidity_pct REAL,
-                    last_command_at TEXT,
-                    updated_at TEXT NOT NULL
-                );
+            tbl_row = self._conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchone()
+            has_tables = bool(tbl_row and int(tbl_row[0]) > 0)
+            current_ver = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
 
-                CREATE TABLE IF NOT EXISTS ic_room_profiles (
-                    profile_id TEXT PRIMARY KEY,
-                    profile_name TEXT NOT NULL,
-                    params_json TEXT NOT NULL DEFAULT '{}',
-                    updated_at TEXT NOT NULL
-                );
+            if not has_tables and current_ver == 0:
+                self._create_base_tables_locked()
+                self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                self._conn.commit()
+                return
 
-                CREATE TABLE IF NOT EXISTS ic_regulation_rules (
-                    device_id TEXT PRIMARY KEY,
-                    device_name TEXT NOT NULL DEFAULT '',
-                    profile_id TEXT NOT NULL DEFAULT 'custom',
-                    auto_enabled INTEGER NOT NULL DEFAULT 1,
-                    predictive_enabled INTEGER NOT NULL DEFAULT 1,
-                    hysteresis_c REAL NOT NULL DEFAULT 1.0,
-                    overshoot_margin_c REAL NOT NULL DEFAULT 2.0,
-                    temp_offset_c REAL NOT NULL DEFAULT 0.0,
-                    temp_offset_winter_c REAL NOT NULL DEFAULT 0.0,
-                    temp_offset_summer_c REAL NOT NULL DEFAULT 0.0,
-                    window_start TEXT NOT NULL DEFAULT '22:00',
-                    window_end TEXT NOT NULL DEFAULT '10:00',
-                    min_hold_minutes INTEGER NOT NULL DEFAULT 15,
-                    startup_delay_minutes INTEGER NOT NULL DEFAULT 5,
-                    max_on_minutes INTEGER NOT NULL DEFAULT 90,
-                    max_off_minutes INTEGER NOT NULL DEFAULT 0,
-                    plateau_check_minutes INTEGER NOT NULL DEFAULT 45,
-                    plateau_slope_c_h REAL NOT NULL DEFAULT 0.08,
-                    plateau_rest_minutes INTEGER NOT NULL DEFAULT 35,
-                    ols_window_minutes INTEGER NOT NULL DEFAULT 30,
-                    look_ahead_minutes INTEGER NOT NULL DEFAULT 15,
-                    min_r2 REAL NOT NULL DEFAULT 0.55,
-                    min_slope_c_h REAL NOT NULL DEFAULT 0.15,
-                    min_points INTEGER NOT NULL DEFAULT 5,
-                    smooth_points INTEGER NOT NULL DEFAULT 3,
-                    gradient_check_min_delta_c REAL NOT NULL DEFAULT 0.1,
-                    max_retry_count INTEGER NOT NULL DEFAULT 3,
-                    updated_at TEXT NOT NULL
-                );
+            if current_ver > SCHEMA_VERSION:
+                append_log(
+                    "db_schema_version_ahead",
+                    {"current_version": current_ver, "expected_version": SCHEMA_VERSION},
+                    level="warn",
+                )
+                return
 
-                CREATE TABLE IF NOT EXISTS ic_control_state (
-                    device_id TEXT PRIMARY KEY,
-                    fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF',
-                    hold_until TEXT,
-                    hold_started_at TEXT,
-                    hold_start_temp_c REAL,
-                    retry_count INTEGER NOT NULL DEFAULT 0,
-                    command_mismatch INTEGER NOT NULL DEFAULT 0,
-                    window_reset_at TEXT,
-                    window_override_mode TEXT,
-                    window_override_until TEXT,
-                    last_slope_c_h REAL,
-                    last_r2 REAL,
-                    last_predicted_temp_c REAL,
-                    last_reason TEXT NOT NULL DEFAULT '',
-                    pending_window_off INTEGER NOT NULL DEFAULT 0,
-                    remote_unavailable_since TEXT,
-                    updated_at TEXT NOT NULL
-                );
+            if current_ver == SCHEMA_VERSION:
+                return
 
-                CREATE TABLE IF NOT EXISTS ic_telemetry_points (
-                    device_id TEXT NOT NULL,
-                    ts TEXT NOT NULL,
-                    device_name TEXT NOT NULL DEFAULT '',
-                    raw_temp_c REAL,
-                    temperature_c REAL,
-                    humidity_pct REAL,
-                    assumed_is_on INTEGER NOT NULL DEFAULT 0,
-                    fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF',
-                    season_mode TEXT NOT NULL DEFAULT 'winter',
-                    slope_c_h REAL,
-                    status TEXT NOT NULL DEFAULT 'ok',
-                    expires_at INTEGER NOT NULL,
-                    PRIMARY KEY (device_id, ts)
-                );
+            bak_path = self._backup_before_migration_locked(current_ver)
+            if bak_path is not None:
+                append_log(
+                    "db_migration_backup_created",
+                    {"from_version": current_ver, "to_version": SCHEMA_VERSION, "backup_file": str(bak_path.name)},
+                )
 
-                CREATE INDEX IF NOT EXISTS idx_ic_telemetry_expires
-                    ON ic_telemetry_points(expires_at);
-                """
-            )
-            self._conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS ic_remotes (
-                    remote_alias TEXT PRIMARY KEY,
-                    remote_name TEXT NOT NULL DEFAULT '',
-                    ha_device_id TEXT NOT NULL DEFAULT '',
-                    remote_entity TEXT NOT NULL DEFAULT '',
-                    sensor_ha_device_id TEXT NOT NULL DEFAULT '',
-                    sensor_ha_device_name TEXT NOT NULL DEFAULT '',
-                    temperature_sensor TEXT NOT NULL DEFAULT '',
-                    humidity_sensor TEXT NOT NULL DEFAULT '',
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS ic_air_conditioners (
-                    ac_alias TEXT PRIMARY KEY,
-                    ac_name TEXT NOT NULL DEFAULT '',
-                    ir_vendor TEXT NOT NULL DEFAULT '',
-                    ir_pronto_winter TEXT NOT NULL DEFAULT '',
-                    ir_pronto_summer TEXT NOT NULL DEFAULT '',
-                    ir_pronto_off TEXT NOT NULL DEFAULT '',
-                    ir_b64_winter TEXT NOT NULL DEFAULT '',
-                    ir_b64_summer TEXT NOT NULL DEFAULT '',
-                    ir_b64_off TEXT NOT NULL DEFAULT '',
-                    ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}',
-                    ir_tested_json TEXT NOT NULL DEFAULT '{}',
-                    updated_at TEXT NOT NULL
-                );
-                """
-            )
-            cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
-            if "ir_vendor" not in cols:
-                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_vendor TEXT NOT NULL DEFAULT ''")
-            if "ir_cmd_modes_json" not in cols:
-                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}'")
-            if "remote_alias" not in cols:
-                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN remote_alias TEXT NOT NULL DEFAULT ''")
-            if "ac_alias" not in cols:
-                self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ac_alias TEXT NOT NULL DEFAULT ''")
-            self._migrate_split_objects_locked()
-            self._conn.commit()
+            migrations = {
+                1: self._migrate_v0_to_v1_locked,
+            }
+            for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
+                fn = migrations.get(target_ver)
+                if fn is None:
+                    raise RuntimeError(f"Missing DB migration step for version {target_ver}")
+                try:
+                    if not self._conn.in_transaction:
+                        self._conn.execute("BEGIN")
+                    fn()
+                    self._conn.execute(f"PRAGMA user_version = {int(target_ver)}")
+                    self._conn.commit()
+                    append_log(
+                        "db_migration_step_ok",
+                        {"from_version": target_ver - 1, "to_version": target_ver},
+                    )
+                except Exception as exc:
+                    if self._conn.in_transaction:
+                        self._conn.rollback()
+                    append_log(
+                        "db_migration_failed",
+                        {"from_version": target_ver - 1, "to_version": target_ver, "error": str(exc)},
+                        level="error",
+                    )
+                    raise
 
     def _migrate_split_objects_locked(self) -> None:
         now_iso = _utc_iso()
@@ -1931,4 +2035,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
             continue
     return out
 
-# BUILD_END: bld-20261222T0715Z-a7c4e91f | smart_ic_local_bridge/src/local_storage.py | add profile description update, full settings backup export and transactional restore with orphan cleanup
+# BUILD_END: bld-20261222T0915Z-8b4d2e19 | smart_ic_local_bridge/src/local_storage.py | SQLite schema migration engine (PRAGMA user_version, hot backup, v0->v1)

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -871,8 +871,8 @@ def apply_manual_command(
         raw_now = telem_now.get("temperature_c")
         if raw_now is not None and math.isfinite(float(raw_now)):
             start_t_eff = round(float(raw_now) + resolve_seasonal_temp_offset(rule, eff_season), 2)
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log("ic_manual_telemetry_read_failed", {"device_id": device_id, "error": str(exc)}, level="warn")
     min_hold = max(1, _safe_int(rule.get("min_hold_minutes"), 15))
     startup_delay = max(0, _safe_int(rule.get("startup_delay_minutes"), 5))
     eff_hold = (min_hold + startup_delay) if turn_on else min_hold
@@ -984,4 +984,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/automation.py | use fresh telemetry for manual hold_start_temp_c
+# BUILD_END: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/automation.py | log warning on manual command telemetry read failure instead of silent pass

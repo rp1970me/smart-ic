@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0900Z-f4c2a81e | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -544,15 +544,15 @@ def _render_profiles_tab(
             </label>
             <div class="muted" style="margin-top:8px;">Сезон: <strong id="ctrl_profile_season">{html.escape(first_info['season'])}</strong> · Обновлён: <strong id="ctrl_profile_created">{html.escape(first_info['created'])}</strong></div>
             <div id="prof-desc-wrap" style="margin-top:8px;">
-              <div id="prof-desc-view" style="display:flex;align-items:stretch;gap:8px;">
-                <div class="prof-desc-plate" style="flex:1 1 auto;min-width:0;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;padding:7px 10px;min-height:34px;box-sizing:border-box;display:flex;align-items:center;font-size:13px;color:#24292f;word-break:break-word;">
+              <div id="prof-desc-view" style="display:flex;align-items:flex-start;gap:8px;">
+                <div class="prof-desc-plate" style="flex:1 1 auto;min-width:0;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;padding:7px 10px;min-height:34px;box-sizing:border-box;display:flex;align-items:center;font-size:13px;line-height:1.4;color:#24292f;word-break:break-word;">
                   {desc_span_html}
                 </div>
-                <button id="btn-prof-edit-desc" type="button" class="btn sm" {dis_attr} title="Редактировать описание профиля" aria-label="Редактировать описание профиля" style="flex:0 0 auto;min-width:34px;padding:0 10px;" onclick="toggleProfileDescEdit(true);">&#9998;</button>
+                <button id="btn-prof-edit-desc" type="button" class="btn sm" {dis_attr} title="Редактировать описание профиля" aria-label="Редактировать описание профиля" style="flex:0 0 auto;width:34px;height:34px;min-width:34px;padding:0;line-height:1;" onclick="toggleProfileDescEdit(true);">&#9998;</button>
               </div>
-              <div id="prof-desc-edit-box" style="display:none;padding:5px 8px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;box-sizing:border-box;">
-                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
-                  <input id="inp-prof-desc" type="text" name="new_profile_description" maxlength="400" value="{html.escape(first_info['desc'], quote=True)}" placeholder="Описание профиля" style="flex:1 1 200px;min-width:0;margin:0;">
+              <div id="prof-desc-edit-box" style="display:none;flex-direction:column;padding:6px 8px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;box-sizing:border-box;width:100%;">
+                <textarea id="inp-prof-desc" name="new_profile_description" maxlength="400" rows="2" placeholder="Описание профиля" onkeydown="if(event.key==='Escape'){{event.preventDefault();toggleProfileDescEdit(false,true);}}" style="width:100%;flex:1 1 auto;min-height:36px;resize:vertical;margin:0;box-sizing:border-box;font-family:inherit;font-size:13px;line-height:1.4;padding:6px 8px;">{html.escape(first_info['desc'])}</textarea>
+                <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px;flex:0 0 auto;">
                   <button type="submit" class="btn sm primary" onclick="document.getElementById('prof-manage-action').value='profile_update_desc';">Сохранить</button>
                   <button type="button" class="btn sm" onclick="toggleProfileDescEdit(false, true);">Отмена</button>
                 </div>
@@ -1270,7 +1270,7 @@ def render_settings_page(
             win_start = normalize_hhmm(rule.get("window_start"))
             win_end = normalize_hhmm(rule.get("window_end"))
             hyst = max(0.0, float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0))
-            target_t = float(sel_dev.get("target_temp_c") or 24.0)
+            target_t = safe_float(sel_dev.get("target_temp_c"), 24.0)
             low_thr, high_thr = round(target_t - hyst, 2), round(target_t + hyst, 2)
 
             min_ts, max_ts = store.query_telemetry_bounds(did)
@@ -1590,9 +1590,14 @@ function toggleProfileDescEdit(open, reset) {{
   const view = document.getElementById('prof-desc-view');
   const box = document.getElementById('prof-desc-edit-box');
   if (!box) return;
-  if (view) view.style.display = open ? 'none' : 'flex';
-  box.style.display = open ? 'block' : 'none';
   const inp = document.getElementById('inp-prof-desc');
+  let targetH = 0;
+  if (open && view) {{
+    const plate = view.querySelector('.prof-desc-plate');
+    targetH = Math.round((plate ? plate.getBoundingClientRect().height : view.getBoundingClientRect().height) || 0);
+  }}
+  if (view) view.style.display = open ? 'none' : 'flex';
+  box.style.display = open ? 'flex' : 'none';
   if (reset && inp) {{
     const sel = document.getElementById('ctrl_room_profile');
     if (sel) {{
@@ -1602,8 +1607,19 @@ function toggleProfileDescEdit(open, reset) {{
     }}
   }}
   if (open && inp) {{
+    if (targetH > 0) {{
+      box.style.minHeight = targetH + 'px';
+      const actRow = box.lastElementChild;
+      const actH = actRow ? Math.round(actRow.getBoundingClientRect().height) : 28;
+      inp.style.height = 'auto';
+      const fitH = Math.max(36, targetH - actH - 20, inp.scrollHeight);
+      inp.style.height = fitH + 'px';
+    }}
     inp.focus();
     inp.select();
+  }} else {{
+    box.style.minHeight = '';
+    if (inp) inp.style.height = '';
   }}
 }}
 function onProfileSelectChange(sel) {{
@@ -1654,11 +1670,6 @@ function onPairRemoteSelectChange() {{
     document.getElementById('sel-temp-ent').value = '';
     document.getElementById('sel-hum-ent').value = '';
   }} else {{
-    if (acDot) {{
-      const aCls = saved._dot_cls || 'off';
-      acDot.className = 'rem-status-dot st-' + aCls;
-      acDot.title = saved._dot_title || '';
-    }}
     if (delBtn) delBtn.style.display = 'inline-block';
     if (dot) {{
       const dCls = saved._dot_cls || 'off';
@@ -1707,6 +1718,11 @@ function onPairAcSelectChange() {{
     document.getElementById('inp-ac-alias').value = '';
     document.getElementById('inp-ac-vendor').value = '';
   }} else {{
+    if (acDot) {{
+      const aCls = saved._dot_cls || 'off';
+      acDot.className = 'rem-status-dot st-' + aCls;
+      acDot.title = saved._dot_title || '';
+    }}
     if (delBtn) delBtn.style.display = 'inline-block';
     if (detBtn) {{
       const bp = (ed.getAttribute('data-base-path') || '').replace(/\\/+$/, '');
@@ -2087,4 +2103,4 @@ document.addEventListener('DOMContentLoaded', () => {{
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T0900Z-f4c2a81e | smart_ic_local_bridge/src/settings_ui.py | profile description plate and inline edit box in same region
+# BUILD_END: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/settings_ui.py | fix acDot ReferenceError in onPairRemoteSelectChange, update acDot in onPairAcSelectChange, use safe_float for target_temp_c

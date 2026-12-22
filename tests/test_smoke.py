@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T0900Z-f4c2a81e | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T0920Z-d3e7a1b4 | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -685,6 +685,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("prof-desc-edit-box", r_prof["body"])
         self.assertIn("btn-prof-edit-desc", r_prof["body"])
         self.assertIn("toggleProfileDescEdit", r_prof["body"])
+        self.assertIn('<textarea id="inp-prof-desc"', r_prof["body"])
+        self.assertIn("width:34px;height:34px", r_prof["body"])
+        self.assertIn("align-items:flex-start", r_prof["body"])
         r_desc = dispatch_http_request(
             self.store,
             self.gw,
@@ -735,6 +738,119 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(orphan_st, 0)
         self.assertEqual(kept_pts, 1)
 
+
+    def test_v213_sqlite_migration_engine_v0_to_v1(self) -> None:
+        import sqlite3
+        from local_storage import SCHEMA_VERSION
+
+        # 1. Fresh DB gets SCHEMA_VERSION immediately and no backups directory
+        self.assertEqual(self.store.get_schema_version(), SCHEMA_VERSION)
+        bak_dir = Path(self.db_path).parent / "backups"
+        self.assertFalse(bak_dir.exists())
+
+        # 2. Legacy v0 DB without ir_vendor/remote_alias/ac_alias and user_version=0
+        legacy_db = Path(self.tmp.name) / "legacy_v0.db"
+        conn = sqlite3.connect(str(legacy_db))
+        conn.executescript(
+            """
+            CREATE TABLE ic_devices (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                remote_ha_device_id TEXT NOT NULL DEFAULT '',
+                remote_ha_device_name TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_id TEXT NOT NULL DEFAULT '',
+                sensor_ha_device_name TEXT NOT NULL DEFAULT '',
+                entity_mapping_json TEXT NOT NULL DEFAULT '{}',
+                ir_mode TEXT NOT NULL DEFAULT 'learn',
+                ir_device_name TEXT NOT NULL DEFAULT '',
+                ir_pronto_winter TEXT NOT NULL DEFAULT '',
+                ir_pronto_summer TEXT NOT NULL DEFAULT '',
+                ir_pronto_off TEXT NOT NULL DEFAULT '',
+                ir_b64_winter TEXT NOT NULL DEFAULT '',
+                ir_b64_summer TEXT NOT NULL DEFAULT '',
+                ir_b64_off TEXT NOT NULL DEFAULT '',
+                ir_tested_json TEXT NOT NULL DEFAULT '{}',
+                cloud_ir_hub_id TEXT NOT NULL DEFAULT '',
+                cloud_sensor_id TEXT NOT NULL DEFAULT '',
+                assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                season_mode TEXT NOT NULL DEFAULT 'winter',
+                target_temp_c REAL NOT NULL DEFAULT 24.0,
+                vacation_mode INTEGER NOT NULL DEFAULT 0,
+                temperature_c REAL,
+                humidity_pct REAL,
+                last_command_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO ic_devices (
+                device_id, device_name, remote_ha_device_id, remote_ha_device_name,
+                entity_mapping_json, ir_device_name, ir_pronto_winter, updated_at
+            ) VALUES (
+                'living_ac', 'Гостиная', 'ha_rem_1', 'Пульт Гостиная',
+                '{"remote_entity": "remote.living_ir", "temperature_sensor": "sensor.living_t"}',
+                'lg_living', '0000 006D 0002 0000 0014 0014 0014 003C', '2026-12-20T10:00:00Z'
+            );
+            PRAGMA user_version = 0;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = StateStore(str(legacy_db))
+        try:
+            self.assertEqual(migrated.get_schema_version(), SCHEMA_VERSION)
+            # Backup file must exist
+            baks = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v1_*.db"))
+            self.assertEqual(len(baks), 1)
+            # Legacy columns added & split objects populated
+            cols = {str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
+            for c in ("ir_vendor", "ir_cmd_modes_json", "remote_alias", "ac_alias"):
+                self.assertIn(c, cols)
+            self.assertIsNotNone(migrated.get_air_conditioner("lg_living"))
+            self.assertIsNotNone(migrated.get_remote("living_ir"))
+            dev = migrated.get_device_state("living_ac")
+            self.assertIsNotNone(dev)
+            self.assertEqual(dev["ac_alias"], "lg_living")
+            self.assertEqual(dev["remote_alias"], "living_ir")
+        finally:
+            migrated.close()
+
+        # 3. Reopening already-migrated DB is idempotent and does not create extra backups
+        reopened = StateStore(str(legacy_db))
+        try:
+            self.assertEqual(reopened.get_schema_version(), SCHEMA_VERSION)
+            baks2 = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v1_*.db"))
+            self.assertEqual(len(baks2), 1)
+        finally:
+            reopened.close()
+
+    def test_v213_audit_fixes_js_acdot_and_manual_telemetry_warn(self) -> None:
+        from runner import dispatch_http_request
+        from automation import apply_manual_command
+        from local_storage import read_recent_logs
+
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт Спальня", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "lg_bed", "device_name": "Спальня", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
+
+        r_pair = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
+        self.assertEqual(r_pair["statusCode"], 200)
+        body = r_pair["body"]
+        fn_rem = body.split("function onPairRemoteSelectChange()", 1)[1].split("function onPairAcSelectChange()", 1)[0]
+        fn_ac = body.split("function onPairAcSelectChange()", 1)[1].split("function onRemoteDeviceChanged()", 1)[0]
+        self.assertNotIn("acDot", fn_rem)
+        self.assertIn("acDot.className = 'rem-status-dot st-' + aCls;", fn_ac)
+
+        def _boom(_em):
+            raise RuntimeError("sensor timeout")
+
+        self.gw.states["remote.bed_ir"] = {"entity_id": "remote.bed_ir", "state": "on", "attributes": {}}
+        self.gw.read_pair_telemetry = _boom
+        res = apply_manual_command(self.store, self.gw, "lg_bed", turn_on=True)
+        self.assertTrue(res["ok"])
+        logs = read_recent_logs(20)
+        self.assertTrue(any(e.get("event") == "ic_manual_telemetry_read_failed" and e.get("level") == "warn" for e in logs))
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T0900Z-f4c2a81e | tests/test_smoke.py | verify profile description plate and inline edit box
+# BUILD_END: bld-20261222T0920Z-d3e7a1b4 | tests/test_smoke.py | add audit fix tests for acDot JS and manual telemetry read warning

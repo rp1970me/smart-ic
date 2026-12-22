@@ -1,7 +1,6 @@
-# FILE_BUILD: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/report.py
 import json
 from datetime import datetime, timezone
-from typing import Any
 
 from local_storage import StateStore, default_ic_regulation_rule, read_recent_logs
 from utils import parse_utc_dt
@@ -95,4 +94,4 @@ def build_markdown_report(
         lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261221T1415Z-c3e9a1f4 | smart_ic_local_bridge/src/report.py | support device_id filter in markdown report
+# BUILD_END: bld-20261222T0920Z-d3e7a1b4 | smart_ic_local_bridge/src/report.py | remove unused typing.Any import
