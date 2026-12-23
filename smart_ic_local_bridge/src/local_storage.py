@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -218,7 +218,17 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             "manual_temp_c": round(_f("weather_manual_temp_c", 18.0), 1),
             "winter_warm_c": round(_f("weather_winter_warm_c", 15.0), 1),
             "summer_cool_c": round(_f("weather_summer_cool_c", 22.0), 1),
+            "safety_enabled": self.get_setting("weather_safety_enabled", "0") == "1",
+            "safety_min_temp_c": round(_f("weather_safety_min_temp_c", -15.0), 1),
+            "safety_max_temp_c": round(_f("weather_safety_max_temp_c", 43.0), 1),
+            "safety_hyst_c": round(_f("weather_safety_hyst_c", 2.0), 1),
+            "safety_blocked": self.get_setting("weather_safety_blocked", "0") == "1",
         }
+
+    def set_weather_safety_blocked(self, blocked: bool) -> None:
+        val = "1" if blocked else "0"
+        if self.get_setting("weather_safety_blocked", "0") != val:
+            self.set_setting("weather_safety_blocked", val)
 
     def set_weather_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
         import math as _m
@@ -237,6 +247,12 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         manual_t = _clamp(cfg.get("manual_temp_c"), 18.0, -40.0, 55.0)
         winter_w = _clamp(cfg.get("winter_warm_c"), 15.0, -20.0, 35.0)
         summer_c = _clamp(cfg.get("summer_cool_c"), 22.0, 0.0, 40.0)
+        s_en = bool(cfg.get("safety_enabled", False))
+        s_min = _clamp(cfg.get("safety_min_temp_c"), -15.0, -40.0, 20.0)
+        s_max = _clamp(cfg.get("safety_max_temp_c"), 43.0, 20.0, 60.0)
+        if s_max <= s_min:
+            s_max = round(min(60.0, s_min + 5.0), 1)
+        s_hyst = _clamp(cfg.get("safety_hyst_c"), 2.0, 0.5, 10.0)
         self.set_setting("weather_source", src)
         if src in ("sensor", "weather", "manual"):
             self.set_setting("weather_last_source", src)
@@ -244,6 +260,60 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         self.set_setting("weather_manual_temp_c", str(manual_t))
         self.set_setting("weather_winter_warm_c", str(winter_w))
         self.set_setting("weather_summer_cool_c", str(summer_c))
+        self.set_setting("weather_safety_enabled", "1" if s_en else "0")
+        self.set_setting("weather_safety_min_temp_c", str(s_min))
+        self.set_setting("weather_safety_max_temp_c", str(s_max))
+        self.set_setting("weather_safety_hyst_c", str(s_hyst))
+        if not s_en or src == "none":
+            self.set_weather_safety_blocked(False)
         return self.get_weather_config()
 
-# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/local_storage.py | preserve weather_last_source when weather_ignore is toggled
+    def get_season_config(self) -> dict[str, str]:
+        return {
+            "winter_start": _norm_mmdd(self.get_setting("season_winter_start", "")),
+            "winter_end": _norm_mmdd(self.get_setting("season_winter_end", "")),
+            "summer_start": _norm_mmdd(self.get_setting("season_summer_start", "")),
+            "summer_end": _norm_mmdd(self.get_setting("season_summer_end", "")),
+        }
+
+    def set_season_config(self, cfg: dict[str, Any]) -> dict[str, str]:
+        self.set_setting("season_winter_start", _norm_mmdd(cfg.get("winter_start")))
+        self.set_setting("season_winter_end", _norm_mmdd(cfg.get("winter_end")))
+        self.set_setting("season_summer_start", _norm_mmdd(cfg.get("summer_start")))
+        self.set_setting("season_summer_end", _norm_mmdd(cfg.get("summer_end")))
+        return self.get_season_config()
+
+def _norm_mmdd(raw: Any) -> str:
+    import re as _re
+    s = str(raw or "").strip()
+    m = _re.match(r"^(\d{1,2})[-./](\d{1,2})$", s)
+    if not m:
+        return ""
+    mm, dd = int(m.group(1)), int(m.group(2))
+    if not (1 <= mm <= 12 and 1 <= dd <= 31):
+        return ""
+    return f"{mm:02d}-{dd:02d}"
+
+
+def _mmdd_in_range(cur: str, start: str, end: str) -> bool:
+    if not (cur and start and end):
+        return False
+    if start <= end:
+        return start <= cur <= end
+    return cur >= start or cur <= end
+
+
+def resolve_calendar_season(now_local: Any, season_cfg: dict[str, str]) -> str | None:
+    cur = now_local.strftime("%m-%d")
+    ws = str(season_cfg.get("winter_start") or "").strip()
+    we = str(season_cfg.get("winter_end") or "").strip()
+    ss = str(season_cfg.get("summer_start") or "").strip()
+    se = str(season_cfg.get("summer_end") or "").strip()
+    if ws and we and _mmdd_in_range(cur, ws, we):
+        return "winter"
+    if ss and se and _mmdd_in_range(cur, ss, se):
+        return "summer"
+    return None
+
+
+# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/local_storage.py | add season date ranges config and resolve_calendar_season

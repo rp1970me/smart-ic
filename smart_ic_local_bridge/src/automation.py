@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -12,6 +12,7 @@ from local_storage import (
     append_log,
     compute_window_status,
     default_ic_regulation_rule,
+    resolve_calendar_season,
     resolve_seasonal_temp_offset,
 )
 from utils import (
@@ -650,6 +651,38 @@ def _try_plateau_or_max_on_off(run: _ControlRun) -> dict[str, Any] | None:
     return None
 
 
+def _evaluate_weather_safety_block(
+    store: StateStore,
+    states_by_id: dict[str, dict[str, Any]] | None,
+) -> tuple[bool, float | None]:
+    w_cfg = store.get_weather_config()
+    if w_cfg.get("source") == "none" or not w_cfg.get("safety_enabled"):
+        if w_cfg.get("safety_blocked"):
+            store.set_weather_safety_blocked(False)
+        return False, None
+    out_t, _st = read_outdoor_temperature(
+        states_by_id or {},
+        str(w_cfg.get("source") or "none"),
+        str(w_cfg.get("entity_id") or ""),
+        w_cfg.get("manual_temp_c"),
+    )
+    if out_t is None:
+        return False, None
+    min_t = float(w_cfg["safety_min_temp_c"])
+    max_t = float(w_cfg["safety_max_temp_c"])
+    hyst = float(w_cfg["safety_hyst_c"])
+    was_blocked = bool(w_cfg.get("safety_blocked"))
+    if out_t <= min_t or out_t >= max_t:
+        now_blocked = True
+    elif was_blocked:
+        now_blocked = not (out_t >= (min_t + hyst) and out_t <= (max_t - hyst))
+    else:
+        now_blocked = False
+    if now_blocked != was_blocked:
+        store.set_weather_safety_blocked(now_blocked)
+    return now_blocked, out_t
+
+
 def _try_relay_or_predictive_decision(run: _ControlRun) -> dict[str, Any] | None:
     ctx = run.ctx
     dev_id, dev_name = ctx["dev_id"], ctx["dev_name"]
@@ -659,6 +692,28 @@ def _try_relay_or_predictive_decision(run: _ControlRun) -> dict[str, Any] | None
     turn_on_thr, turn_off_thr = (run.high_thr, run.low_thr) if season_mode == "summer" else (run.low_thr, run.high_thr)
     relay_on_hit = (not assumed_is_on) and (t_eff >= turn_on_thr if season_mode == "summer" else t_eff <= turn_on_thr)
     relay_off_hit = assumed_is_on and (t_eff <= turn_off_thr if season_mode == "summer" else t_eff >= turn_off_thr)
+    if relay_on_hit:
+        s_blk, out_t = _evaluate_weather_safety_block(run.store, run.states_by_id)
+        if s_blk:
+            prev_reason = str(run.before.get("last_reason") or "")
+            run.after["fsm_state"] = "IDLE_OFF"
+            run.after["last_reason"] = "compressor_blocked_weather"
+            run.commit_if_needed()
+            if prev_reason != "compressor_blocked_weather":
+                append_log(
+                    "ic_compressor_blocked_weather",
+                    {
+                        "device_id": dev_id, "device_name": dev_name, "season_mode": season_mode,
+                        "t_eff": t_eff, "outdoor_temp_c": out_t,
+                    },
+                    level="warn",
+                )
+            return {
+                "action": "none", "ok": True, "assumed_is_on": False,
+                "fsm_state": "IDLE_OFF", "reason": "compressor_blocked_weather",
+                "t_eff": t_eff, "outdoor_temp_c": out_t,
+            }
+
     if relay_on_hit or relay_off_hit:
         turn_on_req = bool(relay_on_hit)
         reason = f"relay_{season_mode}_{'on' if turn_on_req else 'off'}"
@@ -830,9 +885,11 @@ def evaluate_and_apply_ic_control(
                     w_cfg.get("manual_temp_c"),
                 )
                 if out_t is not None:
+                    cal_season = resolve_calendar_season(run.now_local or now_utc, store.get_season_config())
+                    eff_weather_season = cal_season if cal_season in ("winter", "summer") else ctx["season_mode"]
                     w_blocked = (
                         (out_t <= float(w_cfg["summer_cool_c"]))
-                        if ctx["season_mode"] == "summer"
+                        if eff_weather_season == "summer"
                         else (out_t >= float(w_cfg["winter_warm_c"]))
                     )
                     if w_blocked:
@@ -845,10 +902,10 @@ def evaluate_and_apply_ic_control(
                                 {
                                     "device_id": ctx["dev_id"],
                                     "device_name": ctx["dev_name"],
-                                    "season_mode": ctx["season_mode"],
+                                    "season_mode": eff_weather_season,
                                     "t_eff": t_eff,
                                     "outdoor_temp_c": out_t,
-                                    "threshold_c": w_cfg["summer_cool_c"] if ctx["season_mode"] == "summer" else w_cfg["winter_warm_c"],
+                                    "threshold_c": w_cfg["summer_cool_c"] if eff_weather_season == "summer" else w_cfg["winter_warm_c"],
                                 },
                                 level="info",
                             )
@@ -861,6 +918,25 @@ def evaluate_and_apply_ic_control(
                             "t_eff": t_eff,
                             "outdoor_temp_c": out_t,
                         }
+            s_blk, s_out_t = _evaluate_weather_safety_block(store, states_by_id)
+            if s_blk:
+                after["fsm_state"] = "IDLE_OFF"
+                after["last_reason"] = "compressor_blocked_weather"
+                run.commit_if_needed()
+                if prev_reason != "compressor_blocked_weather":
+                    append_log(
+                        "ic_compressor_blocked_weather",
+                        {
+                            "device_id": ctx["dev_id"], "device_name": ctx["dev_name"], "season_mode": ctx["season_mode"],
+                            "t_eff": t_eff, "outdoor_temp_c": s_out_t,
+                        },
+                        level="warn",
+                    )
+                return {
+                    "action": "none", "ok": True, "assumed_is_on": False,
+                    "fsm_state": "IDLE_OFF", "reason": "compressor_blocked_weather",
+                    "t_eff": t_eff, "outdoor_temp_c": s_out_t,
+                }
             res = _send_ic_command_and_commit(
                 run, turn_on=True, fsm_state="ACTIVE_HOLD_ON", reason="max_off_keepalive_on", start_hold=True,
             )
@@ -1052,4 +1128,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/automation.py | block max_off keepalive_on when outdoor weather meets threshold
+# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/automation.py | use calendar season overlay for max_off weather check when configured

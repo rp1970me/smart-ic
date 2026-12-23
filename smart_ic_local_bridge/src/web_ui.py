@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -1007,6 +1007,10 @@ def _post_save_weather(ctx: _PostCtx) -> None:
                 "manual_temp_c": cur["manual_temp_c"],
                 "winter_warm_c": cur["winter_warm_c"],
                 "summer_cool_c": cur["summer_cool_c"],
+                "safety_enabled": cur["safety_enabled"],
+                "safety_min_temp_c": cur["safety_min_temp_c"],
+                "safety_max_temp_c": cur["safety_max_temp_c"],
+                "safety_hyst_c": cur["safety_hyst_c"],
             }
         )
         ctx.tab = "weather"
@@ -1022,6 +1026,7 @@ def _post_save_weather(ctx: _PostCtx) -> None:
         eid = str(ctx.form.get("weather_forecast_entity") or "").strip()
     else:
         eid = cur["entity_id"] if src == "manual" else ""
+    s_en = str(ctx.form.get("weather_safety_enabled") or "").strip() in ("1", "true", "on")
     saved = ctx.store.set_weather_config(
         {
             "source": src,
@@ -1029,6 +1034,10 @@ def _post_save_weather(ctx: _PostCtx) -> None:
             "manual_temp_c": safe_float(ctx.form.get("weather_manual_temp_c"), cur["manual_temp_c"]),
             "winter_warm_c": safe_float(ctx.form.get("weather_winter_warm_c"), cur["winter_warm_c"]),
             "summer_cool_c": safe_float(ctx.form.get("weather_summer_cool_c"), cur["summer_cool_c"]),
+            "safety_enabled": s_en,
+            "safety_min_temp_c": safe_float(ctx.form.get("weather_safety_min_temp_c"), cur["safety_min_temp_c"]),
+            "safety_max_temp_c": safe_float(ctx.form.get("weather_safety_max_temp_c"), cur["safety_max_temp_c"]),
+            "safety_hyst_c": safe_float(ctx.form.get("weather_safety_hyst_c"), cur["safety_hyst_c"]),
         }
     )
     ctx.tab = "weather"
@@ -1037,6 +1046,19 @@ def _post_save_weather(ctx: _PostCtx) -> None:
         ctx.lvl = "warn"
     else:
         ctx.msg = "Настройки погоды сохранены."
+
+def _post_save_season_dates(ctx: _PostCtx) -> None:
+    ctx.store.set_season_config(
+        {
+            "winter_start": ctx.form.get("winter_start"),
+            "winter_end": ctx.form.get("winter_end"),
+            "summer_start": ctx.form.get("summer_start"),
+            "summer_end": ctx.form.get("summer_end"),
+        }
+    )
+    ctx.tab = "settings"
+    ctx.msg = "Сезонные диапазоны дат сохранены."
+
 
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "manual_control": _post_manual_control,
@@ -1063,6 +1085,7 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "restore_all_settings": _post_restore_all_settings,
     "validate_room": _post_validate_room,
     "save_tz": _post_save_tz,
+    "save_season_dates": _post_save_season_dates,
     "save_weather": _post_save_weather,
 }
 
@@ -1164,4 +1187,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/web_ui.py | handle weather_ignore checkbox without wiping saved weather fields
+# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/web_ui.py | add save_season_dates POST handler

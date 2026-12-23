@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -14,6 +14,7 @@ from local_storage import (
     device_row_to_ui_dict,
     diff_rule_from_profile,
     is_rule_matching_profile,
+    resolve_calendar_season,
     resolve_effective_window,
 )
 from utils import apply_ingress_prefix, normalize_hhmm, parse_hhmm_tuple, parse_utc_dt, safe_float, safe_int
@@ -1194,6 +1195,13 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
         if ov_hhmm:
             ov_lbl = "Досрочный старт до" if win_info.get("override_mode") == "force_in" else "Досрочный стоп до"
             ov_badge = f' <span class="badge warn">{ov_lbl} {html.escape(ov_hhmm)}</span>'
+    cal_season = resolve_calendar_season(now_utc.astimezone(tz), store.get_season_config())
+    if cal_season == "winter":
+        season_badge = '<span class="badge on">Сезон: Зима</span>'
+    elif cal_season == "summer":
+        season_badge = '<span class="badge on">Сезон: Лето</span>'
+    else:
+        season_badge = '<span class="badge off">Сезон: не задан</span>'
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge off">ВЫКЛ</span>'
     auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge warn">Авто: ВЫКЛ</span>'
     vac_badge = '<span class="badge warn">Отпуск: ВКЛ</span>' if vac else '<span class="badge off">Отпуск: ВЫКЛ</span>'
@@ -1210,7 +1218,7 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
             <div class="card">
               <div class="card-head" style="margin-bottom:6px;">
                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                  {on_badge} {auto_badge} {vac_badge}{ov_badge}
+                  {on_badge} {auto_badge} {vac_badge} {season_badge}{ov_badge}
                 </div>
                 <div class="metrics" style="font-size:15px;"><strong>{html.escape(t_str)}</strong> · {html.escape(h_str)}</div>
               </div>
@@ -1418,6 +1426,7 @@ def _render_settings_tab_body(
         + '<input type="hidden" name="device_id" id="pair-list-delete-id" value="">'
         + '</form>'
     ) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
+    s_cfg = store.get_season_config()
     tz_opts = "".join(
         f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
         for t in SUPPORTED_TIMEZONES
@@ -1438,6 +1447,28 @@ def _render_settings_tab_body(
                 <span class="inline-lbl">Часовой пояс:</span>
                 <select name="tz_name" aria-label="Часовой пояс" style="width:auto;min-width:200px;">{tz_opts}</select>
                 <button type="submit" class="btn primary">Сохранить</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3>Сезон</h3>
+              <form method="post" action="/settings?tab=settings">
+                <input type="hidden" name="action" value="save_season_dates">
+                <div class="season-rows">
+                  <div class="season-row">
+                    <span class="season-lbl">Зима</span>
+                    <input type="text" name="winter_start" aria-label="Зима с" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('winter_start') or ''), quote=True)}">
+                    <input type="text" name="winter_end" aria-label="Зима по" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('winter_end') or ''), quote=True)}">
+                  </div>
+                  <div class="season-row">
+                    <span class="season-lbl">Лето</span>
+                    <input type="text" name="summer_start" aria-label="Лето с" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('summer_start') or ''), quote=True)}">
+                    <input type="text" name="summer_end" aria-label="Лето по" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('summer_end') or ''), quote=True)}">
+                  </div>
+                </div>
+                <div style="margin-top:10px;">
+                  <button type="submit" class="btn primary">Сохранить</button>
+                </div>
               </form>
             </div>
 
@@ -1494,6 +1525,13 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
     manual_t = float(w_cfg.get("manual_temp_c") or 18.0)
     winter_warm = float(w_cfg.get("winter_warm_c") or 15.0)
     summer_cool = float(w_cfg.get("summer_cool_c") or 22.0)
+    safety_en = bool(w_cfg.get("safety_enabled", False))
+    safety_min = float(w_cfg.get("safety_min_temp_c") if w_cfg.get("safety_min_temp_c") is not None else -15.0)
+    safety_max = float(w_cfg.get("safety_max_temp_c") if w_cfg.get("safety_max_temp_c") is not None else 43.0)
+    safety_hyst = float(w_cfg.get("safety_hyst_c") if w_cfg.get("safety_hyst_c") is not None else 2.0)
+    safety_blocked = bool(w_cfg.get("safety_blocked", False))
+    safety_chk = " checked" if safety_en else ""
+    safety_fs_dis = "" if safety_en else " disabled"
 
     cat = ha_catalog if isinstance(ha_catalog, dict) else {}
     sensors = list(cat.get("temperature_sensors") or [])
@@ -1536,7 +1574,11 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
     if cur_temp is not None:
         w_blk = "блокируется" if cur_temp >= winter_warm else "разрешено"
         s_blk = "блокируется" if cur_temp <= summer_cool else "разрешено"
-        block_note = f'<p class="muted" style="margin:6px 0 0 0;">При {cur_temp:.1f} °C принудительное включение <code>max_off</code>: зимой — <b>{w_blk}</b>, летом — <b>{s_blk}</b>.</p>'
+        s_note = ""
+        if safety_en:
+            is_s_blk = (cur_temp <= safety_min or cur_temp >= safety_max) or (safety_blocked and not (cur_temp >= safety_min + safety_hyst and cur_temp <= safety_max - safety_hyst))
+            s_note = f" Безопасность: пуски компрессора — <b>{'заблокированы' if is_s_blk else 'разрешены'}</b>."
+        block_note = f'<p class="muted" style="margin:6px 0 0 0;">При {cur_temp:.1f} °C принудительное включение <code>max_off</code>: зимой — <b>{w_blk}</b>, летом — <b>{s_blk}</b>.{s_note}</p>'
 
     def _build_opts(items: list[dict[str, Any]], selected_id: str, empty_lbl: str) -> str:
         opts = [f'<option value="">{html.escape(empty_lbl)}</option>']
@@ -1629,6 +1671,29 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
               </label>
             </div>
             <p class="muted" style="margin:8px 0 0 0;">Если выбранный датчик или прогноз временно недоступен (<code>unavailable</code> / <code>unknown</code>), блокировка не срабатывает и контур работает штатно.</p>
+          </div>
+          <div class="section-box" style="margin-bottom:12px;">
+            <div class="card-head" style="margin-bottom:8px;">
+              <div class="section-title" style="margin-bottom:0;">Безопасность</div>
+              <label class="chk">
+                <input type="checkbox" name="weather_safety_enabled" id="chk-weather-safety" value="1" onchange="onWeatherSafetyChange(this)"{safety_chk}>
+                <span>Включить</span>
+              </label>
+            </div>
+            <fieldset id="weather-safety-fieldset" class="weather-fieldset"{safety_fs_dis}>
+              <div class="grid3">
+                <label class="lbl-nowrap">Не включать при T ниже, чем (°C)
+                  <input type="number" name="weather_safety_min_temp_c" step="0.5" min="-40" max="20" value="{safety_min:.1f}">
+                </label>
+                <label class="lbl-nowrap">Не включать при T выше, чем (°C)
+                  <input type="number" name="weather_safety_max_temp_c" step="0.5" min="20" max="60" value="{safety_max:.1f}">
+                </label>
+                <label class="lbl-nowrap">Гистерезис возврата (°C)
+                  <input type="number" name="weather_safety_hyst_c" step="0.5" min="0.5" max="10" value="{safety_hyst:.1f}">
+                </label>
+              </div>
+              <p class="muted" style="margin:8px 0 0 0;">Глобальное ограничение независимо от сезона: блокирует новые пуски компрессора, не прерывая уже работающий цикл.</p>
+            </fieldset>
           </div>
         </fieldset>
         <button type="submit" class="btn primary">Сохранить настройки погоды</button>
@@ -1774,4 +1839,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/settings_ui.py | reorder Weather tab after History, add ignore checkbox, single-line labels, remove HA link and badge
+# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/settings_ui.py | add Season section in Settings and calendar season badge in Control

@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -671,6 +671,11 @@ function onWeatherIgnoreChange(chk) {
   if (fs) fs.disabled = Boolean(chk && chk.checked);
 }
 
+function onWeatherSafetyChange(chk) {
+  const fs = document.getElementById('weather-safety-fieldset');
+  if (fs) fs.disabled = !Boolean(chk && chk.checked);
+}
+
 function onWeatherSourceChange(sel) {
   const v = sel ? sel.value : 'weather';
   const sWrap = document.getElementById('weather-sensor-wrap');
@@ -681,4 +686,4 @@ function onWeatherSourceChange(sel) {
   if (mWrap) mWrap.style.display = (v === 'manual') ? 'block' : 'none';
 }
 
-// BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/assets/app.js | add onWeatherIgnoreChange and remove unused data-ha-url handler
+// BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.js | add onWeatherSafetyChange toggle for Weather Safety fieldset

@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
@@ -102,4 +102,7 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
 .lbl-nowrap{white-space:nowrap;}
 .weather-fieldset{border:0;margin:0;padding:0;min-width:0;}
 .weather-fieldset:disabled{opacity:.55;pointer-events:none;}
-/* BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/assets/app.css | add lbl-nowrap and weather-fieldset disabled styling */
+.season-rows{display:flex;flex-direction:column;gap:8px;}
+.season-row{display:grid;grid-template-columns:64px 1fr 1fr;gap:8px;align-items:center;}
+.season-lbl{font-size:13px;font-weight:600;color:#24292f;}
+/* BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.css | add compact .season-row layout styles */

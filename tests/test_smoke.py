@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | tests/test_smoke.py
+# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1691,6 +1691,164 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(restored["source"], "manual")
         self.assertEqual(restored["manual_temp_c"], 25.0)
 
+
+    def test_v234_weather_safety_compressor_blocking(self) -> None:
+        self.gw.states["remote.ws_ir"] = {"entity_id": "remote.ws_ir", "state": "on"}
+        self.gw.states["sensor.ws_room_t"] = {"entity_id": "sensor.ws_room_t", "state": "17.0", "attributes": {"device_class": "temperature"}}
+        self.gw.states["sensor.ws_out_t"] = {
+            "entity_id": "sensor.ws_out_t",
+            "state": "-16.0",
+            "attributes": {"device_class": "temperature", "friendly_name": "Outdoor"},
+        }
+        self.store.upsert_remote({
+            "remote_alias": "rem_ws",
+            "remote_name": "Пульт",
+            "remote_entity": "remote.ws_ir",
+            "temperature_sensor": "sensor.ws_room_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_ws", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_ws",
+            "device_name": "Спальня",
+            "remote_alias": "rem_ws",
+            "ac_alias": "ac_ws",
+            "season_mode": "winter",
+            "target_temp_c": 21.0,
+            "assumed_is_on": False,
+        })
+        self.store.upsert_regulation_rule({
+            **default_ic_regulation_rule("ac_ws", "Спальня"),
+            "window_start": "00:00",
+            "window_end": "00:00",
+            "hysteresis_c": 1.0,
+            "max_off_minutes": 60,
+        })
+
+        # 1. UI renders Safety section and POST saves safety settings
+        r_get = self._req("GET", "/settings", query_params={"tab": "weather"})
+        self.assertEqual(r_get["statusCode"], 200)
+        self.assertIn("Безопасность", r_get["body"])
+        self.assertIn("chk-weather-safety", r_get["body"])
+        self.assertIn("weather_safety_hyst_c", r_get["body"])
+
+        r_post = self._post_follow(
+            "action=save_weather&weather_source=sensor&weather_sensor_entity=sensor.ws_out_t"
+            "&weather_winter_warm_c=15.0&weather_summer_cool_c=22.0"
+            "&weather_safety_enabled=1&weather_safety_min_temp_c=-15.0&weather_safety_max_temp_c=43.0&weather_safety_hyst_c=2.0",
+            query_params={"tab": "weather"},
+        )
+        self.assertEqual(r_post["statusCode"], 200)
+        self.assertIn("пуски компрессора", r_post["body"])
+        self.assertIn("заблокированы", r_post["body"])
+
+        # 2. Outdoor -16.0 <= -15.0 -> relay ON blocked
+        now_utc = datetime.now(timezone.utc)
+        self.gw.calls.clear()
+        res1 = run_cron_cycle(self.store, self.gw, now_utc=now_utc)
+        self.assertEqual(res1["results"][0]["reason"], "compressor_blocked_weather")
+        self.assertEqual(len(self.gw.calls), 0)
+
+        # 3. Hysteresis 2.0 C: -14.0 is still blocked (> -15.0, < -13.0)
+        self.gw.states["sensor.ws_out_t"]["state"] = "-14.0"
+        res2 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=5))
+        self.assertEqual(res2["results"][0]["reason"], "compressor_blocked_weather")
+        self.assertEqual(len(self.gw.calls), 0)
+
+        # 4. Outdoor -12.5 >= -13.0 -> unblocked, relay ON fires
+        self.gw.states["sensor.ws_out_t"]["state"] = "-12.5"
+        res3 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=10))
+        self.assertEqual(res3["results"][0]["reason"], "relay_winter_on")
+        self.assertEqual(len(self.gw.calls), 1)
+
+        # 5. Already running compressor (assumed_is_on=True) is NOT force-stopped when outdoor drops to -18.0
+        self.gw.states["sensor.ws_room_t"]["state"] = "21.0"
+        self.gw.states["sensor.ws_out_t"]["state"] = "-18.0"
+        self.gw.calls.clear()
+        res4 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=30))
+        self.assertEqual(res4["results"][0]["reason"], "in_deadband")
+        self.assertEqual(len(self.gw.calls), 0)
+
+        # 6. Global across seasons: summer +44.0 >= 43.0 blocks relay ON; unavailable -> fail-open
+        self.store.upsert_device({"device_id": "ac_ws", "season_mode": "summer", "target_temp_c": 23.0, "assumed_is_on": False})
+        self.store.upsert_control_state("ac_ws", {"fsm_state": "IDLE_OFF", "hold_until": None, "last_reason": "in_deadband"})
+        self.gw.states["sensor.ws_room_t"]["state"] = "25.0"
+        self.gw.states["sensor.ws_out_t"]["state"] = "44.0"
+        res5 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=35))
+        self.assertEqual(res5["results"][0]["reason"], "compressor_blocked_weather")
+        self.assertEqual(len(self.gw.calls), 0)
+
+        self.gw.states["sensor.ws_out_t"]["state"] = "unavailable"
+        res6 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=40))
+        self.assertEqual(res6["results"][0]["reason"], "relay_summer_on")
+        self.assertEqual(len(self.gw.calls), 1)
+
+
+    def test_v234_season_section_badge_and_sensor_filter(self) -> None:
+        self.gw.states["sensor.outdoor_ok"] = {
+            "entity_id": "sensor.outdoor_ok",
+            "state": "12.0",
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C", "friendly_name": "Outdoor OK"},
+        }
+        self.gw.states["sensor.cpu_temperature"] = {
+            "entity_id": "sensor.cpu_temperature",
+            "state": "55.0",
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C"},
+        }
+        self.gw.states["sensor.diag_temp"] = {
+            "entity_id": "sensor.diag_temp",
+            "state": "40.0",
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C", "entity_category": "diagnostic"},
+        }
+        self.gw.states["sensor.bad_unit_temperature"] = {
+            "entity_id": "sensor.bad_unit_temperature",
+            "state": "15.0",
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "%"},
+        }
+        self.gw.states["sensor.prana_inside_temperature"] = {
+            "entity_id": "sensor.prana_inside_temperature",
+            "state": "22.0",
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C"},
+        }
+        self.store.upsert_remote({
+            "remote_alias": "rem_s",
+            "remote_name": "Пульт",
+            "remote_entity": "remote.s_ir",
+            "temperature_sensor": "sensor.outdoor_ok",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_s", "ac_name": "Кабинет", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_s",
+            "device_name": "Кабинет",
+            "remote_alias": "rem_s",
+            "ac_alias": "ac_s",
+            "season_mode": "winter",
+            "target_temp_c": 22.0,
+        })
+
+        # 1. Sensor filter in weather tab
+        r_w = self._req("GET", "/settings", query_params={"tab": "weather"})
+        self.assertEqual(r_w["statusCode"], 200)
+        self.assertIn("sensor.outdoor_ok", r_w["body"])
+        self.assertNotIn("sensor.cpu_temperature", r_w["body"])
+        self.assertNotIn("sensor.diag_temp", r_w["body"])
+        self.assertNotIn("sensor.bad_unit_temperature", r_w["body"])
+        self.assertNotIn("sensor.prana_inside_temperature", r_w["body"])
+
+        # 2. Control badge shows "Сезон: не задан" initially, Settings has "Сезон"
+        r_c0 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_s"})
+        self.assertIn("Сезон: не задан", r_c0["body"])
+        r_set = self._req("GET", "/settings", query_params={"tab": "settings"})
+        self.assertIn("<h3>Сезон</h3>", r_set["body"])
+
+        # 3. Save full-year winter range -> Control badge shows "Сезон: Зима"
+        r_save = self._post_follow(
+            "action=save_season_dates&winter_start=01-01&winter_end=12-31&summer_start=&summer_end=",
+            query_params={"tab": "settings"},
+        )
+        self.assertEqual(r_save["statusCode"], 200)
+        r_c1 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_s"})
+        self.assertIn("Сезон: Зима", r_c1["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1330Z-9a2e4c7d | tests/test_smoke.py | update Weather tab tests for UX polish, ignore checkbox, and tab order
+# BUILD_END: bld-20261223T1450Z-3c7e9a1b | tests/test_smoke.py | add tests for outdoor sensor filter, compact Season section, and Control season badge
