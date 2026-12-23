@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -997,6 +997,22 @@ def _post_save_tz(ctx: _PostCtx) -> None:
 
 
 def _post_save_weather(ctx: _PostCtx) -> None:
+    cur = ctx.store.get_weather_config()
+    ignore = str(ctx.form.get("weather_ignore") or "").strip() in ("1", "true", "on")
+    if ignore:
+        ctx.store.set_weather_config(
+            {
+                "source": "none",
+                "entity_id": cur["entity_id"],
+                "manual_temp_c": cur["manual_temp_c"],
+                "winter_warm_c": cur["winter_warm_c"],
+                "summer_cool_c": cur["summer_cool_c"],
+            }
+        )
+        ctx.tab = "weather"
+        ctx.msg = "Настройки погоды сохранены (учёт погоды отключён)."
+        return
+
     src = str(ctx.form.get("weather_source") or "none").strip().lower()
     if src not in ("none", "sensor", "weather", "manual"):
         src = "none"
@@ -1005,14 +1021,14 @@ def _post_save_weather(ctx: _PostCtx) -> None:
     elif src == "weather":
         eid = str(ctx.form.get("weather_forecast_entity") or "").strip()
     else:
-        eid = ""
+        eid = cur["entity_id"] if src == "manual" else ""
     saved = ctx.store.set_weather_config(
         {
             "source": src,
             "entity_id": eid,
-            "manual_temp_c": safe_float(ctx.form.get("weather_manual_temp_c"), 18.0),
-            "winter_warm_c": safe_float(ctx.form.get("weather_winter_warm_c"), 15.0),
-            "summer_cool_c": safe_float(ctx.form.get("weather_summer_cool_c"), 22.0),
+            "manual_temp_c": safe_float(ctx.form.get("weather_manual_temp_c"), cur["manual_temp_c"]),
+            "winter_warm_c": safe_float(ctx.form.get("weather_winter_warm_c"), cur["winter_warm_c"]),
+            "summer_cool_c": safe_float(ctx.form.get("weather_summer_cool_c"), cur["summer_cool_c"]),
         }
     )
     ctx.tab = "weather"
@@ -1021,8 +1037,6 @@ def _post_save_weather(ctx: _PostCtx) -> None:
         ctx.lvl = "warn"
     else:
         ctx.msg = "Настройки погоды сохранены."
-
-
 
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "manual_control": _post_manual_control,
@@ -1150,4 +1164,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/web_ui.py | handle save_weather POST and pass weather catalog
+# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/web_ui.py | handle weather_ignore checkbox without wiping saved weather fields

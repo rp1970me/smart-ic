@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | tests/test_smoke.py
+# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1586,12 +1586,21 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         }
         self.store.upsert_regulation_rule(rule)
 
-        # 1. Weather tab nav has data-pwa-hide="1" (desktop only) and renders sensors + weather.*
+        # 1. Weather tab nav is after History, has data-pwa-hide="1", disabled fieldset when ignored
         r_w = self._req("GET", "/settings", query_params={"tab": "weather"})
         self.assertEqual(r_w["statusCode"], 200)
         self.assertIn('data-pwa-hide="1" href="/settings?tab=weather', r_w["body"])
-        self.assertIn("sensor.outdoor_aqara", r_w["body"])
-        self.assertIn("weather.forecast_home", r_w["body"])
+        b_w = r_w["body"]
+        self.assertLess(b_w.index(">История<"), b_w.index(">Погода<"))
+        self.assertLess(b_w.index(">Погода<"), b_w.index(">Профили<"))
+        self.assertIn("<h3>Погода</h3>", b_w)
+        self.assertIn("Источник данных", b_w)
+        self.assertIn("Критерии блокировки принудительного включения", b_w)
+        self.assertIn('id="chk-weather-ignore"', b_w)
+        self.assertIn('id="weather-fields-wrap" class="weather-fieldset" disabled', b_w)
+        self.assertNotIn("Прогноз в HA", b_w)
+        self.assertIn("sensor.outdoor_aqara", b_w)
+        self.assertIn("weather.forecast_home", b_w)
 
         # 2. Save weather.* source with winter_warm_c=15.0, summer_cool_c=22.0
         r_save = self._post_follow(
@@ -1603,19 +1612,27 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Переменная облачность", r_save["body"])
         self.assertIn("Влажность: 62%", r_save["body"])
         self.assertIn("блокируется", r_save["body"])
+        self.assertNotIn('id="weather-fields-wrap" class="weather-fieldset" disabled', r_save["body"])
         self.assertNotIn("Прогноз в HA", r_save["body"])
 
-        r_ing = dispatch_http_request(
-            self.store,
-            self.gw,
-            "GET",
-            "/settings",
+        # 2b. Toggle weather_ignore=1 preserves saved entity_id and thresholds
+        r_ign = self._post_follow(
+            "action=save_weather&weather_ignore=1",
             query_params={"tab": "weather"},
-            headers=self._auth_headers({"X-Ingress-Path": "/api/hassio_ingress/tok123"}),
         )
-        self.assertEqual(r_ing["statusCode"], 200)
-        self.assertIn("Прогноз в HA", r_ing["body"])
-        self.assertIn('data-ha-url="/"', r_ing["body"])
+        self.assertEqual(r_ign["statusCode"], 200)
+        self.assertIn('id="weather-fields-wrap" class="weather-fieldset" disabled', r_ign["body"])
+        cfg_ign = self.store.get_weather_config()
+        self.assertEqual(cfg_ign["source"], "none")
+        self.assertEqual(cfg_ign["last_source"], "weather")
+        self.assertEqual(cfg_ign["entity_id"], "weather.forecast_home")
+        self.assertEqual(cfg_ign["winter_warm_c"], 15.0)
+
+        # Re-enable weather.* for subsequent automation checks
+        self._post_follow(
+            "action=save_weather&weather_source=weather&weather_forecast_entity=weather.forecast_home&weather_manual_temp_c=18.0&weather_winter_warm_c=15.0&weather_summer_cool_c=22.0",
+            query_params={"tab": "weather"},
+        )
 
         # 3. Winter: outdoor 17.0 >= 15.0 -> max_off blocked
         now_utc = datetime.now(timezone.utc)
@@ -1676,4 +1693,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1310Z-6c4e9a2d | tests/test_smoke.py | add tests for lg_presets completeness, Weather tab, and Ingress-only HA link
+# BUILD_END: bld-20261223T1330Z-9a2e4c7d | tests/test_smoke.py | update Weather tab tests for UX polish, ignore checkbox, and tab order

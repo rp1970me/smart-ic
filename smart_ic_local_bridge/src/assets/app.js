@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -514,10 +514,6 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', applyZoomLayout);
   if (closeBtn && ov) closeBtn.addEventListener('click', () => ov.classList.remove('open'));
   if (ov) ov.addEventListener('click', (e) => { if (e.target === ov) ov.classList.remove('open'); });
-  document.querySelectorAll('a[data-ha-url]').forEach((a) => {
-    const h = a.getAttribute('data-ha-url');
-    if (h) a.setAttribute('href', h);
-  });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ov) ov.classList.remove('open'); });
 
   const irForms = Array.from(document.querySelectorAll('form[id^="ir-form-"]'));
@@ -670,8 +666,13 @@ function confirmDeleteProfile() {
   return false;
 }
 
+function onWeatherIgnoreChange(chk) {
+  const fs = document.getElementById('weather-fields-wrap');
+  if (fs) fs.disabled = Boolean(chk && chk.checked);
+}
+
 function onWeatherSourceChange(sel) {
-  const v = sel ? sel.value : 'none';
+  const v = sel ? sel.value : 'weather';
   const sWrap = document.getElementById('weather-sensor-wrap');
   const fWrap = document.getElementById('weather-forecast-wrap');
   const mWrap = document.getElementById('weather-manual-wrap');
@@ -680,4 +681,4 @@ function onWeatherSourceChange(sel) {
   if (mWrap) mWrap.style.display = (v === 'manual') ? 'block' : 'none';
 }
 
-// BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/assets/app.js | toggle weather inputs and bind data-ha-url for HA dashboard link
+// BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/assets/app.js | add onWeatherIgnoreChange and remove unused data-ha-url handler

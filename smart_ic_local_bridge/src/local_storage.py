@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -206,8 +206,14 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                 return v if _m.isfinite(v) else default
             except (TypeError, ValueError):
                 return default
+        last_src = str(self.get_setting("weather_last_source", "weather") or "weather").strip().lower()
+        if last_src not in ("sensor", "weather", "manual"):
+            last_src = "weather"
+        if src != "none":
+            last_src = src
         return {
             "source": src,
+            "last_source": last_src,
             "entity_id": eid,
             "manual_temp_c": round(_f("weather_manual_temp_c", 18.0), 1),
             "winter_warm_c": round(_f("weather_winter_warm_c", 15.0), 1),
@@ -232,10 +238,12 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         winter_w = _clamp(cfg.get("winter_warm_c"), 15.0, -20.0, 35.0)
         summer_c = _clamp(cfg.get("summer_cool_c"), 22.0, 0.0, 40.0)
         self.set_setting("weather_source", src)
+        if src in ("sensor", "weather", "manual"):
+            self.set_setting("weather_last_source", src)
         self.set_setting("weather_entity_id", eid)
         self.set_setting("weather_manual_temp_c", str(manual_t))
         self.set_setting("weather_winter_warm_c", str(winter_w))
         self.set_setting("weather_summer_cool_c", str(summer_c))
         return self.get_weather_config()
 
-# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/local_storage.py | add weather settings persistence and backup/restore
+# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/local_storage.py | preserve weather_last_source when weather_ignore is toggled

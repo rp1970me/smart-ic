@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -1486,6 +1486,10 @@ _WEATHER_CONDITIONS_RU = {
 def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *, base_path: str = "") -> str:
     w_cfg = store.get_weather_config()
     src = str(w_cfg.get("source") or "none")
+    is_ignored = src == "none"
+    ui_src = str(w_cfg.get("last_source") or "weather") if is_ignored else src
+    if ui_src not in ("sensor", "weather", "manual"):
+        ui_src = "weather"
     eid = str(w_cfg.get("entity_id") or "")
     manual_t = float(w_cfg.get("manual_temp_c") or 18.0)
     winter_warm = float(w_cfg.get("winter_warm_c") or 15.0)
@@ -1496,36 +1500,16 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
     weathers = list(cat.get("weather_entities") or [])
 
     cur_temp: float | None = None
-    status_txt = "Учёт погоды отключён"
-    badge_cls = "off"
     if src == "manual":
         cur_temp = manual_t
-        status_txt = f"Ручной ввод: {cur_temp:.1f} °C"
-        badge_cls = "on"
     elif src == "sensor":
         found = next((x for x in sensors if x.get("entity_id") == eid), None)
         if found and found.get("temperature") is not None:
             cur_temp = float(found["temperature"])
-            status_txt = f"Датчик {eid}: {cur_temp:.1f} °C"
-            badge_cls = "on"
-        elif eid:
-            status_txt = f"Датчик {eid} недоступен (блокировка не применяется)"
-            badge_cls = "warn"
-        else:
-            status_txt = "Датчик не выбран"
-            badge_cls = "warn"
     elif src == "weather":
         found = next((x for x in weathers if x.get("entity_id") == eid), None)
         if found and found.get("temperature") is not None:
             cur_temp = float(found["temperature"])
-            status_txt = f"Прогноз {eid}: {cur_temp:.1f} °C"
-            badge_cls = "on"
-        elif eid:
-            status_txt = f"Прогноз {eid} недоступен (блокировка не применяется)"
-            badge_cls = "warn"
-        else:
-            status_txt = "Сущность прогноза не выбрана"
-            badge_cls = "warn"
 
     weather_details_html = ""
     if src == "weather":
@@ -1547,11 +1531,6 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
         weather_details_html = f'<div class="section-box" style="margin-top:10px;"><div class="section-title">Текущая погода (датчик)</div><div><b>{cur_temp:.1f} °C</b> (<code>{html.escape(eid)}</code>)</div></div>'
     elif src == "manual" and cur_temp is not None:
         weather_details_html = f'<div class="section-box" style="margin-top:10px;"><div class="section-title">Текущая погода (ручной ввод)</div><div><b>{cur_temp:.1f} °C</b></div></div>'
-
-    is_ingress = bool(str(base_path or "").strip())
-    forecast_link_html = ""
-    if is_ingress:
-        forecast_link_html = '<a class="btn muted-btn" href="#" data-ha-url="/" target="_blank" rel="noopener noreferrer">Прогноз в HA &#8599;</a>'
 
     block_note = ""
     if cur_temp is not None:
@@ -1576,81 +1555,86 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
             opts.append(f'<option value="{html.escape(selected_id, quote=True)}" selected>{html.escape(selected_id)} (не найден в HA)</option>')
         return "".join(opts)
 
-    sensor_opts = _build_opts(sensors, eid if src == "sensor" else "", "— Выберите температурный датчик —")
-    weather_opts = _build_opts(weathers, eid if src == "weather" else "", "— Выберите встроенный прогноз HA —")
+    sensor_opts = _build_opts(sensors, eid if ui_src == "sensor" else "", "— Выберите температурный датчик —")
+    weather_opts = _build_opts(weathers, eid if ui_src == "weather" else "", "— Выберите встроенный прогноз HA —")
 
     src_opts = "".join(
-        f'<option value="{k}"{" selected" if src == k else ""}>{html.escape(lbl)}</option>'
+        f'<option value="{k}"{" selected" if ui_src == k else ""}>{html.escape(lbl)}</option>'
         for k, lbl in (
-            ("none", "Не учитывать"),
             ("sensor", "Физический датчик температуры (sensor.*)"),
             ("weather", "Встроенный прогноз погоды HA (weather.*)"),
             ("manual", "Ручной ввод (°C)"),
         )
     )
-    disp_sensor = "block" if src == "sensor" else "none"
-    disp_weather = "block" if src == "weather" else "none"
-    disp_manual = "block" if src == "manual" else "none"
+    disp_sensor = "block" if ui_src == "sensor" else "none"
+    disp_weather = "block" if ui_src == "weather" else "none"
+    disp_manual = "block" if ui_src == "manual" else "none"
+    ign_chk = " checked" if is_ignored else ""
+    fs_dis = " disabled" if is_ignored else ""
 
     return f"""
     <div class="card">
       <div class="card-head">
-        <h3>Уличная погода и блокировка <code>max_off</code></h3>
-        <span class="badge {badge_cls}">{html.escape(status_txt)}</span>
+        <h3>Погода</h3>
       </div>
       <p class="muted" style="margin-top:0;">Глобальная настройка для всех контуров: отменяет принудительное включение по таймеру <code>max_off</code>, когда на улице достаточно тепло зимой или прохладно летом.</p>
       {weather_details_html}
       {block_note}
       <form method="post" action="/settings?tab=weather" style="margin-top:12px;">
         <input type="hidden" name="action" value="save_weather">
-        <div class="section-box" style="margin-bottom:12px;">
-          <div class="grid2">
-            <label>Источник данных о погоде
-              <select name="weather_source" id="sel-weather-source" onchange="onWeatherSourceChange(this)">
-                {src_opts}
-              </select>
-            </label>
-            <div id="weather-sensor-wrap" style="display:{disp_sensor};">
-              <label>Физический датчик HA (<code>sensor.*</code>)
-                <select name="weather_sensor_entity" id="sel-weather-sensor">
-                  {sensor_opts}
+        <div style="margin-bottom:12px;">
+          <label class="chk">
+            <input type="checkbox" name="weather_ignore" id="chk-weather-ignore" value="1" onchange="onWeatherIgnoreChange(this)"{ign_chk}>
+            <span>Не учитывать</span>
+          </label>
+        </div>
+        <fieldset id="weather-fields-wrap" class="weather-fieldset"{fs_dis}>
+          <div class="section-box" style="margin-bottom:12px;">
+            <div class="section-title">Источник данных</div>
+            <div class="grid2">
+              <label class="lbl-nowrap">Тип источника
+                <select name="weather_source" id="sel-weather-source" onchange="onWeatherSourceChange(this)">
+                  {src_opts}
                 </select>
               </label>
-            </div>
-            <div id="weather-forecast-wrap" style="display:{disp_weather};">
-              <label>Прогноз погоды HA (<code>weather.*</code>)
-                <select name="weather_forecast_entity" id="sel-weather-forecast">
-                  {weather_opts}
-                </select>
-              </label>
-            </div>
-            <div id="weather-manual-wrap" style="display:{disp_manual};">
-              <label>Уличная температура вручную (°C)
-                <input type="number" name="weather_manual_temp_c" step="0.5" min="-40" max="55" value="{manual_t:.1f}">
-              </label>
+              <div id="weather-sensor-wrap" style="display:{disp_sensor};">
+                <label class="lbl-nowrap">Сущность HA
+                  <select name="weather_sensor_entity" id="sel-weather-sensor">
+                    {sensor_opts}
+                  </select>
+                </label>
+              </div>
+              <div id="weather-forecast-wrap" style="display:{disp_weather};">
+                <label class="lbl-nowrap">Сущность HA
+                  <select name="weather_forecast_entity" id="sel-weather-forecast">
+                    {weather_opts}
+                  </select>
+                </label>
+              </div>
+              <div id="weather-manual-wrap" style="display:{disp_manual};">
+                <label class="lbl-nowrap">Температура (°C)
+                  <input type="number" name="weather_manual_temp_c" step="0.5" min="-40" max="55" value="{manual_t:.1f}">
+                </label>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="section-box" style="margin-bottom:12px;">
-          <div class="section-title">Критерии блокировки принудительного включения (<code>max_off</code>)</div>
-          <div class="grid2">
-            <label>Тепло зимой (°C, блокировать при T<sub>улицы</sub> &ge; порога)
-              <input type="number" name="weather_winter_warm_c" step="0.5" min="-20" max="35" value="{winter_warm:.1f}">
-            </label>
-            <label>Прохладно летом (°C, блокировать при T<sub>улицы</sub> &le; порога)
-              <input type="number" name="weather_summer_cool_c" step="0.5" min="0" max="40" value="{summer_cool:.1f}">
-            </label>
+          <div class="section-box" style="margin-bottom:12px;">
+            <div class="section-title">Критерии блокировки принудительного включения</div>
+            <div class="grid2">
+              <label class="lbl-nowrap">Блокировать зимой, если теплее, чем
+                <input type="number" name="weather_winter_warm_c" step="0.5" min="-20" max="35" value="{winter_warm:.1f}">
+              </label>
+              <label class="lbl-nowrap">Блокировать летом, если холоднее, чем
+                <input type="number" name="weather_summer_cool_c" step="0.5" min="0" max="40" value="{summer_cool:.1f}">
+              </label>
+            </div>
+            <p class="muted" style="margin:8px 0 0 0;">Если выбранный датчик или прогноз временно недоступен (<code>unavailable</code> / <code>unknown</code>), блокировка не срабатывает и контур работает штатно.</p>
           </div>
-          <p class="muted" style="margin:8px 0 0 0;">Если выбранный датчик или прогноз временно недоступен (<code>unavailable</code> / <code>unknown</code>), блокировка не срабатывает и контур работает штатно.</p>
-        </div>
-        <div class="row" style="justify-content:space-between;align-items:center;">
-          <button type="submit" class="btn primary">Сохранить настройки погоды</button>
-          {forecast_link_html}
-        </div>
+        </fieldset>
+        <button type="submit" class="btn primary">Сохранить настройки погоды</button>
       </form>
     </div>
     """
-
 
 def render_settings_page(
     store: StateStore,
@@ -1686,8 +1670,8 @@ def render_settings_page(
     nav_items = [
         ("control", "Управление", False),
         ("history", "История", False),
-        ("profiles", "Профили", True),
         ("weather", "Погода", True),
+        ("profiles", "Профили", True),
         ("settings", "Настройки", True),
     ]
     nav_html = "".join(
@@ -1790,4 +1774,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/settings_ui.py | render Weather tab with current weather card and Ingress-only HA dashboard link
+# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/src/settings_ui.py | reorder Weather tab after History, add ignore checkbox, single-line labels, remove HA link and badge

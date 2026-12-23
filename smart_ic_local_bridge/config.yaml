@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
-version: "2.0.32"
+version: "2.0.33"
 slug: "smart_ic_local_bridge"
 description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
 arch:
@@ -26,4 +26,4 @@ schema:
   tz_name: str
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/config.yaml | bump version to 2.0.32 (Weather tab + lg_living_long on_winter)
+# BUILD_END: bld-20261223T1330Z-9a2e4c7d | smart_ic_local_bridge/config.yaml | bump add-on version to 2.0.33 (weather tab UX polish)
