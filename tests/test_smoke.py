@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/test_smoke.py
+# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -39,7 +39,7 @@ class _FakeGateway(DeviceGateway):
         return True, {"status": 200, "elapsed_ms": 5.0, "resp": {}}
 
     def list_available_devices(self, registries=None) -> dict:
-        return {"ir_remotes": [], "climate_sensors": [], "areas": []}
+        return super().list_available_devices(registries=registries or {"devices": [], "entities": [], "areas": []})
 
 
 class SmartIcLocalSmokeTests(unittest.TestCase):
@@ -1194,7 +1194,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.upsert_regulation_rule({**default_ic_regulation_rule("dev_c", "Гостиная"), "profile_id": "p_c"})
 
         pages: dict[str, str] = {}
-        for tab in ("control", "history", "profiles", "settings"):
+        for tab in ("control", "history", "profiles", "weather", "settings"):
             pages[tab] = self._req(
                 "GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
             )["body"]
@@ -1509,6 +1509,171 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("@media (max-width: 768px)", css_txt)
 
 
+    def test_v232_lg_living_long_winter_preset_synthesized(self) -> None:
+        from settings_ui import load_builtin_ir_presets_grouped
+
+        grouped = load_builtin_ir_presets_grouped()
+        profs = grouped["lg_presets"]["profiles"]
+        for pkey in ("lg_thinq_short", "lg_living_long"):
+            cmds = profs[pkey]["commands"]
+            for cmd in ("on_winter", "on_summer", "off"):
+                pronto = str(cmds[cmd]["pronto"] or "").strip()
+                self.assertTrue(pronto, f"Empty pronto for {pkey}:{cmd}")
+                b64 = resolve_ir_b64(pronto_hex=pronto)
+                self.assertTrue(b64.startswith("b64:"), f"Invalid b64 for {pkey}:{cmd}")
+
+        self.store.upsert_air_conditioner({"ac_alias": "lg_living", "ac_name": "Гостиная", "ir_vendor": "LG"})
+        r_all = self._post_follow(
+            "action=apply_ir_preset_all&ac_alias=lg_living&builtin_preset_profile=lg_presets%3Alg_living_long",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_living"},
+        )
+        self.assertEqual(r_all["statusCode"], 200)
+        self.assertNotIn("Пропущены", r_all["body"])
+        ac = self.store.get_air_conditioner("lg_living")
+        self.assertTrue(str(ac["ir_b64_winter"]).startswith("b64:"))
+        self.assertTrue(str(ac["ir_b64_summer"]).startswith("b64:"))
+        self.assertTrue(str(ac["ir_b64_off"]).startswith("b64:"))
+
+
+    def test_v232_weather_tab_and_max_off_blocking(self) -> None:
+        self.gw.states["remote.w_ir"] = {"entity_id": "remote.w_ir", "state": "on"}
+        self.gw.states["sensor.w_room_t"] = {"entity_id": "sensor.w_room_t", "state": "19.5", "attributes": {"device_class": "temperature"}}
+        self.gw.states["sensor.outdoor_aqara"] = {
+            "entity_id": "sensor.outdoor_aqara",
+            "state": "16.5",
+            "attributes": {"device_class": "temperature", "friendly_name": "Aqara Street"},
+        }
+        self.gw.states["weather.forecast_home"] = {
+            "entity_id": "weather.forecast_home",
+            "state": "partlycloudy",
+            "attributes": {
+                "temperature": 17.0,
+                "humidity": 62,
+                "pressure": 1015,
+                "pressure_unit": "hPa",
+                "wind_speed": 3.4,
+                "wind_speed_unit": "м/с",
+                "friendly_name": "Home Weather",
+            },
+        }
+
+        self.store.upsert_remote({
+            "remote_alias": "rem_w",
+            "remote_name": "Пульт",
+            "remote_entity": "remote.w_ir",
+            "temperature_sensor": "sensor.w_room_t",
+        })
+        self.store.upsert_air_conditioner({
+            "ac_alias": "ac_w",
+            "ac_name": "Гостиная",
+            "ir_vendor": "LG",
+        })
+        self.store.upsert_device({
+            "device_id": "ac_w",
+            "device_name": "Гостиная",
+            "remote_alias": "rem_w",
+            "ac_alias": "ac_w",
+            "season_mode": "winter",
+            "target_temp_c": 20.0,
+            "assumed_is_on": False,
+        })
+        rule = {
+            **default_ic_regulation_rule("ac_w", "Гостиная"),
+            "window_start": "00:00",
+            "window_end": "00:00",
+            "hysteresis_c": 1.0,
+            "max_off_minutes": 60,
+        }
+        self.store.upsert_regulation_rule(rule)
+
+        # 1. Weather tab nav has data-pwa-hide="1" (desktop only) and renders sensors + weather.*
+        r_w = self._req("GET", "/settings", query_params={"tab": "weather"})
+        self.assertEqual(r_w["statusCode"], 200)
+        self.assertIn('data-pwa-hide="1" href="/settings?tab=weather', r_w["body"])
+        self.assertIn("sensor.outdoor_aqara", r_w["body"])
+        self.assertIn("weather.forecast_home", r_w["body"])
+
+        # 2. Save weather.* source with winter_warm_c=15.0, summer_cool_c=22.0
+        r_save = self._post_follow(
+            "action=save_weather&weather_source=weather&weather_forecast_entity=weather.forecast_home&weather_manual_temp_c=18.0&weather_winter_warm_c=15.0&weather_summer_cool_c=22.0",
+            query_params={"tab": "weather"},
+        )
+        self.assertEqual(r_save["statusCode"], 200)
+        self.assertIn("17.0 °C", r_save["body"])
+        self.assertIn("Переменная облачность", r_save["body"])
+        self.assertIn("Влажность: 62%", r_save["body"])
+        self.assertIn("блокируется", r_save["body"])
+        self.assertNotIn("Прогноз в HA", r_save["body"])
+
+        r_ing = dispatch_http_request(
+            self.store,
+            self.gw,
+            "GET",
+            "/settings",
+            query_params={"tab": "weather"},
+            headers=self._auth_headers({"X-Ingress-Path": "/api/hassio_ingress/tok123"}),
+        )
+        self.assertEqual(r_ing["statusCode"], 200)
+        self.assertIn("Прогноз в HA", r_ing["body"])
+        self.assertIn('data-ha-url="/"', r_ing["body"])
+
+        # 3. Winter: outdoor 17.0 >= 15.0 -> max_off blocked
+        now_utc = datetime.now(timezone.utc)
+        self.store.upsert_control_state("ac_w", {
+            "fsm_state": "IDLE_OFF",
+            "window_reset_at": (now_utc - timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "last_reason": "in_deadband",
+        })
+        self.gw.calls.clear()
+        cron_res = run_cron_cycle(self.store, self.gw, now_utc=now_utc)
+        self.assertEqual(cron_res["results"][0]["reason"], "max_off_blocked_weather")
+        self.assertEqual(len(self.gw.calls), 0)
+
+        # 4. If weather entity becomes unavailable -> fail-open, max_off fires normally
+        self.gw.states["weather.forecast_home"]["state"] = "unavailable"
+        cron_res2 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=5))
+        self.assertEqual(cron_res2["results"][0]["reason"], "max_off_keepalive_on")
+        self.assertEqual(len(self.gw.calls), 1)
+
+        # 5. Summer + manual source: outdoor 19.0 <= 22.0 -> max_off blocked; 25.0 -> max_off fires
+        self.store.upsert_device({"device_id": "ac_w", "season_mode": "summer", "target_temp_c": 24.0, "assumed_is_on": False})
+        self.gw.states["sensor.w_room_t"]["state"] = "24.5"
+        self.store.upsert_control_state("ac_w", {
+            "fsm_state": "IDLE_OFF",
+            "window_reset_at": (now_utc - timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "last_reason": "in_deadband",
+        })
+        self.store.set_weather_config({
+            "source": "manual",
+            "entity_id": "",
+            "manual_temp_c": 19.0,
+            "winter_warm_c": 15.0,
+            "summer_cool_c": 22.0,
+        })
+        self.gw.calls.clear()
+        cron_res3 = run_cron_cycle(self.store, self.gw, now_utc=now_utc)
+        self.assertEqual(cron_res3["results"][0]["reason"], "max_off_blocked_weather")
+        self.assertEqual(len(self.gw.calls), 0)
+
+        self.store.set_weather_config({
+            "source": "manual",
+            "entity_id": "",
+            "manual_temp_c": 25.0,
+            "winter_warm_c": 15.0,
+            "summer_cool_c": 22.0,
+        })
+        cron_res4 = run_cron_cycle(self.store, self.gw, now_utc=now_utc + timedelta(minutes=5))
+        self.assertEqual(cron_res4["results"][0]["reason"], "max_off_keepalive_on")
+        self.assertEqual(len(self.gw.calls), 1)
+
+        # 6. Backup and restore preserves weather settings
+        bkp = self.store.export_all_settings_backup()
+        self.store.set_weather_config({"source": "none", "entity_id": "", "manual_temp_c": 10.0, "winter_warm_c": 10.0, "summer_cool_c": 20.0})
+        self.store.import_all_settings_backup(bkp)
+        restored = self.store.get_weather_config()
+        self.assertEqual(restored["source"], "manual")
+        self.assertEqual(restored["manual_temp_c"], 25.0)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/test_smoke.py | update tests for HA OAuth2/Ingress auth and report button move
+# BUILD_END: bld-20261223T1310Z-6c4e9a2d | tests/test_smoke.py | add tests for lg_presets completeness, Weather tab, and Ingress-only HA link

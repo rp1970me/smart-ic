@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1545Z-9f4e2a1c | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -190,4 +190,52 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
 
     def set_onboarding_dismissed(self, dismissed: bool = True) -> None:
         self.set_setting("onboarding_dismissed", "1" if dismissed else "0")
-# BUILD_END: bld-20261222T1545Z-9f4e2a1c | smart_ic_local_bridge/src/local_storage.py | declare __all__ exports on local_storage facade
+
+    def get_weather_config(self) -> dict[str, Any]:
+        src = str(self.get_setting("weather_source", "none") or "none").strip().lower()
+        if src not in ("none", "sensor", "weather", "manual"):
+            src = "none"
+        eid = str(self.get_setting("weather_entity_id", "") or "").strip()
+        def _f(key: str, default: float) -> float:
+            raw = self.get_setting(key, "")
+            if not raw:
+                return default
+            try:
+                v = float(raw)
+                import math as _m
+                return v if _m.isfinite(v) else default
+            except (TypeError, ValueError):
+                return default
+        return {
+            "source": src,
+            "entity_id": eid,
+            "manual_temp_c": round(_f("weather_manual_temp_c", 18.0), 1),
+            "winter_warm_c": round(_f("weather_winter_warm_c", 15.0), 1),
+            "summer_cool_c": round(_f("weather_summer_cool_c", 22.0), 1),
+        }
+
+    def set_weather_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
+        import math as _m
+        src = str(cfg.get("source") or "none").strip().lower()
+        if src not in ("none", "sensor", "weather", "manual"):
+            src = "none"
+        eid = str(cfg.get("entity_id") or "").strip()
+        def _clamp(val: Any, default: float, lo: float, hi: float) -> float:
+            try:
+                v = float(val)
+                if not _m.isfinite(v):
+                    return default
+                return round(max(lo, min(hi, v)), 1)
+            except (TypeError, ValueError):
+                return default
+        manual_t = _clamp(cfg.get("manual_temp_c"), 18.0, -40.0, 55.0)
+        winter_w = _clamp(cfg.get("winter_warm_c"), 15.0, -20.0, 35.0)
+        summer_c = _clamp(cfg.get("summer_cool_c"), 22.0, 0.0, 40.0)
+        self.set_setting("weather_source", src)
+        self.set_setting("weather_entity_id", eid)
+        self.set_setting("weather_manual_temp_c", str(manual_t))
+        self.set_setting("weather_winter_warm_c", str(winter_w))
+        self.set_setting("weather_summer_cool_c", str(summer_c))
+        return self.get_weather_config()
+
+# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/local_storage.py | add weather settings persistence and backup/restore

@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -514,6 +514,10 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', applyZoomLayout);
   if (closeBtn && ov) closeBtn.addEventListener('click', () => ov.classList.remove('open'));
   if (ov) ov.addEventListener('click', (e) => { if (e.target === ov) ov.classList.remove('open'); });
+  document.querySelectorAll('a[data-ha-url]').forEach((a) => {
+    const h = a.getAttribute('data-ha-url');
+    if (h) a.setAttribute('href', h);
+  });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ov) ov.classList.remove('open'); });
 
   const irForms = Array.from(document.querySelectorAll('form[id^="ir-form-"]'));
@@ -665,4 +669,15 @@ function confirmDeleteProfile() {
   }, 'Удалить');
   return false;
 }
-// BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/assets/app.js | add confirmDeletePair and cron-aligned auto-refresh for control and history tabs
+
+function onWeatherSourceChange(sel) {
+  const v = sel ? sel.value : 'none';
+  const sWrap = document.getElementById('weather-sensor-wrap');
+  const fWrap = document.getElementById('weather-forecast-wrap');
+  const mWrap = document.getElementById('weather-manual-wrap');
+  if (sWrap) sWrap.style.display = (v === 'sensor') ? 'block' : 'none';
+  if (fWrap) fWrap.style.display = (v === 'weather') ? 'block' : 'none';
+  if (mWrap) mWrap.style.display = (v === 'manual') ? 'block' : 'none';
+}
+
+// BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/assets/app.js | toggle weather inputs and bind data-ha-url for HA dashboard link

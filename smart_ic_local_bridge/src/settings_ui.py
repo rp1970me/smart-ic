@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -18,7 +18,7 @@ from local_storage import (
 )
 from utils import apply_ingress_prefix, normalize_hhmm, parse_hhmm_tuple, parse_utc_dt, safe_float, safe_int
 
-_VALID_TABS = ("control", "profiles", "history", "settings")
+_VALID_TABS = ("control", "profiles", "history", "weather", "settings")
 _IR_PRESETS_DIR = Path(__file__).resolve().parent.parent / "ir_presets"
 _ONBOARDING_HTML_PATH = Path(__file__).resolve().parent / "assets" / "onboarding.html"
 
@@ -1462,6 +1462,196 @@ def _render_settings_tab_body(
     return body, None
 
 
+
+
+_WEATHER_CONDITIONS_RU = {
+    "clear-night": "Ясная ночь",
+    "cloudy": "Облачно",
+    "fog": "Туман",
+    "hail": "Град",
+    "lightning": "Гроза",
+    "lightning-rainy": "Гроза с дождём",
+    "partlycloudy": "Переменная облачность",
+    "pouring": "Ливень",
+    "rainy": "Дождь",
+    "snowy": "Снег",
+    "snowy-rainy": "Дождь со снегом",
+    "sunny": "Ясно",
+    "windy": "Ветрено",
+    "windy-variant": "Ветрено",
+    "exceptional": "Особые условия",
+}
+
+
+def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *, base_path: str = "") -> str:
+    w_cfg = store.get_weather_config()
+    src = str(w_cfg.get("source") or "none")
+    eid = str(w_cfg.get("entity_id") or "")
+    manual_t = float(w_cfg.get("manual_temp_c") or 18.0)
+    winter_warm = float(w_cfg.get("winter_warm_c") or 15.0)
+    summer_cool = float(w_cfg.get("summer_cool_c") or 22.0)
+
+    cat = ha_catalog if isinstance(ha_catalog, dict) else {}
+    sensors = list(cat.get("temperature_sensors") or [])
+    weathers = list(cat.get("weather_entities") or [])
+
+    cur_temp: float | None = None
+    status_txt = "Учёт погоды отключён"
+    badge_cls = "off"
+    if src == "manual":
+        cur_temp = manual_t
+        status_txt = f"Ручной ввод: {cur_temp:.1f} °C"
+        badge_cls = "on"
+    elif src == "sensor":
+        found = next((x for x in sensors if x.get("entity_id") == eid), None)
+        if found and found.get("temperature") is not None:
+            cur_temp = float(found["temperature"])
+            status_txt = f"Датчик {eid}: {cur_temp:.1f} °C"
+            badge_cls = "on"
+        elif eid:
+            status_txt = f"Датчик {eid} недоступен (блокировка не применяется)"
+            badge_cls = "warn"
+        else:
+            status_txt = "Датчик не выбран"
+            badge_cls = "warn"
+    elif src == "weather":
+        found = next((x for x in weathers if x.get("entity_id") == eid), None)
+        if found and found.get("temperature") is not None:
+            cur_temp = float(found["temperature"])
+            status_txt = f"Прогноз {eid}: {cur_temp:.1f} °C"
+            badge_cls = "on"
+        elif eid:
+            status_txt = f"Прогноз {eid} недоступен (блокировка не применяется)"
+            badge_cls = "warn"
+        else:
+            status_txt = "Сущность прогноза не выбрана"
+            badge_cls = "warn"
+
+    weather_details_html = ""
+    if src == "weather":
+        found_w = next((x for x in weathers if x.get("entity_id") == eid), None)
+        if found_w and found_w.get("temperature") is not None:
+            cond_raw = str(found_w.get("state") or "").strip().lower()
+            cond_ru = _WEATHER_CONDITIONS_RU.get(cond_raw, cond_raw or "—")
+            chips = [f"<b>{cur_temp:.1f} °C</b>", html.escape(cond_ru)]
+            if found_w.get("humidity") is not None:
+                chips.append(f"Влажность: {float(found_w['humidity']):.0f}%")
+            if found_w.get("pressure") is not None:
+                p_u = str(found_w.get("pressure_unit") or "hPa").replace("hPa", "гПа")
+                chips.append(f"Давление: {float(found_w['pressure']):.0f} {html.escape(p_u)}")
+            if found_w.get("wind_speed") is not None:
+                w_u = str(found_w.get("wind_speed_unit") or "м/с")
+                chips.append(f"Ветер: {float(found_w['wind_speed']):.1f} {html.escape(w_u)}")
+            weather_details_html = '<div class="section-box" style="margin-top:10px;"><div class="section-title">Текущая погода</div><div class="inline-row">' + " · ".join(chips) + "</div></div>"
+    elif src == "sensor" and cur_temp is not None:
+        weather_details_html = f'<div class="section-box" style="margin-top:10px;"><div class="section-title">Текущая погода (датчик)</div><div><b>{cur_temp:.1f} °C</b> (<code>{html.escape(eid)}</code>)</div></div>'
+    elif src == "manual" and cur_temp is not None:
+        weather_details_html = f'<div class="section-box" style="margin-top:10px;"><div class="section-title">Текущая погода (ручной ввод)</div><div><b>{cur_temp:.1f} °C</b></div></div>'
+
+    is_ingress = bool(str(base_path or "").strip())
+    forecast_link_html = ""
+    if is_ingress:
+        forecast_link_html = '<a class="btn muted-btn" href="#" data-ha-url="/" target="_blank" rel="noopener noreferrer">Прогноз в HA &#8599;</a>'
+
+    block_note = ""
+    if cur_temp is not None:
+        w_blk = "блокируется" if cur_temp >= winter_warm else "разрешено"
+        s_blk = "блокируется" if cur_temp <= summer_cool else "разрешено"
+        block_note = f'<p class="muted" style="margin:6px 0 0 0;">При {cur_temp:.1f} °C принудительное включение <code>max_off</code>: зимой — <b>{w_blk}</b>, летом — <b>{s_blk}</b>.</p>'
+
+    def _build_opts(items: list[dict[str, Any]], selected_id: str, empty_lbl: str) -> str:
+        opts = [f'<option value="">{html.escape(empty_lbl)}</option>']
+        seen = set()
+        for it in items:
+            it_id = str(it.get("entity_id") or "")
+            if not it_id:
+                continue
+            seen.add(it_id)
+            t_v = it.get("temperature")
+            t_sfx = f" ({float(t_v):.1f} °C)" if t_v is not None else " (н/д)"
+            lbl = f"{it.get('name') or it_id} [{it_id}]{t_sfx}"
+            sel = " selected" if it_id == selected_id else ""
+            opts.append(f'<option value="{html.escape(it_id, quote=True)}"{sel}>{html.escape(lbl)}</option>')
+        if selected_id and selected_id not in seen:
+            opts.append(f'<option value="{html.escape(selected_id, quote=True)}" selected>{html.escape(selected_id)} (не найден в HA)</option>')
+        return "".join(opts)
+
+    sensor_opts = _build_opts(sensors, eid if src == "sensor" else "", "— Выберите температурный датчик —")
+    weather_opts = _build_opts(weathers, eid if src == "weather" else "", "— Выберите встроенный прогноз HA —")
+
+    src_opts = "".join(
+        f'<option value="{k}"{" selected" if src == k else ""}>{html.escape(lbl)}</option>'
+        for k, lbl in (
+            ("none", "Не учитывать"),
+            ("sensor", "Физический датчик температуры (sensor.*)"),
+            ("weather", "Встроенный прогноз погоды HA (weather.*)"),
+            ("manual", "Ручной ввод (°C)"),
+        )
+    )
+    disp_sensor = "block" if src == "sensor" else "none"
+    disp_weather = "block" if src == "weather" else "none"
+    disp_manual = "block" if src == "manual" else "none"
+
+    return f"""
+    <div class="card">
+      <div class="card-head">
+        <h3>Уличная погода и блокировка <code>max_off</code></h3>
+        <span class="badge {badge_cls}">{html.escape(status_txt)}</span>
+      </div>
+      <p class="muted" style="margin-top:0;">Глобальная настройка для всех контуров: отменяет принудительное включение по таймеру <code>max_off</code>, когда на улице достаточно тепло зимой или прохладно летом.</p>
+      {weather_details_html}
+      {block_note}
+      <form method="post" action="/settings?tab=weather" style="margin-top:12px;">
+        <input type="hidden" name="action" value="save_weather">
+        <div class="section-box" style="margin-bottom:12px;">
+          <div class="grid2">
+            <label>Источник данных о погоде
+              <select name="weather_source" id="sel-weather-source" onchange="onWeatherSourceChange(this)">
+                {src_opts}
+              </select>
+            </label>
+            <div id="weather-sensor-wrap" style="display:{disp_sensor};">
+              <label>Физический датчик HA (<code>sensor.*</code>)
+                <select name="weather_sensor_entity" id="sel-weather-sensor">
+                  {sensor_opts}
+                </select>
+              </label>
+            </div>
+            <div id="weather-forecast-wrap" style="display:{disp_weather};">
+              <label>Прогноз погоды HA (<code>weather.*</code>)
+                <select name="weather_forecast_entity" id="sel-weather-forecast">
+                  {weather_opts}
+                </select>
+              </label>
+            </div>
+            <div id="weather-manual-wrap" style="display:{disp_manual};">
+              <label>Уличная температура вручную (°C)
+                <input type="number" name="weather_manual_temp_c" step="0.5" min="-40" max="55" value="{manual_t:.1f}">
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="section-box" style="margin-bottom:12px;">
+          <div class="section-title">Критерии блокировки принудительного включения (<code>max_off</code>)</div>
+          <div class="grid2">
+            <label>Тепло зимой (°C, блокировать при T<sub>улицы</sub> &ge; порога)
+              <input type="number" name="weather_winter_warm_c" step="0.5" min="-20" max="35" value="{winter_warm:.1f}">
+            </label>
+            <label>Прохладно летом (°C, блокировать при T<sub>улицы</sub> &le; порога)
+              <input type="number" name="weather_summer_cool_c" step="0.5" min="0" max="40" value="{summer_cool:.1f}">
+            </label>
+          </div>
+          <p class="muted" style="margin:8px 0 0 0;">Если выбранный датчик или прогноз временно недоступен (<code>unavailable</code> / <code>unknown</code>), блокировка не срабатывает и контур работает штатно.</p>
+        </div>
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <button type="submit" class="btn primary">Сохранить настройки погоды</button>
+          {forecast_link_html}
+        </div>
+      </form>
+    </div>
+    """
+
+
 def render_settings_page(
     store: StateStore,
     *,
@@ -1497,6 +1687,7 @@ def render_settings_page(
         ("control", "Управление", False),
         ("history", "История", False),
         ("profiles", "Профили", True),
+        ("weather", "Погода", True),
         ("settings", "Настройки", True),
     ]
     nav_html = "".join(
@@ -1523,6 +1714,8 @@ def render_settings_page(
         body_html = _render_profiles_tab(store, devices, profiles, sel_dev, tz)
     elif active_tab == "history":
         body_html = _render_history_tab(store, devices, sel_dev, interval, tz)
+    elif active_tab == "weather":
+        body_html = _render_weather_tab(store, ha_catalog, base_path=base_path)
     else:
         body_html, custom_bc = _render_settings_tab_body(
             store, devices, sel_dev, tz_name,
@@ -1597,4 +1790,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/settings_ui.py | move telemetry report download button from History tab to Settings backup card
+# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/settings_ui.py | render Weather tab with current weather card and Ingress-only HA dashboard link

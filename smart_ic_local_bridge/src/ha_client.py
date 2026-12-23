@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -353,9 +353,46 @@ class DeviceGateway:
             for eid, st_obj in states.items()
             if eid.startswith("sensor.")
         }
+        weather_entities: list[dict[str, Any]] = []
+        temperature_sensors: list[dict[str, Any]] = []
+        for eid, st_obj in sorted(states.items()):
+            attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
+            fname = str(attrs.get("friendly_name") or eid).strip()
+            st_str = str(st_obj.get("state") or "unknown").strip()
+            if eid.startswith("weather."):
+                avail = _is_state_available(st_obj)
+                t_val = _parse_ha_float(attrs.get("temperature")) if avail else None
+                weather_entities.append(
+                    {
+                        "entity_id": eid,
+                        "name": fname,
+                        "state": st_str,
+                        "temperature": t_val,
+                        "humidity": _parse_ha_float(attrs.get("humidity")) if avail else None,
+                        "pressure": _parse_ha_float(attrs.get("pressure")) if avail else None,
+                        "pressure_unit": str(attrs.get("pressure_unit") or "hPa"),
+                        "wind_speed": _parse_ha_float(attrs.get("wind_speed")) if avail else None,
+                        "wind_speed_unit": str(attrs.get("wind_speed_unit") or "м/с"),
+                    }
+                )
+            elif eid.startswith("sensor."):
+                dclass = str(attrs.get("device_class") or "").strip().lower()
+                if dclass == "temperature" or eid.endswith("_temperature"):
+                    t_val = _parse_ha_float(st_obj.get("state")) if _is_state_available(st_obj) else None
+                    temperature_sensors.append(
+                        {
+                            "entity_id": eid,
+                            "name": fname,
+                            "state": st_str,
+                            "temperature": t_val,
+                        }
+                    )
+
         return {
             "ir_remotes": ir_remotes,
             "climate_sensors": climate_sensors,
+            "weather_entities": weather_entities,
+            "temperature_sensors": temperature_sensors,
             "areas": regs.get("areas", []),
             "remote_states": remote_states,
             "sensor_states": sensor_states,
@@ -474,4 +511,40 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/ha_client.py | filter remote.* entities only in list_available_devices
+
+
+def read_outdoor_temperature(
+    states_by_id: dict[str, dict[str, Any]],
+    source: str,
+    entity_id: str = "",
+    manual_temp_c: float | None = None,
+) -> tuple[float | None, str]:
+    """Returns (outdoor_temp_c, status_code). status_code: disabled|manual|manual_invalid|no_entity|unavailable|ok."""
+    src = str(source or "none").strip().lower()
+    if src == "none" or not src:
+        return None, "disabled"
+    if src == "manual":
+        val = _parse_ha_float(manual_temp_c)
+        if val is None:
+            return None, "manual_invalid"
+        return round(val, 2), "manual"
+    eid = str(entity_id or "").strip()
+    if not eid:
+        return None, "no_entity"
+    st_obj = (states_by_id or {}).get(eid)
+    if not _is_state_available(st_obj):
+        return None, "unavailable"
+    if src == "weather":
+        attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
+        val = _parse_ha_float(attrs.get("temperature"))
+        if val is None:
+            return None, "unavailable"
+        return round(val, 2), "ok"
+    if src == "sensor":
+        val = _parse_ha_float(st_obj.get("state"))
+        if val is None:
+            return None, "unavailable"
+        return round(val, 2), "ok"
+    return None, "disabled"
+
+# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/ha_client.py | add weather.* details (humidity/pressure/wind) and outdoor temp reader

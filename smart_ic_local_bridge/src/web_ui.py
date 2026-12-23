@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -148,7 +148,7 @@ def handle_settings_get(
         return _redirect_response(build_ha_authorize_url(hdrs, next_url=next_url))
 
     cat = None
-    if tab == "settings" and (pair_id or view == "ir"):
+    if (tab == "settings" and (pair_id or view == "ir")) or tab == "weather":
         try:
             cat = gateway.list_available_devices()
         except Exception:
@@ -996,6 +996,34 @@ def _post_save_tz(ctx: _PostCtx) -> None:
     ctx.tab = "settings"
 
 
+def _post_save_weather(ctx: _PostCtx) -> None:
+    src = str(ctx.form.get("weather_source") or "none").strip().lower()
+    if src not in ("none", "sensor", "weather", "manual"):
+        src = "none"
+    if src == "sensor":
+        eid = str(ctx.form.get("weather_sensor_entity") or "").strip()
+    elif src == "weather":
+        eid = str(ctx.form.get("weather_forecast_entity") or "").strip()
+    else:
+        eid = ""
+    saved = ctx.store.set_weather_config(
+        {
+            "source": src,
+            "entity_id": eid,
+            "manual_temp_c": safe_float(ctx.form.get("weather_manual_temp_c"), 18.0),
+            "winter_warm_c": safe_float(ctx.form.get("weather_winter_warm_c"), 15.0),
+            "summer_cool_c": safe_float(ctx.form.get("weather_summer_cool_c"), 22.0),
+        }
+    )
+    ctx.tab = "weather"
+    if saved["source"] in ("sensor", "weather") and not saved["entity_id"]:
+        ctx.msg = "Настройки сохранены, но сущность HA не выбрана — блокировка max_off неактивна."
+        ctx.lvl = "warn"
+    else:
+        ctx.msg = "Настройки погоды сохранены."
+
+
+
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "manual_control": _post_manual_control,
     "control_modes": _post_control_modes,
@@ -1021,6 +1049,7 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "restore_all_settings": _post_restore_all_settings,
     "validate_room": _post_validate_room,
     "save_tz": _post_save_tz,
+    "save_weather": _post_save_weather,
 }
 
 
@@ -1121,4 +1150,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/web_ui.py | redirect unauthenticated GET to HA OAuth2 and drop pin_login
+# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/web_ui.py | handle save_weather POST and pass weather catalog

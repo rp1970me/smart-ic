@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1050Z-4d7e2a9c | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import DEFAULT_TARGET_TEMP_C
-from ha_client import DeviceGateway
+from ha_client import DeviceGateway, read_outdoor_temperature
 from local_storage import (
     StateStore,
     append_log,
@@ -821,6 +821,46 @@ def evaluate_and_apply_ic_control(
     t_eff = ctx["t_eff"]
     if (not ctx["assumed_is_on"]) and ctx["max_off_min"] > 0 and run.phase_elapsed_min is not None and run.phase_elapsed_min >= ctx["max_off_min"]:
         if (t_eff > ctx["target_temp"]) if ctx["season_mode"] == "summer" else (t_eff < ctx["target_temp"]):
+            w_cfg = store.get_weather_config()
+            if w_cfg.get("source") != "none":
+                out_t, _w_st = read_outdoor_temperature(
+                    states_by_id or {},
+                    str(w_cfg.get("source") or "none"),
+                    str(w_cfg.get("entity_id") or ""),
+                    w_cfg.get("manual_temp_c"),
+                )
+                if out_t is not None:
+                    w_blocked = (
+                        (out_t <= float(w_cfg["summer_cool_c"]))
+                        if ctx["season_mode"] == "summer"
+                        else (out_t >= float(w_cfg["winter_warm_c"]))
+                    )
+                    if w_blocked:
+                        after["fsm_state"] = "IDLE_OFF"
+                        after["last_reason"] = "max_off_blocked_weather"
+                        run.commit_if_needed()
+                        if prev_reason != "max_off_blocked_weather":
+                            append_log(
+                                "ic_max_off_blocked_weather",
+                                {
+                                    "device_id": ctx["dev_id"],
+                                    "device_name": ctx["dev_name"],
+                                    "season_mode": ctx["season_mode"],
+                                    "t_eff": t_eff,
+                                    "outdoor_temp_c": out_t,
+                                    "threshold_c": w_cfg["summer_cool_c"] if ctx["season_mode"] == "summer" else w_cfg["winter_warm_c"],
+                                },
+                                level="info",
+                            )
+                        return {
+                            "action": "none",
+                            "ok": True,
+                            "assumed_is_on": False,
+                            "fsm_state": "IDLE_OFF",
+                            "reason": "max_off_blocked_weather",
+                            "t_eff": t_eff,
+                            "outdoor_temp_c": out_t,
+                        }
             res = _send_ic_command_and_commit(
                 run, turn_on=True, fsm_state="ACTIVE_HOLD_ON", reason="max_off_keepalive_on", start_hold=True,
             )
@@ -1012,4 +1052,4 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261222T1050Z-4d7e2a9c | smart_ic_local_bridge/src/automation.py | introduce _ControlRun dataclass context and _check_cutoff_or_hold
+# BUILD_END: bld-20261223T1310Z-6c4e9a2d | smart_ic_local_bridge/src/automation.py | block max_off keepalive_on when outdoor weather meets threshold
