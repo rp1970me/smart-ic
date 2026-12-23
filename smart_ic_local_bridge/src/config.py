@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/config.py
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -14,7 +15,24 @@ LOCAL_LOG_DIR = os.environ.get("LOCAL_LOG_DIR", "/data/logs").strip() or "/data/
 LOCAL_HTTP_HOST = os.environ.get("LOCAL_HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0"
 LOCAL_HTTP_PORT = int(os.environ.get("LOCAL_HTTP_PORT", "8098"))
 CRON_INTERVAL_SEC = max(30, int(os.environ.get("CRON_INTERVAL_SEC", "300")))
-SETTINGS_PIN = os.environ.get("SETTINGS_PIN", "").strip()
+
+
+def _read_ha_public_url() -> str:
+    env_val = os.environ.get("HA_PUBLIC_URL", "").strip().rstrip("/")
+    if env_val:
+        return env_val
+    opts_path = Path("/data/options.json")
+    if opts_path.is_file():
+        try:
+            opts = json.loads(opts_path.read_text(encoding="utf-8"))
+            if isinstance(opts, dict) and opts.get("ha_public_url"):
+                return str(opts["ha_public_url"]).strip().rstrip("/")
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    return ""
+
+
+HA_PUBLIC_URL = _read_ha_public_url()
 
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
 TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
@@ -52,6 +70,7 @@ TEMP_OFFSET_MAX_C = 10.0
 HYSTERESIS_MIN_C = 0.1
 HYSTERESIS_MAX_C = 5.0
 
+
 def _assets_fingerprint() -> str:
     assets_dir = Path(__file__).resolve().parent / "assets"
     h = hashlib.sha256()
@@ -83,4 +102,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261222T1500Z-3a7c9e4d | smart_ic_local_bridge/src/config.py | fallback ADDON_VERSION to assets sha256 fingerprint instead of static dev
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/config.py | replace SETTINGS_PIN with HA_PUBLIC_URL option

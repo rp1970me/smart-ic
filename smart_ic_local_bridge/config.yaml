@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20261223T1210Z-8e4f1a3b | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
-version: "2.0.30"
+version: "2.0.31"
 slug: "smart_ic_local_bridge"
 description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
 arch:
@@ -17,13 +17,13 @@ panel_icon: mdi:air-conditioner
 ports:
   8098/tcp: 8098
 options:
-  settings_pin: "1234"
+  ha_public_url: "https://murkonet-gw.ddns.net"
   tz_name: "Europe/Podgorica"
   cron_interval_sec: 300
   debug: false
 schema:
-  settings_pin: str
+  ha_public_url: str?
   tz_name: str
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/config.yaml | bump add-on version to 2.0.29 (remote.* only filter, strict validation & auto remote_alias)
+# BUILD_END: bld-20261223T1210Z-8e4f1a3b | smart_ic_local_bridge/config.yaml | set default ha_public_url

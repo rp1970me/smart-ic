@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -12,7 +12,16 @@ from typing import Any
 from automation import apply_manual_command, run_cron_cycle
 from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT
 from ha_client import DeviceGateway
-from local_auth import is_request_authenticated
+from local_auth import (
+    build_app_origin,
+    build_auth_cookie_header,
+    build_ha_authorize_url,
+    create_session_token,
+    exchange_ha_auth_code,
+    is_request_authenticated,
+    render_auth_error_page,
+    verify_oauth_state,
+)
 from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs
 from report import build_markdown_report, build_report_filename
 from utils import extract_ingress_path
@@ -77,6 +86,7 @@ def dispatch_http_request(
     headers: dict[str, str] | None = None,
     body_text: str = "",
     cron_status: dict[str, Any] | None = None,
+    client_ip: str = "",
 ) -> dict[str, Any]:
     m = str(method or "GET").upper()
     clean_path = "/" + str(path or "/").strip().lstrip("/")
@@ -127,13 +137,43 @@ def dispatch_http_request(
     if clean_path == "/assets/app.js":
         return _asset_response("app.js", "application/javascript; charset=utf-8", cache_control="no-cache")
 
+    if clean_path == "/auth/callback" and m == "GET":
+        code = str(q.get("code") or "").strip()
+        state = str(q.get("state") or "").strip()
+        st_data = verify_oauth_state(state)
+        if not code or st_data is None:
+            login_url = build_ha_authorize_url(hdrs, next_url="/settings")
+            return {
+                "statusCode": 401,
+                "headers": {"Content-Type": "text/html; charset=utf-8"},
+                "body": render_auth_error_page("Некорректный или устаревший ответ авторизации Home Assistant.", login_url=login_url, base_path=base_path),
+            }
+        client_id = f"{build_app_origin(hdrs)}/"
+        if not exchange_ha_auth_code(code, client_id, ha_base_url=getattr(gateway, "base_url", "")):
+            login_url = build_ha_authorize_url(hdrs, next_url=str(st_data.get("next") or "/settings"))
+            return {
+                "statusCode": 401,
+                "headers": {"Content-Type": "text/html; charset=utf-8"},
+                "body": render_auth_error_page("Home Assistant отклонил код авторизации.", login_url=login_url, base_path=base_path),
+            }
+        next_url = str(st_data.get("next") or "/settings")
+        return {
+            "statusCode": 302,
+            "headers": {
+                "Location": f"{base_path}{next_url}",
+                "Set-Cookie": build_auth_cookie_header(create_session_token()),
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+            "body": "",
+        }
+
     if clean_path == "/settings":
         if m == "POST":
-            return handle_settings_post(store, gateway, body_text, q, hdrs)
-        return handle_settings_get(store, gateway, q, hdrs, cron_status=cron_status)
+            return handle_settings_post(store, gateway, body_text, q, hdrs, client_ip=client_ip)
+        return handle_settings_get(store, gateway, q, hdrs, cron_status=cron_status, client_ip=client_ip)
 
     if clean_path.startswith("/api/v1/"):
-        if not is_request_authenticated(hdrs):
+        if not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
             rooms = [device_row_to_ui_dict(r) for r in store.list_device_states()]
@@ -300,6 +340,7 @@ def make_http_handler(
                 headers=hdrs,
                 body_text=body_text,
                 cron_status=cron_status,
+                client_ip=str(self.client_address[0] or "") if self.client_address else "",
             )
             status = int(res.get("statusCode", 200))
             self.send_response(status)
@@ -380,4 +421,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/runner.py | pass cron_status to handle_settings_get
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/runner.py | add /auth/callback OAuth2 handler and pass client_ip for Ingress check

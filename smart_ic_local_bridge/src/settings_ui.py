@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -1320,7 +1320,6 @@ def _render_history_tab(
               </form>
               <div class="card-head" style="margin-bottom:8px;">
                 <div class="muted">Коридор: <code>[{low_thr:.1f}; {high_thr:.1f}] °C</code> · Окно графика: <code>{active_iv["plot_start"].strftime("%d.%m %H:%M")} – {active_iv["plot_end"].strftime("%d.%m %H:%M")}</code></div>
-                <a class="btn sm" data-pwa-hide="1" href="/api/v1/report?download=1&hours=24&device_id={html.escape(did, quote=True)}">Скачать отчёт</a>
               </div>
               <div class="hist-chart-wrap">
                 {svg_html}
@@ -1446,6 +1445,7 @@ def _render_settings_tab_body(
               <h3>Резервное копирование</h3>
               <div class="inline-row" style="justify-content:space-between;gap:12px;">
                 <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">Выгрузить все настройки</a>
+                <a class="btn muted-btn" href="/api/v1/report?download=1&hours=24">Скачать отчёт телеметрии (24 ч, .md)</a>
                 <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
               </div>
               <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
@@ -1597,4 +1597,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/settings_ui.py | pair cards without aliases, remove pair delete button in form, last24h interval, and cron refresh attrs
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/settings_ui.py | move telemetry report download button from History tab to Settings backup card

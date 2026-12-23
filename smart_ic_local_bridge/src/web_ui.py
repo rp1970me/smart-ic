@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -10,11 +10,9 @@ from automation import _resolve_device_ir_payload, apply_manual_command
 from config import SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway, resolve_ir_b64
 from local_auth import (
-    build_auth_cookie_header,
-    create_session_token,
+    build_ha_authorize_url,
     is_request_authenticated,
-    render_pin_login_page,
-    verify_pin,
+    render_auth_error_page,
 )
 from local_storage import (
     StateStore,
@@ -127,6 +125,7 @@ def handle_settings_get(
     query_params: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
     cron_status: dict[str, Any] | None = None,
+    client_ip: str = "",
 ) -> dict[str, Any]:
     q = query_params or {}
     hdrs = headers or {}
@@ -143,8 +142,10 @@ def handle_settings_get(
     selected_ac_alias = str(q.get("selected_ac_alias") or "").strip()
     show_help = str(q.get("help") or "").strip() == "1"
 
-    if not is_request_authenticated(hdrs):
-        return _html_response(render_pin_login_page(next_url=f"/settings?tab={tab}", base_path=base_path))
+    if not is_request_authenticated(hdrs, client_ip=client_ip):
+        qs_pairs = [(k, v) for k, v in q.items() if k]
+        next_url = "/settings" + (("?" + urllib.parse.urlencode(qs_pairs)) if qs_pairs else f"?tab={tab}")
+        return _redirect_response(build_ha_authorize_url(hdrs, next_url=next_url))
 
     cat = None
     if tab == "settings" and (pair_id or view == "ir"):
@@ -1048,6 +1049,7 @@ def handle_settings_post(
     body_text: str,
     query_params: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
+    client_ip: str = "",
 ) -> dict[str, Any]:
     q = query_params or {}
     hdrs = headers or {}
@@ -1055,19 +1057,12 @@ def handle_settings_post(
     form = _parse_form(body_text)
     action = str(form.get("action") or "").strip()
 
-    if action == "pin_login":
-        pin = form.get("pin", "")
-        raw_next = str(form.get("next") or "/settings").strip()
-        next_url = raw_next if (raw_next.startswith("/") and not raw_next.startswith("//")) else "/settings"
-        if not verify_pin(pin):
-            return _html_response(
-                render_pin_login_page(error_msg="Неверный PIN-код", next_url=next_url, base_path=base_path),
-                status_code=401,
-            )
-        return _redirect_response(f"{base_path}{next_url}", {"Set-Cookie": build_auth_cookie_header(create_session_token())})
-
-    if not is_request_authenticated(hdrs):
-        return _html_response(render_pin_login_page(base_path=base_path), status_code=401)
+    if not is_request_authenticated(hdrs, client_ip=client_ip):
+        login_url = build_ha_authorize_url(hdrs, next_url="/settings")
+        return _html_response(
+            render_auth_error_page("Требуется авторизация через Home Assistant.", login_url=login_url, base_path=base_path),
+            status_code=401,
+        )
 
     if action == "dismiss_onboarding":
         store.set_setting("onboarding_dismissed", "1")
@@ -1126,4 +1121,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261222T2045Z-8d3a1f7c | smart_ic_local_bridge/src/web_ui.py | keep preset mode on preset apply and pass last_cron_at to settings UI
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/web_ui.py | redirect unauthenticated GET to HA OAuth2 and drop pin_login

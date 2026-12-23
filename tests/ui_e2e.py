@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1545Z-9f4e2a1c | tests/ui_e2e.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ if str(SRC_DIR) not in sys.path:
 
 os.environ.setdefault("DEBUG", "false")
 os.environ.setdefault("TZ_NAME", "Europe/Podgorica")
-os.environ.setdefault("SETTINGS_PIN", "")
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
@@ -62,7 +61,7 @@ def run_e2e() -> None:
         store.upsert_device({"device_id": "dev1", "device_name": "Гостиная", "remote_alias": "rem_living", "ac_alias": "ac_living", "season_mode": "winter", "target_temp_c": 20.0, "temperature_c": 20.5, "humidity_pct": 48.0})
         store.upsert_regulation_rule(local_storage.default_ic_regulation_rule("dev1", "Гостиная"))
         cron_status: dict[str, Any] = {"last_cron_at": None, "last_cron_ok": None}
-        with patch.object(config, "SETTINGS_PIN", ""), patch.object(local_auth, "SETTINGS_PIN", ""):
+        if True:
             handler_cls = runner.make_http_handler(store, gw, cron_status)
             server = ThreadingHTTPServer(("localhost", 0), handler_cls)
             port = server.server_address[1]
@@ -71,7 +70,9 @@ def run_e2e() -> None:
                 base_url = f"http://localhost:{port}"
                 with sync_playwright() as p:
                     browser = p.chromium.launch(headless=True)
-                    page = browser.new_page()
+                    ctx = browser.new_context()
+                    ctx.add_cookies([{"name": config.SETTINGS_COOKIE_NAME, "value": local_auth.create_session_token(), "url": base_url}])
+                    page = ctx.new_page()
                     page_errors: list[str] = []
                     console_errors: list[str] = []
                     bad_responses: list[str] = []
@@ -125,4 +126,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261222T1545Z-9f4e2a1c | tests/ui_e2e.py | fix SETTINGS_PIN mock target in ui_e2e.py
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py | authenticate Playwright browser context via session cookie
