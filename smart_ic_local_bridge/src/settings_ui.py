@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -19,7 +19,7 @@ from local_storage import (
 )
 from utils import apply_ingress_prefix, normalize_hhmm, parse_hhmm_tuple, parse_utc_dt, safe_float, safe_int
 
-_VALID_TABS = ("control", "profiles", "history", "weather", "settings")
+_VALID_TABS = ("control", "profiles", "history", "rooms", "weather", "settings")
 _IR_PRESETS_DIR = Path(__file__).resolve().parent.parent / "ir_presets"
 _ONBOARDING_HTML_PATH = Path(__file__).resolve().parent / "assets" / "onboarding.html"
 
@@ -430,8 +430,7 @@ def _render_profiles_tab(
     target_t = safe_float(sel_dev.get("target_temp_c"), 24.0)
     win_start = normalize_hhmm(rule.get("window_start")) or "22:00"
     win_end = normalize_hhmm(rule.get("window_end")) or "10:00"
-    off_w = safe_float(rule.get("temp_offset_winter_c"), 0.0)
-    off_s = safe_float(rule.get("temp_offset_summer_c"), 0.0)
+    temp_off = safe_float(rule.get("temp_offset_c"), 0.0)
     hyst = max(0.1, safe_float(rule.get("hysteresis_c"), 1.0))
     overshoot_m = max(0.2, safe_float(rule.get("overshoot_margin_c"), 2.0))
     pred_on = bool(rule.get("predictive_enabled", True))
@@ -469,8 +468,7 @@ def _render_profiles_tab(
             </select>
           </label>
           <label>Целевая температура (°C): <input type="number" name="target_temp_c" min="16" max="30" step="0.5" value="{target_t}"></label>
-          <label>Калибровка Зима (°C): <input type="number" name="offset_winter" min="-10" max="10" step="0.1" value="{off_w}"></label>
-          <label>Калибровка Лето (°C): <input type="number" name="offset_summer" min="-10" max="10" step="0.1" value="{off_s}"></label>
+          <label>Калибровка датчика (°C): <input type="number" name="temp_offset_c" min="-10" max="10" step="0.1" value="{temp_off}"></label>
           <label>Гистерезис (°C): <input type="number" name="hysteresis_c" min="0.1" max="5" step="0.1" value="{hyst}"></label>
           <label class="chk"><input type="checkbox" name="auto_enabled" value="1" {'checked' if auto_on else ''}> Авторегулирование</label>
         </div>
@@ -879,6 +877,7 @@ def _render_pair_form(
     saved_remotes: list[dict[str, Any]],
     saved_acs: list[dict[str, Any]],
     *,
+    rooms: list[dict[str, Any]] | None = None,
     is_new: bool,
     selected_remote_alias: str = "",
     selected_ac_alias: str = "",
@@ -889,7 +888,8 @@ def _render_pair_form(
 ) -> str:
     remotes = cat.get("ir_remotes") or []
     sensors = cat.get("climate_sensors") or []
-    areas = cat.get("areas") or []
+    rooms_list = rooms or []
+    cur_room_alias = str(editing_dev.get("room_alias") or "").strip() if editing_dev else ""
 
     cur_did = str(editing_dev.get("device_id") or "") if editing_dev else ""
     cur_rem_alias = selected_remote_alias or (str(editing_dev.get("remote_alias") or "").strip() if editing_dev else "")
@@ -940,23 +940,36 @@ def _render_pair_form(
     remotes_map = {str(r["remote_alias"]): r for r in saved_remotes}
     acs_map = {str(a["ac_alias"]): a for a in saved_acs}
 
-    area_opts = '<option value="">Все комнаты</option>' + "".join(
-        f'<option value="{html.escape(str(a.get("name") or ""), quote=True)}">{html.escape(str(a.get("name") or ""))}</option>'
-        for a in areas
-        if a.get("name")
-    )
+    room_opts_parts = ['<option value="">— не выбрана —</option>']
+    seen_rooms: set[str] = set()
+    for rm in rooms_list:
+        r_al = str(rm.get("room_alias") or "").strip()
+        if not r_al:
+            continue
+        seen_rooms.add(r_al)
+        r_nm = str(rm.get("room_name") or r_al).strip()
+        ha_aid = str(rm.get("ha_area_id") or "").strip()
+        ha_anm = str(rm.get("ha_area_name") or "").strip()
+        sel_rm = "selected" if r_al == cur_room_alias else ""
+        room_opts_parts.append(
+            f'<option value="{html.escape(r_al, quote=True)}" data-ha-area-id="{html.escape(ha_aid, quote=True)}" data-ha-area-name="{html.escape(ha_anm, quote=True)}" {sel_rm}>{html.escape(r_nm)}</option>'
+        )
+    if cur_room_alias and cur_room_alias not in seen_rooms:
+        room_opts_parts.append(f'<option value="{html.escape(cur_room_alias, quote=True)}" selected>{html.escape(cur_room_alias)}</option>')
+    room_opts = "".join(room_opts_parts)
 
     rem_opts_parts = ['<option value="">— не выбран —</option>']
     cur_rem_multi = False
     for r in remotes:
         r_did = str(r.get("ha_device_id") or "")
         r_area = str(r.get("area_name") or "")
+        r_area_id = str(r.get("area_id") or "")
         r_label = f"{r['name']} [{r_area}]" if r_area else str(r["name"])
         sel = "selected" if r_did == cur_rem_dev else ""
         if sel and len(r.get("remote_entities") or []) > 1:
             cur_rem_multi = True
         rem_opts_parts.append(
-            f'<option value="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" {sel}>{html.escape(r_label)}</option>'
+            f'<option value="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" data-area-id="{html.escape(r_area_id, quote=True)}" {sel}>{html.escape(r_label)}</option>'
         )
     rem_opts = "".join(rem_opts_parts)
 
@@ -964,10 +977,11 @@ def _render_pair_form(
     for s in sensors:
         s_did = str(s.get("ha_device_id") or "")
         s_area = str(s.get("area_name") or "")
+        s_area_id = str(s.get("area_id") or "")
         s_label = f"{s['name']} [{s_area}]" if s_area else str(s["name"])
         sel = "selected" if (not is_rem_new and s_did == cur_sens_dev) else ""
         sens_opts_parts.append(
-            f'<option value="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {sel}>{html.escape(s_label)}</option>'
+            f'<option value="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {sel}>{html.escape(s_label)}</option>'
         )
     sens_opts = "".join(sens_opts_parts)
 
@@ -993,15 +1007,16 @@ def _render_pair_form(
     for s in sensors:
         s_did = str(s.get("ha_device_id") or "")
         s_area = str(s.get("area_name") or "")
+        s_area_id = str(s.get("area_id") or "")
         for e in s.get("temperature_entities") or []:
             seen_temp.add(e)
             temp_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if (not is_rem_new and e == cur_temp_eid) else ""}>{html.escape(e)}</option>'
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {"selected" if (not is_rem_new and e == cur_temp_eid) else ""}>{html.escape(e)}</option>'
             )
         for e in s.get("humidity_entities") or []:
             seen_hum.add(e)
             hum_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" {"selected" if (not is_rem_new and e == cur_hum_eid) else ""}>{html.escape(e)}</option>'
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {"selected" if (not is_rem_new and e == cur_hum_eid) else ""}>{html.escape(e)}</option>'
             )
     if not is_rem_new and cur_temp_eid and cur_temp_eid not in seen_temp:
         temp_ent_parts.append(f'<option value="{html.escape(cur_temp_eid, quote=True)}" selected>{html.escape(cur_temp_eid)}</option>')
@@ -1101,7 +1116,7 @@ def _render_pair_form(
           <div class="section-title">Пульт и датчики</div>
           <div class="grid2">
             <label>Комната:
-              <select id="sel-room-area" onchange="applyRoomAndDeviceFilters();">{area_opts}</select>
+              <select name="room_alias" id="sel-pair-room" onchange="applyRoomAndDeviceFilters();">{room_opts}</select>
             </label>
             <label>ИК-пульт HA:
               <select name="remote_ha_device_id" id="sel-remote-dev" onchange="onRemoteDeviceChanged();">{rem_opts}</select>
@@ -1368,6 +1383,7 @@ def _render_settings_tab_body(
     cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
     saved_remotes = store.list_remotes()
     saved_acs = store.list_air_conditioners()
+    saved_rooms = store.list_rooms()
     if view == "ir":
         target_ac_alias = ac_alias or (str(sel_dev.get("ac_alias") or sel_dev.get("ir_device_name") or "") if sel_dev else "")
         ac_obj = store.get_air_conditioner(target_ac_alias)
@@ -1387,7 +1403,7 @@ def _render_settings_tab_body(
 
     if pair_id == "__new__":
         return _render_pair_form(
-            cat, None, saved_remotes, saved_acs, is_new=True,
+            cat, None, saved_remotes, saved_acs, rooms=saved_rooms, is_new=True,
             selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
             open_remote_box=open_remote_box, open_ac_box=open_ac_box,
             validation_result=validation_result, base_path=base_path,
@@ -1398,7 +1414,7 @@ def _render_settings_tab_body(
         if not target:
             return '<div class="card"><p class="muted">Пара не найдена.</p></div>', None
         return _render_pair_form(
-            cat, target, saved_remotes, saved_acs, is_new=False,
+            cat, target, saved_remotes, saved_acs, rooms=saved_rooms, is_new=False,
             selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
             open_remote_box=open_remote_box, open_ac_box=open_ac_box,
             validation_result=validation_result, base_path=base_path,
@@ -1457,13 +1473,13 @@ def _render_settings_tab_body(
                 <div class="season-rows">
                   <div class="season-row">
                     <span class="season-lbl">Зима</span>
-                    <input type="text" name="winter_start" aria-label="Зима с" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('winter_start') or ''), quote=True)}">
-                    <input type="text" name="winter_end" aria-label="Зима по" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('winter_end') or ''), quote=True)}">
+                    <select name="winter_start" aria-label="Зима с">{_month_select_opts(s_cfg.get('winter_start'))}</select>
+                    <select name="winter_end" aria-label="Зима по">{_month_select_opts(s_cfg.get('winter_end'))}</select>
                   </div>
                   <div class="season-row">
                     <span class="season-lbl">Лето</span>
-                    <input type="text" name="summer_start" aria-label="Лето с" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('summer_start') or ''), quote=True)}">
-                    <input type="text" name="summer_end" aria-label="Лето по" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('summer_end') or ''), quote=True)}">
+                    <select name="summer_start" aria-label="Лето с">{_month_select_opts(s_cfg.get('summer_start'))}</select>
+                    <select name="summer_end" aria-label="Лето по">{_month_select_opts(s_cfg.get('summer_end'))}</select>
                   </div>
                 </div>
                 <div style="margin-top:10px;">
@@ -1701,11 +1717,236 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
     </div>
     """
 
+
+_MONTH_NAMES_RU = (
+    (1, "Январь"), (2, "Февраль"), (3, "Март"), (4, "Апрель"),
+    (5, "Май"), (6, "Июнь"), (7, "Июль"), (8, "Август"),
+    (9, "Сентябрь"), (10, "Октябрь"), (11, "Ноябрь"), (12, "Декабрь"),
+)
+
+
+def _month_select_opts(selected_month: int | None) -> str:
+    parts = ['<option value="">— не задан —</option>']
+    for m_num, m_name in _MONTH_NAMES_RU:
+        sel = "selected" if selected_month == m_num else ""
+        parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
+    return "".join(parts)
+
+
+def _render_rooms_tab(
+    store: StateStore,
+    ha_catalog: dict[str, Any] | None,
+    *,
+    selected_room_alias: str = "",
+    tz: tzinfo = timezone.utc,
+    base_path: str = "",
+) -> str:
+    rooms = store.list_rooms()
+    sensor_types = store.list_sensor_types()
+    types_by_key = {str(st.get("type_key") or ""): st for st in sensor_types}
+    cat = ha_catalog if isinstance(ha_catalog, dict) else {}
+    areas = cat.get("areas") or []
+    candidates = cat.get("room_sensor_candidates") or []
+
+    is_new = selected_room_alias == "__new__" or (not selected_room_alias and not rooms)
+    sel_room: dict[str, Any] | None = None
+    if not is_new:
+        sel_room = next((r for r in rooms if str(r.get("room_alias") or "") == selected_room_alias), None)
+        if sel_room is None and rooms:
+            sel_room = rooms[0]
+        if sel_room is None:
+            is_new = True
+
+    cur_alias = str(sel_room.get("room_alias") or "") if sel_room else ""
+    cur_name = str(sel_room.get("room_name") or "") if sel_room else ""
+    cur_ha_aid = str(sel_room.get("ha_area_id") or "") if sel_room else ""
+    cur_ha_aname = str(sel_room.get("ha_area_name") or "") if sel_room else ""
+    cur_area_m2 = "" if (not sel_room or sel_room.get("area_m2") is None) else str(sel_room.get("area_m2"))
+    cur_vol_m3 = "" if (not sel_room or sel_room.get("volume_m3") is None) else str(sel_room.get("volume_m3"))
+
+    room_sel_opts = "".join(
+        f'<option value="{html.escape(str(r["room_alias"]), quote=True)}" {"selected" if str(r["room_alias"]) == cur_alias else ""}>'
+        f'{html.escape(str(r.get("room_name") or r["room_alias"]))} ({html.escape(str(r["room_alias"]))})</option>'
+        for r in rooms
+    )
+    if not room_sel_opts:
+        room_sel_opts = '<option value="__new__">Новая комната</option>'
+
+    today_str = datetime.now(timezone.utc).astimezone(tz).strftime("%Y-%m-%d")
+    bp = html.escape(base_path.rstrip("/"), quote=True)
+
+    area_opts_parts = ['<option value="">— не привязана —</option>']
+    seen_area_ids: set[str] = set()
+    for a in areas:
+        aid = str(a.get("area_id") or "").strip()
+        anm = str(a.get("name") or aid).strip()
+        if not aid:
+            continue
+        seen_area_ids.add(aid)
+        area_opts_parts.append(
+            f'<option value="{html.escape(aid, quote=True)}" data-name="{html.escape(anm, quote=True)}" {"selected" if aid == cur_ha_aid else ""}>{html.escape(anm)}</option>'
+        )
+    if cur_ha_aid and cur_ha_aid not in seen_area_ids:
+        area_opts_parts.append(
+            f'<option value="{html.escape(cur_ha_aid, quote=True)}" data-name="{html.escape(cur_ha_aname, quote=True)}" selected>{html.escape(cur_ha_aname or cur_ha_aid)}</option>'
+        )
+
+    del_room_btn = (
+        '<button type="button" class="btn danger" onclick="openConfirmModal(\'Удалить комнату и все её независимые датчики? Привязанные пары останутся в системе.\', function(){document.getElementById(\'room-delete-form\').submit();}, \'Удалить\');">Удалить комнату</button>'
+        if (not is_new and cur_alias)
+        else ""
+    )
+
+    sensors_card_html = ""
+    if not is_new and cur_alias:
+        r_sensors = store.list_room_sensors(cur_alias)
+        rows_html = []
+        for s in r_sensors:
+            sid = str(s.get("sensor_id") or "")
+            sid_q = html.escape(sid, quote=True)
+            stype = str(s.get("sensor_type") or "")
+            t_obj = types_by_key.get(stype) or {}
+            t_lbl = str(t_obj.get("label") or stype)
+            t_unit = str(t_obj.get("unit") or "")
+            type_disp = f"{t_lbl} ({t_unit})" if t_unit else t_lbl
+            eid = str(s.get("entity_id") or "")
+            ha_nm = str(s.get("ha_name") or eid)
+            en = bool(s.get("enabled", True))
+            en_badge = '<span class="badge on">Вкл</span>' if en else '<span class="badge off">Выкл</span>'
+            tog_lbl = "Выключить" if en else "Включить"
+            tog_val = "0" if en else "1"
+            rows_html.append(
+                f'<tr>'
+                f'<td>{html.escape(type_disp)}</td>'
+                f'<td><div>{html.escape(ha_nm)}</div><div class="muted"><code>{html.escape(eid)}</code></div></td>'
+                f'<td>{en_badge}</td>'
+                f'<td class="inline-row" style="gap:6px;">'
+                f'<form method="post" action="/settings?tab=rooms&room_alias={html.escape(cur_alias, quote=True)}" style="margin:0;">'
+                f'<input type="hidden" name="action" value="toggle_room_sensor">'
+                f'<input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">'
+                f'<input type="hidden" name="sensor_id" value="{sid_q}">'
+                f'<input type="hidden" name="enabled" value="{tog_val}">'
+                f'<button type="submit" class="btn sm">{tog_lbl}</button>'
+                f'</form>'
+                f'<form method="post" action="/settings?tab=rooms&room_alias={html.escape(cur_alias, quote=True)}" style="margin:0;" id="del-rs-{sid_q}">'
+                f'<input type="hidden" name="action" value="delete_room_sensor">'
+                f'<input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">'
+                f'<input type="hidden" name="sensor_id" value="{sid_q}">'
+                f'<button type="button" class="btn sm danger" onclick="openConfirmModal(&#39;Удалить датчик из комнаты?&#39;, function(){{document.getElementById(&#39;del-rs-{sid_q}&#39;).submit();}}, &#39;Удалить&#39;);">Удалить</button>'
+                f'</form>'
+                f'</td>'
+                f'</tr>'
+            )
+
+        table_html = (
+            '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">'
+            '<thead><tr><th style="text-align:left;padding:6px 8px;">Тип</th>'
+            '<th style="text-align:left;padding:6px 8px;">Сущность HA и описание</th>'
+            '<th style="text-align:left;padding:6px 8px;">Статус</th>'
+            '<th style="text-align:left;padding:6px 8px;">Действия</th></tr></thead>'
+            f'<tbody>{"".join(rows_html)}</tbody></table></div>'
+            if rows_html
+            else '<p class="muted">Независимые датчики для этой комнаты ещё не добавлены.</p>'
+        )
+
+        type_opts = "".join(
+            f'<option value="{html.escape(str(st["type_key"]), quote=True)}" data-dclasses="{html.escape(",".join(st.get("ha_device_classes") or []), quote=True)}">'
+            f'{html.escape(str(st.get("label") or st["type_key"]))} ({html.escape(str(st.get("unit") or ""))})</option>'
+            for st in sensor_types
+        )
+        cand_opts_parts = ['<option value="">— выберите сущность HA —</option>']
+        for c in candidates:
+            c_eid = str(c.get("entity_id") or "")
+            c_nm = str(c.get("name") or c_eid)
+            c_dc = str(c.get("device_class") or "")
+            c_unit = str(c.get("unit") or "")
+            c_dev = str(c.get("ha_device_id") or "")
+            c_area = str(c.get("area_name") or "")
+            lbl = f"{c_nm} [{c_area}] ({c_eid})" if c_area else f"{c_nm} ({c_eid})"
+            cand_opts_parts.append(
+                f'<option value="{html.escape(c_eid, quote=True)}" data-dclass="{html.escape(c_dc, quote=True)}" '
+                f'data-unit="{html.escape(c_unit, quote=True)}" data-name="{html.escape(c_nm, quote=True)}" '
+                f'data-dev="{html.escape(c_dev, quote=True)}">{html.escape(lbl)}</option>'
+            )
+
+        sensors_card_html = f"""
+        <div class="card">
+          <h3>Датчики комнаты</h3>
+          {table_html}
+          <div class="section-box" style="margin-top:12px;">
+            <div class="section-title">Добавить независимый датчик</div>
+            <form method="post" action="/settings?tab=rooms&room_alias={html.escape(cur_alias, quote=True)}" class="inline-row" style="gap:8px;flex-wrap:wrap;" onsubmit="return onAddRoomSensorSubmit(this);">
+              <input type="hidden" name="action" value="add_room_sensor">
+              <input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">
+              <input type="hidden" name="ha_name" id="inp-rs-ha-name" value="">
+              <input type="hidden" name="ha_device_id" id="inp-rs-ha-dev" value="">
+              <select name="sensor_type" id="sel-room-sensor-type" onchange="filterRoomSensorEntities();" style="width:auto;min-width:170px;">{type_opts}</select>
+              <select name="entity_id" id="sel-room-sensor-entity" style="flex:1;min-width:240px;">{"".join(cand_opts_parts)}</select>
+              <button type="submit" class="btn primary">+ Добавить датчик</button>
+            </form>
+          </div>
+        </div>
+        """
+
+    return f"""
+    <div class="card">
+      <div class="card-head" style="gap:10px;flex-wrap:wrap;">
+        <div class="inline-row" style="gap:8px;">
+          <span class="inline-lbl">Комната:</span>
+          <select id="sel-room-view" onchange="onRoomViewChange(this, '{bp}');" style="width:auto;min-width:200px;">{room_sel_opts}</select>
+          <a class="btn primary" href="/settings?tab=rooms&room_alias=__new__">+ Добавить комнату</a>
+        </div>
+        <div class="inline-row" style="gap:8px;">
+          <input type="date" id="rooms-report-date" value="{html.escape(today_str, quote=True)}" aria-label="Дата выгрузки" style="width:auto;">
+          <a class="btn muted-btn" id="btn-rooms-report" href="/api/v1/rooms/report?download=1&date={html.escape(today_str, quote=True)}" onclick="onRoomsReportClick(this, '{bp}');">Скачать отчёт по комнатам (.md)</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>{"Новая комната" if is_new else f"Описание комнаты: {html.escape(cur_name or cur_alias)}"}</h3>
+      <form method="post" action="/settings?tab=rooms" id="room-form" onsubmit="return onRoomFormSubmit();">
+        <input type="hidden" name="action" value="save_room">
+        <input type="hidden" name="orig_room_alias" value="{html.escape(cur_alias, quote=True)}">
+        <input type="hidden" name="ha_area_name" id="inp-room-ha-area-name" value="{html.escape(cur_ha_aname, quote=True)}">
+        <div class="grid2">
+          <label>Название комнаты:
+            <input type="text" name="room_name" value="{html.escape(cur_name, quote=True)}" placeholder="Например: Спальня" required>
+          </label>
+          <label>Алиас (идентификатор):
+            <input type="text" name="room_alias" value="{html.escape(cur_alias, quote=True)}" placeholder="bedroom">
+          </label>
+          <label>Область в Home Assistant (опционально):
+            <select name="ha_area_id" id="sel-room-ha-area">{"".join(area_opts_parts)}</select>
+          </label>
+          <div class="grid2" style="gap:8px;">
+            <label>Площадь (м²):
+              <input type="number" name="area_m2" step="0.1" min="0" value="{html.escape(cur_area_m2, quote=True)}" placeholder="—">
+            </label>
+            <label>Объём (м³):
+              <input type="number" name="volume_m3" step="0.1" min="0" value="{html.escape(cur_vol_m3, quote=True)}" placeholder="—">
+            </label>
+          </div>
+        </div>
+        <div class="inline-row" style="margin-top:12px;gap:10px;">
+          <button type="submit" class="btn primary">Сохранить комнату</button>
+          {del_room_btn}
+        </div>
+      </form>
+      <form method="post" action="/settings?tab=rooms" id="room-delete-form" style="display:none;">
+        <input type="hidden" name="action" value="delete_room">
+        <input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">
+      </form>
+    </div>
+    {sensors_card_html}
+    """
+
 def render_settings_page(
     store: StateStore,
     *,
     tab: str = "control",
     selected_device_id: str = "",
+    room_alias: str = "",
     pair_id: str = "",
     view: str = "",
     interval: str = "",
@@ -1735,6 +1976,7 @@ def render_settings_page(
     nav_items = [
         ("control", "Управление", False),
         ("history", "История", False),
+        ("rooms", "Комнаты", True),
         ("weather", "Погода", True),
         ("profiles", "Профили", True),
         ("settings", "Настройки", True),
@@ -1763,6 +2005,8 @@ def render_settings_page(
         body_html = _render_profiles_tab(store, devices, profiles, sel_dev, tz)
     elif active_tab == "history":
         body_html = _render_history_tab(store, devices, sel_dev, interval, tz)
+    elif active_tab == "rooms":
+        body_html = _render_rooms_tab(store, ha_catalog, selected_room_alias=room_alias, tz=tz, base_path=base_path)
     elif active_tab == "weather":
         body_html = _render_weather_tab(store, ha_catalog, base_path=base_path)
     else:
@@ -1839,4 +2083,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/settings_ui.py | add Season section in Settings and calendar season badge in Control
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/settings_ui.py | add Rooms tab, month season selectors, single temp_offset_c, pair room selector

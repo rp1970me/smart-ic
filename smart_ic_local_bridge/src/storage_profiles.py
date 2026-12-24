@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_profiles.py
 import json
 import uuid
 from typing import Any
@@ -194,6 +194,8 @@ class _ProfilesRulesMixin:
             devices = [dict(r) for r in self._conn.execute("SELECT * FROM ic_devices ORDER BY device_id").fetchall()]
             room_profiles = [dict(r) for r in self._conn.execute("SELECT * FROM ic_room_profiles ORDER BY profile_name, profile_id").fetchall()]
             regulation_rules = [dict(r) for r in self._conn.execute("SELECT * FROM ic_regulation_rules ORDER BY device_id").fetchall()]
+            rooms = [dict(r) for r in self._conn.execute("SELECT * FROM ic_rooms ORDER BY room_alias").fetchall()]
+            room_sensors = [dict(r) for r in self._conn.execute("SELECT * FROM ic_room_sensors ORDER BY room_alias, sensor_id").fetchall()]
         return json.dumps(
             {
                 "schema": "smart-ic-settings-v1",
@@ -204,6 +206,8 @@ class _ProfilesRulesMixin:
                 "devices": devices,
                 "room_profiles": room_profiles,
                 "regulation_rules": regulation_rules,
+                "rooms": rooms,
+                "room_sensors": room_sensors,
             },
             ensure_ascii=False,
             indent=2,
@@ -226,6 +230,8 @@ class _ProfilesRulesMixin:
         devices = [d for d in (parsed.get("devices") or []) if isinstance(d, dict) and str(d.get("device_id") or "").strip()]
         profiles = [p for p in (parsed.get("room_profiles") or []) if isinstance(p, dict) and str(p.get("profile_id") or "").strip()]
         rules = [r for r in (parsed.get("regulation_rules") or []) if isinstance(r, dict) and str(r.get("device_id") or "").strip()]
+        rooms = [r for r in (parsed.get("rooms") or []) if isinstance(r, dict) and str(r.get("room_alias") or "").strip()]
+        room_sensors = [s for s in (parsed.get("room_sensors") or []) if isinstance(s, dict) and str(s.get("sensor_id") or "").strip()]
 
         now_iso = _utc_iso()
         with self._lock, self._conn:
@@ -233,6 +239,8 @@ class _ProfilesRulesMixin:
             self._conn.execute("DELETE FROM ic_devices")
             self._conn.execute("DELETE FROM ic_air_conditioners")
             self._conn.execute("DELETE FROM ic_remotes")
+            self._conn.execute("DELETE FROM ic_room_sensors")
+            self._conn.execute("DELETE FROM ic_rooms")
             self._conn.execute("DELETE FROM ic_room_profiles")
 
             for k, v in local_settings.items():
@@ -266,6 +274,8 @@ class _ProfilesRulesMixin:
             _bulk_restore("ic_devices", devices)
             _bulk_restore("ic_room_profiles", profiles)
             _bulk_restore("ic_regulation_rules", rules)
+            _bulk_restore("ic_rooms", rooms)
+            _bulk_restore("ic_room_sensors", room_sensors)
 
             valid_dids = [str(d.get("device_id") or "").strip() for d in devices if str(d.get("device_id") or "").strip()]
             if valid_dids:
@@ -275,6 +285,12 @@ class _ProfilesRulesMixin:
             else:
                 self._conn.execute("DELETE FROM ic_telemetry_points")
                 self._conn.execute("DELETE FROM ic_control_state")
+            valid_rooms = [str(r.get("room_alias") or "").strip() for r in rooms if str(r.get("room_alias") or "").strip()]
+            if valid_rooms:
+                phr = ",".join("?" for _ in valid_rooms)
+                self._conn.execute(f"DELETE FROM ic_room_sensor_telemetry WHERE room_alias NOT IN ({phr})", tuple(valid_rooms))
+            else:
+                self._conn.execute("DELETE FROM ic_room_sensor_telemetry")
 
         return {
             "remotes": len(remotes),
@@ -282,6 +298,8 @@ class _ProfilesRulesMixin:
             "devices": len(devices),
             "profiles": len(profiles),
             "rules": len(rules),
+            "rooms": len(rooms),
+            "room_sensors": len(room_sensors),
         }
 
     def delete_room_profile_with_report(self, profile_id: str) -> tuple[bool, list[str]]:
@@ -375,8 +393,8 @@ class _ProfilesRulesMixin:
                     safe_float(merged["hysteresis_c"], 1.0),
                     safe_float(merged["overshoot_margin_c"], 2.0),
                     parse_temp_offset(merged["temp_offset_c"], 0.0),
-                    parse_temp_offset(merged["temp_offset_winter_c"], 0.0),
-                    parse_temp_offset(merged["temp_offset_summer_c"], 0.0),
+                    parse_temp_offset(merged.get("temp_offset_winter_c", 0.0), 0.0),
+                    parse_temp_offset(merged.get("temp_offset_summer_c", 0.0), 0.0),
                     normalize_hhmm(merged["window_start"]) or "22:00",
                     normalize_hhmm(merged["window_end"]) or "10:00",
                     max(1, safe_int(merged["min_hold_minutes"], 15)),
@@ -463,4 +481,4 @@ class _ProfilesRulesMixin:
                 ),
             )
             self._conn.commit()
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | smart_ic_local_bridge/src/storage_profiles.py | enforce unique profile names and report detached rooms on delete
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_profiles.py | include rooms and room_sensors in backup/restore

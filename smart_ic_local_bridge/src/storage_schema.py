@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _parse_json_dict, _utc_iso, _utc_now
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -29,6 +29,7 @@ class _SchemaMixin:
                 device_name TEXT NOT NULL,
                 remote_alias TEXT NOT NULL DEFAULT '',
                 ac_alias TEXT NOT NULL DEFAULT '',
+                room_alias TEXT NOT NULL DEFAULT '',
                 assumed_is_on INTEGER NOT NULL DEFAULT 0,
                 season_mode TEXT NOT NULL DEFAULT 'winter',
                 target_temp_c REAL NOT NULL DEFAULT 24.0,
@@ -150,9 +151,69 @@ class _SchemaMixin:
                 updated_at TEXT NOT NULL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_sensor_types (
+                type_key TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                unit TEXT NOT NULL DEFAULT '',
+                value_kind TEXT NOT NULL DEFAULT 'float',
+                ha_device_classes_json TEXT NOT NULL DEFAULT '[]',
+                sort_order INTEGER NOT NULL DEFAULT 100
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_rooms (
+                room_alias TEXT PRIMARY KEY,
+                room_name TEXT NOT NULL,
+                ha_area_id TEXT NOT NULL DEFAULT '',
+                ha_area_name TEXT NOT NULL DEFAULT '',
+                area_m2 REAL,
+                volume_m3 REAL,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_room_sensors (
+                sensor_id TEXT PRIMARY KEY,
+                room_alias TEXT NOT NULL,
+                sensor_type TEXT NOT NULL,
+                ha_device_id TEXT NOT NULL DEFAULT '',
+                entity_id TEXT NOT NULL,
+                ha_name TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_ic_room_sensors_room
+                ON ic_room_sensors(room_alias)
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_room_sensor_telemetry (
+                sensor_id TEXT NOT NULL,
+                room_alias TEXT NOT NULL,
+                sensor_type TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                value_num REAL,
+                value_text TEXT,
+                status TEXT NOT NULL DEFAULT 'ok',
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (sensor_id, ts)
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_room_ts
+                ON ic_room_sensor_telemetry(room_alias, ts)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_expires
+                ON ic_room_sensor_telemetry(expires_at)
+            """,
         ]
         for stmt in ddl_statements:
             self._conn.execute(stmt)
+        self._seed_sensor_types_locked()
 
     def _backup_before_migration_locked(self, from_version: int) -> Path | None:
         if self.db_path == ":memory:":
@@ -252,6 +313,85 @@ class _SchemaMixin:
         self._conn.execute("DROP TABLE ic_devices")
         self._conn.execute("ALTER TABLE ic_devices_v2 RENAME TO ic_devices")
 
+
+    def _seed_sensor_types_locked(self) -> None:
+        base_types = [
+            ("temperature", "Температура", "°C", "float", '["temperature"]', 10),
+            ("humidity", "Влажность", "%", "float", '["humidity"]', 20),
+            ("co2", "CO₂", "ppm", "float", '["carbon_dioxide"]', 30),
+        ]
+        for type_key, label, unit, value_kind, dc_json, sort_order in base_types:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO ic_sensor_types (
+                    type_key, label, unit, value_kind, ha_device_classes_json, sort_order
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (type_key, label, unit, value_kind, dc_json, sort_order),
+            )
+
+    def _migrate_v2_to_v3_locked(self) -> None:
+        cols = {
+            str(r[1])
+            for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()
+        }
+        if "room_alias" not in cols:
+            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN room_alias TEXT NOT NULL DEFAULT ''")
+        for ddl in (
+            """
+            CREATE TABLE IF NOT EXISTS ic_sensor_types (
+                type_key TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                unit TEXT NOT NULL DEFAULT '',
+                value_kind TEXT NOT NULL DEFAULT 'float',
+                ha_device_classes_json TEXT NOT NULL DEFAULT '[]',
+                sort_order INTEGER NOT NULL DEFAULT 100
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_rooms (
+                room_alias TEXT PRIMARY KEY,
+                room_name TEXT NOT NULL,
+                ha_area_id TEXT NOT NULL DEFAULT '',
+                ha_area_name TEXT NOT NULL DEFAULT '',
+                area_m2 REAL,
+                volume_m3 REAL,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_room_sensors (
+                sensor_id TEXT PRIMARY KEY,
+                room_alias TEXT NOT NULL,
+                sensor_type TEXT NOT NULL,
+                ha_device_id TEXT NOT NULL DEFAULT '',
+                entity_id TEXT NOT NULL,
+                ha_name TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensors_room ON ic_room_sensors(room_alias)",
+            """
+            CREATE TABLE IF NOT EXISTS ic_room_sensor_telemetry (
+                sensor_id TEXT NOT NULL,
+                room_alias TEXT NOT NULL,
+                sensor_type TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                value_num REAL,
+                value_text TEXT,
+                status TEXT NOT NULL DEFAULT 'ok',
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (sensor_id, ts)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_room_ts ON ic_room_sensor_telemetry(room_alias, ts)",
+            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_expires ON ic_room_sensor_telemetry(expires_at)",
+        ):
+            self._conn.execute(ddl)
+        self._seed_sensor_types_locked()
+
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -291,6 +431,7 @@ class _SchemaMixin:
             migrations = {
                 1: self._migrate_v0_to_v1_locked,
                 2: self._migrate_v1_to_v2_locked,
+                3: self._migrate_v2_to_v3_locked,
             }
             for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
                 fn = migrations.get(target_ver)
@@ -380,4 +521,4 @@ class _SchemaMixin:
                 )
                 if not str(d.get("remote_alias") or "").strip():
                     self._conn.execute("UPDATE ic_devices SET remote_alias=? WHERE device_id=?", (rem_alias, did))
-# BUILD_END: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_schema.py | extract SQLite schema initialization and v0->v1->v2 migrations from local_storage
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_schema.py | schema v3 with ic_rooms, ic_sensor_types, ic_room_sensors, ic_room_sensor_telemetry, ic_devices.room_alias

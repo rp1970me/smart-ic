@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -240,18 +240,29 @@ function onRemoteEntityChanged() {
   }
 }
 function applyRoomAndDeviceFilters() {
-  const areaSel = document.getElementById('sel-room-area');
-  const areaName = areaSel ? areaSel.value : '';
+  const roomSel = document.getElementById('sel-pair-room');
+  const roomOpt = roomSel && roomSel.selectedIndex >= 0 ? roomSel.options[roomSel.selectedIndex] : null;
+  const areaId = roomOpt && roomOpt.value ? (roomOpt.getAttribute('data-ha-area-id') || '') : '';
+  const areaName = roomOpt && roomOpt.value ? (roomOpt.getAttribute('data-ha-area-name') || '') : '';
+  const hasArea = Boolean(areaId || areaName);
   const remDev = (document.getElementById('sel-remote-dev') || {}).value || '';
   const sensDev = (document.getElementById('sel-sensor-dev') || {}).value || '';
+
+  function _matchArea(opt) {
+    if (!hasArea) return true;
+    const oAid = opt.getAttribute('data-area-id') || '';
+    const oAn = opt.getAttribute('data-area') || '';
+    if (areaId && oAid) return oAid === areaId;
+    if (areaName && oAn) return oAn === areaName;
+    return false;
+  }
 
   for (const id of ['sel-remote-dev', 'sel-sensor-dev']) {
     const sel = document.getElementById(id);
     if (!sel) continue;
     for (const opt of sel.options) {
       if (!opt.value) { opt.hidden = false; continue; }
-      const a = opt.getAttribute('data-area') || '';
-      opt.hidden = Boolean(areaName && a !== areaName);
+      opt.hidden = !_matchArea(opt);
     }
   }
 
@@ -261,15 +272,41 @@ function applyRoomAndDeviceFilters() {
     if (!sel) continue;
     for (const opt of sel.options) {
       if (!opt.value) { opt.hidden = false; continue; }
-      const oArea = opt.getAttribute('data-area') || '';
       const oDev = opt.getAttribute('data-dev') || '';
-      const areaOk = !areaName || oArea === areaName;
+      const areaOk = _matchArea(opt);
       const devOk = !activeDev || oDev === activeDev;
       opt.hidden = !(areaOk && devOk);
       if (opt.hidden && opt.selected) sel.value = '';
     }
   }
 }
+function filterRoomSensorEntities() {
+  const typeSel = document.getElementById('sel-room-sensor-type');
+  const entSel = document.getElementById('sel-room-sensor-entity');
+  if (!typeSel || !entSel) return;
+  const tOpt = typeSel.selectedIndex >= 0 ? typeSel.options[typeSel.selectedIndex] : null;
+  const allowed = tOpt ? (tOpt.getAttribute('data-dclasses') || '').split(',').filter(Boolean) : [];
+  for (const opt of entSel.options) {
+    if (!opt.value) { opt.hidden = false; continue; }
+    const dc = opt.getAttribute('data-dclass') || '';
+    const ok = allowed.length === 0 || allowed.includes(dc);
+    opt.hidden = !ok;
+    if (!ok && opt.selected) entSel.value = '';
+  }
+}
+function onAddRoomSensorSubmit(form) {
+  const entSel = document.getElementById('sel-room-sensor-entity');
+  if (!entSel || !entSel.value) { alert('Выберите сущность HA.'); return false; }
+  const opt = entSel.options[entSel.selectedIndex];
+  const nmInp = document.getElementById('inp-rs-ha-name');
+  const dvInp = document.getElementById('inp-rs-ha-dev');
+  if (nmInp) nmInp.value = opt.getAttribute('data-name') || opt.value;
+  if (dvInp) dvInp.value = opt.getAttribute('data-dev') || '';
+  return true;
+}
+document.addEventListener('DOMContentLoaded', function() {
+  filterRoomSensorEntities();
+});
 async function submitProfileRestore(form) {
   const inp = document.getElementById('profile-restore-input');
   if (!inp || !inp.files || inp.files.length === 0) { alert('Выберите файл бэкапа или ydb_ic_room_profiles_*.txt'); return false; }
@@ -687,3 +724,25 @@ function onWeatherSourceChange(sel) {
 }
 
 // BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.js | add onWeatherSafetyChange toggle for Weather Safety fieldset
+
+function onRoomViewChange(sel, basePath) {
+  if (sel && sel.value) {
+    const bp = (basePath || '').replace(/[/]+$/, '');
+    window.location.href = bp + '/settings?tab=rooms&room_alias=' + encodeURIComponent(sel.value);
+  }
+}
+function onRoomsReportClick(link, basePath) {
+  const inp = document.getElementById('rooms-report-date');
+  const d = inp ? (inp.value || '') : '';
+  const bp = (basePath || '').replace(/[/]+$/, '');
+  if (link) link.href = bp + '/api/v1/rooms/report?download=1&date=' + encodeURIComponent(d);
+}
+function onRoomFormSubmit() {
+  const sel = document.getElementById('sel-room-ha-area');
+  const inp = document.getElementById('inp-room-ha-area-name');
+  if (sel && inp) {
+    const opt = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    inp.value = (opt && opt.value) ? (opt.getAttribute('data-name') || '') : '';
+  }
+  return true;
+// BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/assets/app.js | room-based pair device filtering and room sensor selector helpers

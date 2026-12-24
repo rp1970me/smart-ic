@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -25,6 +25,7 @@ from storage_helpers import (
     resolve_seasonal_temp_offset,
 )
 from storage_profiles import _ProfilesRulesMixin
+from storage_rooms import _RoomsMixin
 from storage_schema import SCHEMA_BACKUP_KEEP, SCHEMA_VERSION, _SchemaMixin
 from storage_telemetry import _TelemetryMixin
 
@@ -120,7 +121,7 @@ def read_raw_log_text() -> str:
             return ""
 
 
-class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMixin):
+class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _RoomsMixin, _TelemetryMixin):
     @staticmethod
     def _append_log(event: str, data: dict[str, Any] | None = None, level: str = "info") -> None:
         append_log(event, data, level=level)
@@ -268,52 +269,55 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             self.set_weather_safety_blocked(False)
         return self.get_weather_config()
 
-    def get_season_config(self) -> dict[str, str]:
+    def get_season_config(self) -> dict[str, int | None]:
         return {
-            "winter_start": _norm_mmdd(self.get_setting("season_winter_start", "")),
-            "winter_end": _norm_mmdd(self.get_setting("season_winter_end", "")),
-            "summer_start": _norm_mmdd(self.get_setting("season_summer_start", "")),
-            "summer_end": _norm_mmdd(self.get_setting("season_summer_end", "")),
+            "winter_start": _norm_month(self.get_setting("season_winter_start", "")),
+            "winter_end": _norm_month(self.get_setting("season_winter_end", "")),
+            "summer_start": _norm_month(self.get_setting("season_summer_start", "")),
+            "summer_end": _norm_month(self.get_setting("season_summer_end", "")),
         }
 
-    def set_season_config(self, cfg: dict[str, Any]) -> dict[str, str]:
-        self.set_setting("season_winter_start", _norm_mmdd(cfg.get("winter_start")))
-        self.set_setting("season_winter_end", _norm_mmdd(cfg.get("winter_end")))
-        self.set_setting("season_summer_start", _norm_mmdd(cfg.get("summer_start")))
-        self.set_setting("season_summer_end", _norm_mmdd(cfg.get("summer_end")))
+    def set_season_config(self, cfg: dict[str, Any]) -> dict[str, int | None]:
+        for k, s_key in (
+            ("winter_start", "season_winter_start"),
+            ("winter_end", "season_winter_end"),
+            ("summer_start", "season_summer_start"),
+            ("summer_end", "season_summer_end"),
+        ):
+            m = _norm_month(cfg.get(k))
+            self.set_setting(s_key, str(m) if m is not None else "")
         return self.get_season_config()
 
-def _norm_mmdd(raw: Any) -> str:
-    import re as _re
-    s = str(raw or "").strip()
-    m = _re.match(r"^(\d{1,2})[-./](\d{1,2})$", s)
-    if not m:
-        return ""
-    mm, dd = int(m.group(1)), int(m.group(2))
-    if not (1 <= mm <= 12 and 1 <= dd <= 31):
-        return ""
-    return f"{mm:02d}-{dd:02d}"
+
+def _norm_month(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip()
+    if not s or not s.isdigit():
+        return None
+    m = int(s)
+    return m if 1 <= m <= 12 else None
 
 
-def _mmdd_in_range(cur: str, start: str, end: str) -> bool:
-    if not (cur and start and end):
+def _month_in_range(cur_m: int, start_m: int | None, end_m: int | None) -> bool:
+    if start_m is None or end_m is None:
         return False
-    if start <= end:
-        return start <= cur <= end
-    return cur >= start or cur <= end
+    if start_m <= end_m:
+        return start_m <= cur_m <= end_m
+    return cur_m >= start_m or cur_m <= end_m
 
 
-def resolve_calendar_season(now_local: Any, season_cfg: dict[str, str]) -> str | None:
-    cur = now_local.strftime("%m-%d")
-    ws = str(season_cfg.get("winter_start") or "").strip()
-    we = str(season_cfg.get("winter_end") or "").strip()
-    ss = str(season_cfg.get("summer_start") or "").strip()
-    se = str(season_cfg.get("summer_end") or "").strip()
-    if ws and we and _mmdd_in_range(cur, ws, we):
+def resolve_calendar_season(now_local: Any, season_cfg: dict[str, Any]) -> str | None:
+    cur_m = int(now_local.month)
+    ws = _norm_month(season_cfg.get("winter_start"))
+    we = _norm_month(season_cfg.get("winter_end"))
+    ss = _norm_month(season_cfg.get("summer_start"))
+    se = _norm_month(season_cfg.get("summer_end"))
+    if _month_in_range(cur_m, ws, we):
         return "winter"
-    if ss and se and _mmdd_in_range(cur, ss, se):
+    if _month_in_range(cur_m, ss, se):
         return "summer"
     return None
 
 
-# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/local_storage.py | add season date ranges config and resolve_calendar_season
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/local_storage.py | wire _RoomsMixin and month-based season config

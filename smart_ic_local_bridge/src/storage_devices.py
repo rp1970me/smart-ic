@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_devices.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_devices.py
 import json
 import math
 from typing import Any
@@ -299,6 +299,7 @@ class _DevicesMixin:
                 else (data["ir_device_name"] if "ir_device_name" in data else (existing.get("ac_alias") or existing.get("ir_device_name") or ""))
             ).strip()
             rem_alias_val = str(data.get("remote_alias", existing.get("remote_alias", "")) or "").strip()
+            room_alias_val = str(data.get("room_alias", existing.get("room_alias", "")) or "").strip()
             has_legacy_rem_fields = any(
                 k in data
                 for k in (
@@ -319,6 +320,7 @@ class _DevicesMixin:
                 dev_name,
                 rem_alias_val,
                 ac_alias_val,
+                room_alias_val,
                 1 if bool(data.get("assumed_is_on", existing.get("assumed_is_on", False))) else 0,
                 season,
                 normalize_target_temp(data.get("target_temp_c", existing.get("target_temp_c")), DEFAULT_TARGET_TEMP_C),
@@ -331,14 +333,15 @@ class _DevicesMixin:
             self._conn.execute(
                 """
                 INSERT INTO ic_devices (
-                    device_id, device_name, remote_alias, ac_alias,
+                    device_id, device_name, remote_alias, ac_alias, room_alias,
                     assumed_is_on, season_mode, target_temp_c, vacation_mode,
                     temperature_c, humidity_pct, last_command_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name=excluded.device_name,
                     remote_alias=excluded.remote_alias,
                     ac_alias=excluded.ac_alias,
+                    room_alias=excluded.room_alias,
                     assumed_is_on=excluded.assumed_is_on,
                     season_mode=excluded.season_mode,
                     target_temp_c=excluded.target_temp_c,
@@ -522,4 +525,4 @@ class _DevicesMixin:
         if not str(tgt.get("ac_alias") or "").strip():
             self.upsert_device({"device_id": str(tgt["device_id"]), "ac_alias": tgt_ac})
         return True
-# BUILD_END: bld-20261222T1040Z-8c3f1a7d | smart_ic_local_bridge/src/storage_devices.py | extract remotes, air conditioners, pairs, and IR cloning repository from local_storage
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_devices.py | persist optional room_alias on ic_devices

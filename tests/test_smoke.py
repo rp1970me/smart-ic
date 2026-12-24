@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -817,11 +817,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         try:
             self.assertEqual(migrated.get_schema_version(), SCHEMA_VERSION)
             # Backup file must exist
-            baks = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v2_from_v0_*.db"))
+            baks = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v*_from_v0_*.db"))
             self.assertEqual(len(baks), 1)
             # Legacy columns dropped in v2 & split objects populated
             cols = {str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
-            for c in ("device_id", "device_name", "remote_alias", "ac_alias", "assumed_is_on", "season_mode", "target_temp_c"):
+            for c in ("device_id", "device_name", "remote_alias", "ac_alias", "room_alias", "assumed_is_on", "season_mode", "target_temp_c"):
                 self.assertIn(c, cols)
             for leg in ("ir_vendor", "ir_cmd_modes_json", "entity_mapping_json", "ir_pronto_winter", "cloud_ir_hub_id"):
                 self.assertNotIn(leg, cols)
@@ -838,7 +838,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         reopened = StateStore(str(legacy_db))
         try:
             self.assertEqual(reopened.get_schema_version(), SCHEMA_VERSION)
-            baks2 = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v2_from_v0_*.db"))
+            baks2 = list((legacy_db.parent / "backups").glob("legacy_v0_pre_v*_from_v0_*.db"))
             self.assertEqual(len(baks2), 1)
         finally:
             reopened.close()
@@ -889,7 +889,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         import sqlite3
         from local_storage import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertEqual(SCHEMA_VERSION, 3)
         v1_db = Path(self.tmp.name) / "v1_db.db"
         conn = sqlite3.connect(str(v1_db))
         conn.executescript(
@@ -969,8 +969,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         migrated = StateStore(str(v1_db))
         try:
-            self.assertEqual(migrated.get_schema_version(), 2)
-            baks = list((v1_db.parent / "backups").glob("v1_db_pre_v2_from_v1_*.db"))
+            self.assertEqual(migrated.get_schema_version(), SCHEMA_VERSION)
+            baks = list((v1_db.parent / "backups").glob("v1_db_pre_v*_from_v1_*.db"))
             self.assertEqual(len(baks), 1)
             cols = [str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_devices)").fetchall()]
             self.assertEqual(
@@ -980,6 +980,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
                     "device_name",
                     "remote_alias",
                     "ac_alias",
+                    "room_alias",
                     "assumed_is_on",
                     "season_mode",
                     "target_temp_c",
@@ -1194,7 +1195,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.upsert_regulation_rule({**default_ic_regulation_rule("dev_c", "Гостиная"), "profile_id": "p_c"})
 
         pages: dict[str, str] = {}
-        for tab in ("control", "history", "profiles", "weather", "settings"):
+        self.store.upsert_room({"room_name": "Гостиная", "room_alias": "living"})
+        for tab in ("control", "history", "rooms", "profiles", "weather", "settings"):
             pages[tab] = self._req(
                 "GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
             )["body"]
@@ -1842,7 +1844,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         # 3. Save full-year winter range -> Control badge shows "Сезон: Зима"
         r_save = self._post_follow(
-            "action=save_season_dates&winter_start=01-01&winter_end=12-31&summer_start=&summer_end=",
+            "action=save_season_dates&winter_start=1&winter_end=12&summer_start=&summer_end=",
             query_params={"tab": "settings"},
         )
         self.assertEqual(r_save["statusCode"], 200)
@@ -1851,4 +1853,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1450Z-3c7e9a1b | tests/test_smoke.py | add tests for outdoor sensor filter, compact Season section, and Control season badge
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | tests/test_smoke.py | update smoke tests for schema v3, rooms tab, and month season selectors

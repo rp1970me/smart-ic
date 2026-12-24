@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1110Z-9e4f2c1b | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -229,6 +229,7 @@ def build_markdown_report(
         "",
     ]
 
+    rooms_by_alias = {str(r.get("room_alias") or ""): r for r in store.list_rooms()}
     pts_by_id: dict[str, list[dict[str, Any]]] = {}
     rules_by_id: dict[str, dict[str, Any]] = {}
     if not devices:
@@ -244,10 +245,13 @@ def build_markdown_report(
             ctrl = store.get_control_state(did) or {}
             t_str = f"{_fmt_num(dev.get('temperature_c'), 1)} °C" if dev.get("temperature_c") is not None else "—"
             h_str = f"{_fmt_num(dev.get('humidity_pct'), 0)} %" if dev.get("humidity_pct") is not None else "—"
+            r_alias = str(dev.get("room_alias") or "").strip()
+            r_obj = rooms_by_alias.get(r_alias) if r_alias else None
+            room_line = f" | Комната: **{_esc_md(r_obj.get('room_name') or r_alias)}** (`{_esc_md(r_alias)}`)" if r_alias else ""
             lines.extend(
                 [
                     f"### {dname} (`{_esc_md(did)}`)",
-                    f"- Питание (assumed): **{'ВКЛ' if dev.get('assumed_is_on') else 'ВЫКЛ'}** | Режим: **{_esc_md(dev.get('season_mode'))}** | Целевая температура: **{dev.get('target_temp_c')} °C**",
+                    f"- Питание (assumed): **{'ВКЛ' if dev.get('assumed_is_on') else 'ВЫКЛ'}** | Режим: **{_esc_md(dev.get('season_mode'))}** | Целевая температура: **{dev.get('target_temp_c')} °C**{room_line}",
                     f"- Температура: **{t_str}** | Влажность: **{h_str}** | FSM: `{_esc_md(ctrl.get('fsm_state') or 'IDLE_OFF')}` (`{_esc_md(ctrl.get('last_reason') or '')}`)",
                     f"- Окно: `{_esc_md(rule.get('window_start'))}–{_esc_md(rule.get('window_end'))}` | Авто: `{rule.get('auto_enabled')}` | Предиктор: `{rule.get('predictive_enabled')}` | Гистерезис: `{rule.get('hysteresis_c')} °C`",
                     "",
@@ -320,4 +324,66 @@ def build_markdown_report(
         lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261222T1110Z-9e4f2c1b | smart_ic_local_bridge/src/report.py | add aggregated discomfort, cycle, inertia, and no-reaction metrics to markdown report
+
+
+def build_rooms_telemetry_report(
+    store: StateStore,
+    *,
+    date_str: str = "",
+    now_utc: datetime | None = None,
+) -> str:
+    now_utc = now_utc or datetime.now(timezone.utc)
+    tz = store.get_active_tz()
+    tz_name = store.get_active_tz_name()
+    local_now = now_utc.astimezone(tz)
+    target_date = str(date_str or "").strip() or local_now.strftime("%Y-%m-%d")
+
+    rooms = store.list_rooms()
+    sensors = store.list_room_sensors()
+    sensors_by_room: dict[str, list[dict[str, Any]]] = {}
+    for s in sensors:
+        sensors_by_room.setdefault(str(s.get("room_alias") or ""), []).append(s)
+
+    types_by_key = {str(st.get("type_key") or ""): st for st in store.list_sensor_types()}
+
+    lines: list[str] = [
+        f"# Smart-IC — Отчёт по комнатам и независимым датчикам ({target_date}, {tz_name})",
+        "",
+        f"- Сформирован: **{local_now.strftime('%Y-%m-%d %H:%M')}**",
+        f"- Комнат в конфигурации: **{len(rooms)}**",
+        "",
+    ]
+
+    if not rooms:
+        lines.append("_Комнаты ещё не настроены._")
+        lines.append("")
+        return "\n".join(lines)
+
+    for r in rooms:
+        r_alias = str(r.get("room_alias") or "")
+        r_name = _esc_md(r.get("room_name") or r_alias)
+        area_lbl = _esc_md(r.get("ha_area_name") or r.get("ha_area_id") or "—")
+        lines.append(f"## {r_name} (`{_esc_md(r_alias)}`)")
+        lines.append(f"- Область HA: {area_lbl}")
+        r_sensors = sensors_by_room.get(r_alias, [])
+        if not r_sensors:
+            lines.append("- Независимые датчики: _не добавлены_")
+            lines.append("")
+            continue
+        lines.append(f"- Независимых датчиков: **{len(r_sensors)}**")
+        lines.append("")
+        lines.append("| Тип | Сущность HA | Описание | Включён |")
+        lines.append("|---|---|---|---|")
+        for s in r_sensors:
+            t_obj = types_by_key.get(str(s.get("sensor_type") or ""), {})
+            t_lbl = _esc_md(t_obj.get("label") or s.get("sensor_type") or "—")
+            lines.append(
+                f"| {t_lbl} | `{_esc_md(s.get('entity_id'))}` | {_esc_md(s.get('ha_name') or '—')} | {'да' if s.get('enabled') else 'нет'} |"
+            )
+        lines.append("")
+        lines.append("_Опрос телеметрии независимых датчиков будет подключён на следующем этапе._")
+        lines.append("")
+
+    return "\n".join(lines)
+
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/report.py | show linked room in pair report and add build_rooms_telemetry_report

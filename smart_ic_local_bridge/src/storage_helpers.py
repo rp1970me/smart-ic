@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -36,8 +36,6 @@ def default_ic_regulation_rule(device_id: str, device_name: str = "") -> dict[st
         "hysteresis_c": 1.0,
         "overshoot_margin_c": 2.0,
         "temp_offset_c": 0.0,
-        "temp_offset_winter_c": 0.0,
-        "temp_offset_summer_c": 0.0,
         "window_start": "22:00",
         "window_end": "10:00",
         "min_hold_minutes": 15,
@@ -60,13 +58,6 @@ def default_ic_regulation_rule(device_id: str, device_name: str = "") -> dict[st
 
 def resolve_seasonal_temp_offset(rule: dict[str, Any] | None, season_mode: str) -> float:
     r = rule if isinstance(rule, dict) else {}
-    season = "summer" if str(season_mode or "").strip().lower() in ("summer", "cool") else "winter"
-    key = "temp_offset_summer_c" if season == "summer" else "temp_offset_winter_c"
-    raw = r.get(key)
-    if raw is not None and not isinstance(raw, bool):
-        val = safe_float(raw, float("nan"))
-        if math.isfinite(val):
-            return parse_temp_offset(val, 0.0)
     return parse_temp_offset(r.get("temp_offset_c"), 0.0)
 
 
@@ -188,6 +179,7 @@ def device_row_to_ui_dict(row: dict[str, Any]) -> dict[str, Any]:
         else:
             cmd_modes[cmd_k] = "existing"
     d["ir_cmd_modes"] = cmd_modes
+    d["room_alias"] = str(d.get("room_alias") or "").strip()
     d["assumed_is_on"] = bool(d.get("assumed_is_on", False))
     d["vacation_mode"] = bool(d.get("vacation_mode", False))
     d["target_temp_c"] = normalize_target_temp(d.get("target_temp_c"), DEFAULT_TARGET_TEMP_C)
@@ -255,9 +247,7 @@ def diff_rule_from_profile(
         "window_end": "Конец окна",
         "hysteresis_c": "Гистерезис (°C)",
         "overshoot_margin_c": "Запас cut-off (°C)",
-        "temp_offset_c": "Базовая калибровка (°C)",
-        "temp_offset_winter_c": "Калибровка Зима (°C)",
-        "temp_offset_summer_c": "Калибровка Лето (°C)",
+        "temp_offset_c": "Калибровка датчика (°C)",
         "plateau_slope_c_h": "Порог плато (°C/ч)",
         "min_r2": "Мин. R²",
         "min_slope_c_h": "Мин. скорость (°C/ч)",
@@ -311,7 +301,6 @@ def diff_rule_from_profile(
 
     float_fields = (
         "hysteresis_c", "overshoot_margin_c", "temp_offset_c",
-        "temp_offset_winter_c", "temp_offset_summer_c",
         "plateau_slope_c_h", "min_r2", "min_slope_c_h", "gradient_check_min_delta_c",
     )
     for k in float_fields:
@@ -366,8 +355,7 @@ def build_ic_profile_description(params: dict[str, Any]) -> str:
     hyst = safe_float(p.get("hysteresis_c"), 1.0)
     margin = safe_float(p.get("overshoot_margin_c"), 2.0)
     off_b = parse_temp_offset(p.get("temp_offset_c"), 0.0)
-    off_w = parse_temp_offset(p.get("temp_offset_winter_c"), 0.0)
-    off_s = parse_temp_offset(p.get("temp_offset_summer_c"), 0.0)
+    s_mode = "лето" if str(p.get("season_mode") or "winter").strip().lower() in ("summer", "cool") else "зима"
     hold_m = safe_int(p.get("min_hold_minutes"), 15)
     start_m = safe_int(p.get("startup_delay_minutes"), 5)
     max_on = safe_int(p.get("max_on_minutes"), 90)
@@ -386,7 +374,7 @@ def build_ic_profile_description(params: dict[str, Any]) -> str:
     desc = (
         f"Таргет: {target_t:.1f}°C | Окно: {ws}–{we} | Авто: {auto_s}, OLS: {ols_s} | "
         f"Гистерезис: {hyst:.1f}°C, cut-off: +{margin:.1f}°C | "
-        f"Калибровка (баз./зима/лето): {off_b:+.1f} / {off_w:+.1f} / {off_s:+.1f}°C | "
+        f"Калибровка ({s_mode}): {off_b:+.1f}°C | "
         f"Удержание: {hold_m}м, задержка старта: {start_m}м, max ON/OFF: {max_on}/{max_off}м | "
         f"Плато: проверка {pl_chk}м, порог {pl_slp:.2f}°C/ч, отдых {pl_rst}м | "
         f"OLS: окно {ols_win}м, горизонт {look_m}м, R²>={min_r2:.2f}, slope>={min_slp:.2f}°C/ч, "
@@ -415,4 +403,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return out
-# BUILD_END: bld-20261222T1430Z-5c8e1a2b | smart_ic_local_bridge/src/storage_helpers.py | add build_ic_profile_description helper for auto-filling profile descriptions
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_helpers.py | single profile temp_offset_c and room_alias in device_row_to_ui_dict

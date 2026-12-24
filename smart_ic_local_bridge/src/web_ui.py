@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -97,8 +97,7 @@ def _rule_updates_from_form(existing: dict[str, Any], dev_id: str, form: dict[st
         "predictive_enabled": (form.get("predictive_enabled") == "1"),
         "window_start": normalize_hhmm(form.get("win_start")) or "00:00",
         "window_end": normalize_hhmm(form.get("win_end")) or "00:00",
-        "temp_offset_winter_c": parse_temp_offset(form.get("offset_winter"), 0.0),
-        "temp_offset_summer_c": parse_temp_offset(form.get("offset_summer"), 0.0),
+        "temp_offset_c": parse_temp_offset(form.get("temp_offset_c"), 0.0),
         "hysteresis_c": max(0.1, safe_float(form.get("hysteresis_c"), 1.0)),
         "overshoot_margin_c": max(0.2, safe_float(form.get("overshoot_margin_c"), 2.0)),
         "look_ahead_minutes": safe_int(form.get("look_ahead_minutes"), 15),
@@ -135,6 +134,7 @@ def handle_settings_get(
         tab = "profiles"
     interval = str(q.get("interval") or "").strip()
     dev_id = str(q.get("device_id") or "").strip()
+    room_alias = str(q.get("room_alias") or "").strip()
     pair_id = str(q.get("pair_id") or "").strip()
     view = str(q.get("view") or "").strip()
     ac_alias = str(q.get("ac_alias") or "").strip()
@@ -148,7 +148,7 @@ def handle_settings_get(
         return _redirect_response(build_ha_authorize_url(hdrs, next_url=next_url))
 
     cat = None
-    if (tab == "settings" and (pair_id or view == "ir")) or tab == "weather":
+    if (tab == "settings" and (pair_id or view == "ir")) or tab in ("weather", "rooms"):
         try:
             cat = gateway.list_available_devices()
         except Exception:
@@ -158,6 +158,7 @@ def handle_settings_get(
         store,
         tab=tab,
         selected_device_id=dev_id,
+        room_alias=room_alias,
         pair_id=pair_id,
         view=view,
         ac_alias=ac_alias,
@@ -191,6 +192,7 @@ class _PostCtx:
     selected_ac_alias: str
     open_remote_box: bool = False
     open_ac_box: bool = False
+    room_alias: str = ""
     msg: str = ""
     lvl: str = "ok"
     val_res: dict[str, Any] | None = None
@@ -615,6 +617,7 @@ def _post_save_pair(ctx: _PostCtx) -> None:
             "device_name": str(ac_obj.get("ac_name") or did),
             "ac_alias": aa,
             "remote_alias": ra,
+            "room_alias": str(ctx.form.get("room_alias") or "").strip(),
         }
     )
     if not ctx.store.get_regulation_rule(did):
@@ -1057,8 +1060,87 @@ def _post_save_season_dates(ctx: _PostCtx) -> None:
         }
     )
     ctx.tab = "settings"
-    ctx.msg = "Сезонные диапазоны дат сохранены."
+    ctx.msg = "Сезонные диапазоны месяцев сохранены."
 
+
+
+
+def _post_save_room(ctx: _PostCtx) -> None:
+    ctx.tab = "rooms"
+    old_a = str(ctx.form.get("orig_room_alias") or "").strip()
+    try:
+        saved = ctx.store.upsert_room(
+            {
+                "room_name": ctx.form.get("room_name"),
+                "room_alias": ctx.form.get("room_alias"),
+                "ha_area_id": ctx.form.get("ha_area_id"),
+                "ha_area_name": ctx.form.get("ha_area_name"),
+                "area_m2": ctx.form.get("area_m2"),
+                "volume_m3": ctx.form.get("volume_m3"),
+            },
+            old_alias=old_a,
+        )
+        ctx.room_alias = str(saved.get("room_alias") or "")
+        ctx.msg = f"Комната «{saved.get('room_name') or ctx.room_alias}» сохранена."
+    except ValueError as exc:
+        ctx.room_alias = old_a or "__new__"
+        ctx.msg = str(exc)
+        ctx.lvl = "err"
+
+
+def _post_delete_room(ctx: _PostCtx) -> None:
+    ctx.tab = "rooms"
+    r_al = str(ctx.form.get("room_alias") or "").strip()
+    if r_al and ctx.store.delete_room(r_al):
+        ctx.msg = f"Комната «{r_al}» и её датчики удалены."
+    else:
+        ctx.msg = "Комната не найдена."
+        ctx.lvl = "warn"
+    ctx.room_alias = ""
+
+
+def _post_add_room_sensor(ctx: _PostCtx) -> None:
+    ctx.tab = "rooms"
+    r_al = str(ctx.form.get("room_alias") or "").strip()
+    ctx.room_alias = r_al
+    try:
+        ctx.store.upsert_room_sensor(
+            {
+                "room_alias": r_al,
+                "sensor_type": ctx.form.get("sensor_type"),
+                "entity_id": ctx.form.get("entity_id"),
+                "ha_name": ctx.form.get("ha_name"),
+                "ha_device_id": ctx.form.get("ha_device_id"),
+                "enabled": True,
+            }
+        )
+        ctx.msg = "Датчик добавлен к комнате."
+    except ValueError as exc:
+        ctx.msg = str(exc)
+        ctx.lvl = "err"
+
+
+def _post_toggle_room_sensor(ctx: _PostCtx) -> None:
+    ctx.tab = "rooms"
+    ctx.room_alias = str(ctx.form.get("room_alias") or "").strip()
+    sid = str(ctx.form.get("sensor_id") or "").strip()
+    en = str(ctx.form.get("enabled") or "") == "1"
+    if ctx.store.set_room_sensor_enabled(sid, en):
+        ctx.msg = "Датчик включён." if en else "Датчик выключен."
+    else:
+        ctx.msg = "Датчик не найден."
+        ctx.lvl = "err"
+
+
+def _post_delete_room_sensor(ctx: _PostCtx) -> None:
+    ctx.tab = "rooms"
+    ctx.room_alias = str(ctx.form.get("room_alias") or "").strip()
+    sid = str(ctx.form.get("sensor_id") or "").strip()
+    if ctx.store.delete_room_sensor(sid):
+        ctx.msg = "Датчик удалён."
+    else:
+        ctx.msg = "Датчик не найден."
+        ctx.lvl = "err"
 
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "manual_control": _post_manual_control,
@@ -1087,6 +1169,11 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "save_tz": _post_save_tz,
     "save_season_dates": _post_save_season_dates,
     "save_weather": _post_save_weather,
+    "save_room": _post_save_room,
+    "delete_room": _post_delete_room,
+    "add_room_sensor": _post_add_room_sensor,
+    "toggle_room_sensor": _post_toggle_room_sensor,
+    "delete_room_sensor": _post_delete_room_sensor,
 }
 
 
@@ -1094,6 +1181,7 @@ def _build_post_redirect(ctx: _PostCtx) -> dict[str, Any]:
     redir_params: dict[str, str] = {"tab": ctx.tab}
     for key, val in (
         ("device_id", ctx.dev_id),
+        ("room_alias", ctx.room_alias),
         ("pair_id", ctx.pair_id),
         ("view", ctx.view),
         ("ac_alias", ctx.ac_alias),
@@ -1144,6 +1232,7 @@ def handle_settings_post(
         tab="profiles" if tab == "params" else tab,
         interval=str(form.get("interval") or q.get("interval") or "").strip(),
         dev_id=str(form.get("device_id") or q.get("device_id") or "").strip(),
+        room_alias=str(form.get("room_alias") or q.get("room_alias") or "").strip(),
         pair_id=str(form.get("pair_id") or q.get("pair_id") or "").strip(),
         view=str(q.get("view") or "").strip(),
         ac_alias=str(form.get("ac_alias") or q.get("ac_alias") or "").strip(),
@@ -1187,4 +1276,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/web_ui.py | add save_season_dates POST handler
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/web_ui.py | handle Rooms tab CRUD, single temp_offset_c, pair room_alias

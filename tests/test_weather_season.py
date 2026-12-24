@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1545Z-6f2a8c1e | tests/test_weather_season.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | tests/test_weather_season.py
 import sys
 import tempfile
 import unittest
@@ -144,10 +144,10 @@ class SmartIcWeatherSeasonTests(unittest.TestCase):
                     "last_reason": "in_deadband",
                 })
                 store.set_season_config({
-                    "winter_start": "10-15",
-                    "winter_end": "04-14",
-                    "summer_start": "04-15",
-                    "summer_end": "10-14",
+                    "winter_start": 10,
+                    "winter_end": 4,
+                    "summer_start": 5,
+                    "summer_end": 9,
                 })
                 store.set_weather_config({
                     "source": "manual",
@@ -213,10 +213,10 @@ class SmartIcWeatherSeasonTests(unittest.TestCase):
 
                 # Backup & restore preserves season dates and weather safety fields
                 store.set_season_config({
-                    "winter_start": "10-15",
-                    "winter_end": "04-14",
-                    "summer_start": "04-15",
-                    "summer_end": "10-14",
+                    "winter_start": 10,
+                    "winter_end": 4,
+                    "summer_start": 5,
+                    "summer_end": 9,
                 })
                 store.set_weather_config({
                     "source": "manual",
@@ -233,8 +233,8 @@ class SmartIcWeatherSeasonTests(unittest.TestCase):
 
                 sc = store.get_season_config()
                 wc = store.get_weather_config()
-                self.assertEqual(sc["winter_start"], "10-15")
-                self.assertEqual(sc["summer_end"], "10-14")
+                self.assertEqual(sc["winter_start"], 10)
+                self.assertEqual(sc["summer_end"], 9)
                 self.assertTrue(wc["safety_enabled"])
                 self.assertEqual(wc["safety_min_temp_c"], -12.0)
                 self.assertEqual(wc["safety_max_temp_c"], 41.0)
@@ -245,4 +245,4 @@ class SmartIcWeatherSeasonTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1545Z-6f2a8c1e | tests/test_weather_season.py | dense weather safety, hysteresis, calendar season max_off, and backup tests
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | tests/test_weather_season.py | update season tests to month numbers 1..12

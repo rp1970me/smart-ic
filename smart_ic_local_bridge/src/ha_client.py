@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -295,7 +295,8 @@ class DeviceGateway:
             if not did:
                 continue
             dev_name = str(dev.get("name_by_user") or dev.get("name") or did).strip()
-            area_name = areas_by_id.get(str(dev.get("area_id") or ""), "")
+            area_id = str(dev.get("area_id") or "").strip()
+            area_name = areas_by_id.get(area_id, "")
             ents = entities_by_dev.get(did, [])
 
             remotes: list[str] = []
@@ -323,6 +324,7 @@ class DeviceGateway:
                     {
                         "ha_device_id": did,
                         "name": dev_name,
+                        "area_id": area_id,
                         "area_name": area_name,
                         "remote_entities": remotes,
                         "default_remote_entity": remotes[0],
@@ -334,6 +336,7 @@ class DeviceGateway:
                     {
                         "ha_device_id": did,
                         "name": dev_name,
+                        "area_id": area_id,
                         "area_name": area_name,
                         "temperature_entities": temp_sensors,
                         "humidity_entities": hum_sensors,
@@ -398,11 +401,61 @@ class DeviceGateway:
                         }
                     )
 
+        dev_meta_by_id = {
+            str(d.get("id") or "").strip(): {
+                "area_id": str(d.get("area_id") or "").strip(),
+                "area_name": areas_by_id.get(str(d.get("area_id") or "").strip(), ""),
+            }
+            for d in regs.get("devices", [])
+            if d.get("id") and not d.get("disabled_by")
+        }
+        ent_meta_by_id = {
+            str(e.get("entity_id") or "").strip(): {
+                "device_id": str(e.get("device_id") or "").strip(),
+                "original_device_class": str(e.get("original_device_class") or "").strip().lower(),
+                "area_id": str(e.get("area_id") or "").strip(),
+            }
+            for e in regs.get("entities", [])
+            if e.get("entity_id") and not e.get("disabled_by")
+        }
+        room_sensor_candidates: list[dict[str, Any]] = []
+        for eid, st_obj in sorted(states.items()):
+            if not eid.startswith("sensor."):
+                continue
+            attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
+            emeta = ent_meta_by_id.get(eid) or {}
+            dclass = str(attrs.get("device_class") or emeta.get("original_device_class") or "").strip().lower()
+            unit = str(attrs.get("unit_of_measurement") or "").strip()
+            ecat = str(attrs.get("entity_category") or entity_cat_by_id.get(eid) or "").strip().lower()
+            if ecat in ("diagnostic", "config"):
+                continue
+            if dclass not in ("temperature", "humidity", "carbon_dioxide") and unit.lower() != "ppm":
+                continue
+            fname = str(attrs.get("friendly_name") or eid).strip()
+            st_str = str(st_obj.get("state") or "unknown").strip()
+            dev_id = str(emeta.get("device_id") or "")
+            dmeta = dev_meta_by_id.get(dev_id) or {}
+            a_id = str(emeta.get("area_id") or dmeta.get("area_id") or "")
+            a_name = areas_by_id.get(a_id, "") or str(dmeta.get("area_name") or "")
+            room_sensor_candidates.append(
+                {
+                    "entity_id": eid,
+                    "name": fname,
+                    "device_class": dclass or ("carbon_dioxide" if unit.lower() == "ppm" else ""),
+                    "unit": unit,
+                    "ha_device_id": dev_id,
+                    "area_id": a_id,
+                    "area_name": a_name,
+                    "state": st_str,
+                }
+            )
+
         return {
             "ir_remotes": ir_remotes,
             "climate_sensors": climate_sensors,
             "weather_entities": weather_entities,
             "temperature_sensors": temperature_sensors,
+            "room_sensor_candidates": room_sensor_candidates,
             "areas": regs.get("areas", []),
             "remote_states": remote_states,
             "sensor_states": sensor_states,
@@ -557,4 +610,4 @@ def read_outdoor_temperature(
         return round(val, 2), "ok"
     return None, "disabled"
 
-# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/ha_client.py | filter temperature_sensors to valid outdoor/climate sensors
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/ha_client.py | include area_id and room_sensor_candidates in HA catalog

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -23,7 +23,7 @@ from local_auth import (
     verify_oauth_state,
 )
 from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs
-from report import build_markdown_report, build_report_filename
+from report import build_markdown_report, build_report_filename, build_rooms_telemetry_report
 from utils import extract_ingress_path
 from validator import validate_room_settings
 from web_ui import handle_settings_get, handle_settings_post
@@ -248,6 +248,26 @@ def dispatch_http_request(
                 cron_status["last_cron_at"] = res.get("ts")
                 cron_status["last_cron_ok"] = bool(res.get("ok"))
             return _json_response(res, status_code=200 if res.get("ok") else 500)
+        if clean_path == "/api/v1/rooms/report" and m == "GET":
+            dl = str(q.get("download") or "").strip().lower()
+            date_str = str(q.get("date") or "").strip()
+            md_body = build_rooms_telemetry_report(store, date_str=date_str)
+            safe_date = date_str or "today"
+            fname = f"smart-ic_rooms_{safe_date}.md"
+            if dl in ("1", "true", "yes"):
+                return {
+                    "statusCode": 200,
+                    "headers": {
+                        "Content-Type": "text/markdown; charset=utf-8",
+                        "Content-Disposition": f'attachment; filename="{fname}"',
+                    },
+                    "body": md_body,
+                }
+            return {
+                "statusCode": 200,
+                "headers": {"Content-Type": "text/markdown; charset=utf-8"},
+                "body": md_body,
+            }
         if clean_path == "/api/v1/report" and m == "GET":
             dl = str(q.get("download") or "").strip().lower()
             try:
@@ -421,4 +441,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/runner.py | add /auth/callback OAuth2 handler and pass client_ip for Ingress check
+# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/runner.py | add /api/v1/rooms/report endpoint
