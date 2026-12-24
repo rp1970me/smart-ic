@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
@@ -119,4 +119,7 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
 .btn-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;cursor:pointer;font-size:14px;line-height:1;}
 .btn-icon.danger{background:#faecee;border-color:#e6c2c6;color:#8c2d35;}
 .btn-icon.danger:hover{background:#f5dce0;}
-/* BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.css | add rooms row, inline toggle switch, N/A and icon button styles */
+.hist-filter-row{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;}
+.hist-extra-chk{height:36px;white-space:nowrap;}
+@media (max-width:600px){.hist-filter-row{grid-template-columns:1fr;}}
+/* BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.css | add .hist-filter-row layout for extra sensors checkbox */

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -417,6 +417,84 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertEqual(r_poll["statusCode"], 200)
         self.assertTrue(json.loads(r_poll["body"])["ok"])
 
+    def test_room_sensor_day_chart_and_history_extra_sensors_overlay(self) -> None:
+        self.store.upsert_room({"room_alias": "bed", "room_name": "Спальня", "ha_area_id": "area_bed", "ha_area_name": "Спальня"})
+        rs = self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.aq_bed_temp",
+            "ha_name": "AirQuality Bedroom Temperature",
+            "ha_device_id": "aq_bed",
+        })
+        sid = rs["sensor_id"]
+
+        self.store.upsert_remote({
+            "remote_alias": "rem_bed",
+            "remote_name": "Пульт Спальня",
+            "remote_entity": "remote.bed",
+            "temperature_sensor": "sensor.bed_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_bed", "ac_name": "Конд Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_bed",
+            "device_name": "Конд Спальня",
+            "remote_alias": "rem_bed",
+            "ac_alias": "ac_bed",
+            "room_alias": "bed",
+            "season_mode": "winter",
+            "target_temp_c": 20.0,
+        })
+
+        now_utc = datetime.now(timezone.utc)
+        dt1 = now_utc.replace(hour=2, minute=0, second=0, microsecond=0)
+        dt2 = now_utc.replace(hour=3, minute=0, second=0, microsecond=0)
+        t1 = dt1.strftime("%Y-%m-%dT%H:%M:%SZ")
+        t2 = dt2.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.store.write_telemetry_point_if_needed(
+            device_id="ac_bed", device_name="Конд Спальня", raw_temp_c=19.2, t_eff=19.2,
+            humidity_pct=42.0, assumed_is_on=False, fsm_state="IDLE_OFF", season_mode="winter",
+            slope_c_h=0.0, now_utc=dt1,
+        )
+        self.store.write_telemetry_point_if_needed(
+            device_id="ac_bed", device_name="Конд Спальня", raw_temp_c=19.6, t_eff=19.6,
+            humidity_pct=42.0, assumed_is_on=True, fsm_state="ACTIVE_ON", season_mode="winter",
+            slope_c_h=0.2, now_utc=dt2,
+        )
+        self.store.append_room_sensor_telemetry_batch([
+            {"sensor_id": sid, "room_alias": "bed", "sensor_type": "temperature", "ts": t1, "value_num": 18.8, "status": "ok"},
+            {"sensor_id": sid, "room_alias": "bed", "sensor_type": "temperature", "ts": t2, "value_num": 19.1, "status": "ok"},
+        ])
+
+        # 1. Rooms tab has chart icon button
+        r_rooms = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed"})
+        self.assertEqual(r_rooms["statusCode"], 200)
+        self.assertIn(f"openRoomSensorChart(&#39;{sid}&#39;)", r_rooms["body"])
+
+        # 2. Sensor telemetry endpoint returns SVG & stats (404 on unknown)
+        r_404 = self._req("GET", "/api/v1/rooms/sensor_telemetry", query_params={"sensor_id": "no_such"})
+        self.assertEqual(r_404["statusCode"], 404)
+        r_api = self._req("GET", "/api/v1/rooms/sensor_telemetry", query_params={"sensor_id": sid})
+        self.assertEqual(r_api["statusCode"], 200)
+        import json as _json
+        payload = _json.loads(r_api["body"])
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["stats"]["count"], "2")
+        self.assertIn("<polyline", payload["svg"])
+
+        # 3. History tab checkbox & overlay order (extra sensor drawn before/under main sensor)
+        r_hist_off = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "ac_bed"})
+        self.assertEqual(r_hist_off["statusCode"], 200)
+        self.assertIn('name="extra_sensors"', r_hist_off["body"])
+        self.assertNotIn('stroke="#8250df"', r_hist_off["body"])
+
+        r_hist_on = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "ac_bed", "extra_sensors": "1"})
+        self.assertEqual(r_hist_on["statusCode"], 200)
+        body_on = r_hist_on["body"]
+        self.assertIn('stroke="#8250df"', body_on)
+        self.assertIn('stroke="#1f6feb"', body_on)
+        self.assertIn("AirQuality Bedroom Temperature", body_on)
+        self.assertLess(body_on.index('stroke="#8250df"'), body_on.index('stroke="#1f6feb"'))
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | tests/test_rooms_step1.py | add Step 2 tests for v3->v4 migration, unique HA area, polling cycle, and rooms report
+# BUILD_END: bld-20261224T1220Z-5d8f2a1c | tests/test_rooms_step1.py | add tests for daily room sensor chart and history extra_sensors overlay

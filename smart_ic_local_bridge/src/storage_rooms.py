@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
@@ -309,12 +309,23 @@ class _RoomsMixin:
         end_utc: datetime,
         *,
         room_alias: str = "",
+        sensor_id: str = "",
     ) -> list[dict[str, Any]]:
         s_iso = start_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         e_iso = end_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         r_al = str(room_alias or "").strip()
+        s_id = str(sensor_id or "").strip()
         with self._lock:
-            if r_al:
+            if s_id:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM ic_room_sensor_telemetry
+                    WHERE sensor_id = ? AND ts >= ? AND ts < ?
+                    ORDER BY ts
+                    """,
+                    (s_id, s_iso, e_iso),
+                ).fetchall()
+            elif r_al:
                 rows = self._conn.execute(
                     """
                     SELECT * FROM ic_room_sensor_telemetry
@@ -333,4 +344,4 @@ class _RoomsMixin:
                     (s_iso, e_iso),
                 ).fetchall()
             return [dict(r) for r in rows]
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_rooms.py | add height_m, unique ha_area_id validation, and room sensor telemetry storage
+# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/storage_rooms.py | support sensor_id filter in query_room_sensor_telemetry_range

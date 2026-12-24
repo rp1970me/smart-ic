@@ -1,10 +1,11 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
 import signal
 import threading
 import urllib.parse
+from datetime import datetime, time as dt_time, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from local_storage import StateStore, append_log, device_row_to_ui_dict, read_ra
 from report import build_markdown_report, build_report_filename, build_rooms_telemetry_report
 from utils import extract_ingress_path
 from validator import validate_room_settings
+from settings_ui import render_room_sensor_day_svg
 from web_ui import handle_settings_get, handle_settings_post
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
@@ -251,6 +253,44 @@ def dispatch_http_request(
         if clean_path == "/api/v1/rooms/poll" and m == "POST":
             res = poll_room_sensors_cycle(store, gateway)
             return _json_response(res, status_code=200 if res.get("ok") else 500)
+        if clean_path == "/api/v1/rooms/sensor_telemetry" and m == "GET":
+            sid = str(q.get("sensor_id") or "").strip()
+            rs = store.get_room_sensor(sid)
+            if not rs:
+                return _json_response({"ok": False, "error": "sensor_not_found"}, status_code=404)
+            tz = store.get_active_tz()
+            today = datetime.now(timezone.utc).astimezone(tz).date()
+            start_local = datetime.combine(today, dt_time(0, 0), tzinfo=tz)
+            end_local = start_local + timedelta(days=1)
+            pts = store.query_room_sensor_telemetry_range(
+                start_local.astimezone(timezone.utc),
+                end_local.astimezone(timezone.utc),
+                sensor_id=sid,
+            )
+            types_by_key = {str(st.get("type_key") or ""): st for st in store.list_sensor_types()}
+            t_obj = types_by_key.get(str(rs.get("sensor_type") or ""), {})
+            unit = str(t_obj.get("unit") or "")
+            t_lbl = str(t_obj.get("label") or rs.get("sensor_type") or "")
+            room_obj = store.get_room(str(rs.get("room_alias") or "")) or {}
+            svg_html, stats = render_room_sensor_day_svg(pts, start_local, end_local, tz, unit=unit)
+            return _json_response(
+                {
+                    "ok": True,
+                    "date": today.strftime("%Y-%m-%d"),
+                    "sensor": {
+                        "sensor_id": sid,
+                        "entity_id": str(rs.get("entity_id") or ""),
+                        "ha_name": str(rs.get("ha_name") or rs.get("entity_id") or ""),
+                        "sensor_type": str(rs.get("sensor_type") or ""),
+                        "type_label": t_lbl,
+                        "unit": unit,
+                        "room_alias": str(rs.get("room_alias") or ""),
+                        "room_name": str(room_obj.get("room_name") or rs.get("room_alias") or ""),
+                    },
+                    "stats": stats,
+                    "svg": svg_html,
+                }
+            )
         if clean_path == "/api/v1/rooms/report" and m == "GET":
             dl = str(q.get("download") or "").strip().lower()
             date_str = str(q.get("date") or "").strip()
@@ -455,4 +495,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/runner.py | add independent room sensors polling thread and /api/v1/rooms/poll
+# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/runner.py | add /api/v1/rooms/sensor_telemetry endpoint for daily sensor chart

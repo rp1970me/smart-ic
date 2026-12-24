@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -141,6 +141,7 @@ def handle_settings_get(
     selected_remote_alias = str(q.get("selected_remote_alias") or "").strip()
     selected_ac_alias = str(q.get("selected_ac_alias") or "").strip()
     show_help = str(q.get("help") or "").strip() == "1"
+    extra_sensors = str(q.get("extra_sensors") or "").strip() == "1"
 
     if not is_request_authenticated(hdrs, client_ip=client_ip):
         qs_pairs = [(k, v) for k, v in q.items() if k]
@@ -165,6 +166,7 @@ def handle_settings_get(
         selected_remote_alias=selected_remote_alias,
         selected_ac_alias=selected_ac_alias,
         interval=interval,
+        extra_sensors=extra_sensors,
         show_help=show_help,
         ha_catalog=cat,
         flash_msg=str(q.get("msg") or ""),
@@ -1293,4 +1295,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/web_ui.py | validate HA area existence and height_m on room save
+# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/web_ui.py | pass extra_sensors query flag to history tab

@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -767,4 +767,54 @@ function onRoomFormSubmit() {
   }
   return true;
 }
-// BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.js | auto-fill room alias from HA area and filter room sensor candidates by HA area and remove stale mid-file BUILD_END
+
+async function openRoomSensorChart(sensorId) {
+  const ov = document.getElementById('histZoomOverlay');
+  const stage = document.getElementById('histZoomStage');
+  if (!ov || !stage || !sensorId) return;
+  const bp = (document.body.getAttribute('data-base-path') || '').replace(/[/]+$/, '');
+  stage.innerHTML = '';
+  const loading = document.createElement('p');
+  loading.className = 'muted';
+  loading.textContent = 'Загрузка графика за текущие сутки...';
+  stage.appendChild(loading);
+  ov.classList.add('open');
+  try {
+    const resp = await fetch(bp + '/api/v1/rooms/sensor_telemetry?sensor_id=' + encodeURIComponent(sensorId), {
+      credentials: 'same-origin'
+    });
+    const data = await resp.json();
+    stage.innerHTML = '';
+    if (!resp.ok || !data || !data.ok) {
+      const errP = document.createElement('p');
+      errP.className = 'muted';
+      errP.textContent = 'Не удалось загрузить телеметрию датчика.';
+      stage.appendChild(errP);
+      return;
+    }
+    const hdr = document.createElement('div');
+    hdr.className = 'card-head';
+    hdr.style.marginBottom = '8px';
+    const title = document.createElement('strong');
+    const s = data.sensor || {};
+    title.textContent = (s.room_name ? s.room_name + ' — ' : '') + (s.type_label || s.sensor_type || '') + ': ' + (s.ha_name || s.entity_id || '') + ' (' + (data.date || '') + ')';
+    const meta = document.createElement('span');
+    meta.className = 'muted';
+    const st = data.stats || {};
+    meta.textContent = 'Мин: ' + (st.min || '—') + ' · Средн: ' + (st.avg || '—') + ' · Макс: ' + (st.max || '—') + ' · Точек: ' + (st.count || '0');
+    hdr.appendChild(title);
+    hdr.appendChild(meta);
+    stage.appendChild(hdr);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = data.svg || '';
+    stage.appendChild(wrap);
+  } catch (e) {
+    stage.innerHTML = '';
+    const errP = document.createElement('p');
+    errP.className = 'muted';
+    errP.textContent = 'Ошибка загрузки графика.';
+    stage.appendChild(errP);
+  }
+}
+
+// BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.js | add openRoomSensorChart modal loader

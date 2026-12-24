@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -163,9 +163,10 @@ def _build_history_svg_axes(
     mr: float,
     mt: float,
     mb: float,
+    extra_vals: list[float] | None = None,
 ) -> tuple[str, float, float, float, float]:
     pw, ph = w - ml - mr, h - mt - mb
-    temps = [p[1] for p in local_pts] + [low_thr, high_thr]
+    temps = [p[1] for p in local_pts] + [low_thr, high_thr] + (extra_vals or [])
     y_min, y_max = math.floor((min(temps) - 0.5) * 2.0) / 2.0, math.ceil((max(temps) + 0.5) * 2.0) / 2.0
     if y_max - y_min < 1.5:
         y_max = y_min + 1.5
@@ -214,6 +215,7 @@ def _render_history_svg(
     high_thr: float,
     win_start_local: datetime | None = None,
     win_end_local: datetime | None = None,
+    extra_series: list[dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, str]]:
     w, h, ml, mr, mt, mb = 560.0, 210.0, 40.0, 12.0, 14.0, 26.0
     pw, ph = w - ml - mr, h - mt - mb
@@ -231,7 +233,18 @@ def _render_history_svg(
         if isinstance(ts_val, datetime) and math.isfinite(tf):
             local_pts.append((ts_val.astimezone(active_tz), tf, bool(pt.get("assumed_is_on", False))))
 
-    if not local_pts:
+    norm_extras: list[dict[str, Any]] = []
+    extra_vals: list[float] = []
+    for ser in (extra_series or []):
+        s_pts: list[tuple[datetime, float]] = []
+        for dt_v, v_f in (ser.get("points") or []):
+            if isinstance(dt_v, datetime) and math.isfinite(v_f):
+                s_pts.append((dt_v.astimezone(active_tz), float(v_f)))
+                extra_vals.append(float(v_f))
+        if s_pts:
+            norm_extras.append({"color": str(ser.get("color") or "#8250df"), "points": s_pts})
+
+    if not local_pts and not norm_extras:
         empty_svg = (
             f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;max-height:220px">'
             f'<rect x="0" y="0" width="{int(w)}" height="{int(h)}" fill="#fff"/>'
@@ -241,7 +254,8 @@ def _render_history_svg(
         return empty_svg, {"min_max": "—", "in_corridor": "—", "on_pct": "—", "count": "0"}
 
     axes_svg, y_min, y_max, t0, span_s = _build_history_svg_axes(
-        local_pts, low_thr, high_thr, start_local, end_local, win_start_local, win_end_local, w, h, ml, mr, mt, mb
+        local_pts, low_thr, high_thr, start_local, end_local, win_start_local, win_end_local, w, h, ml, mr, mt, mb,
+        extra_vals=extra_vals,
     )
 
     def _x(dt_val: datetime) -> float:
@@ -262,27 +276,129 @@ def _render_history_svg(
     if band_start is not None:
         on_bands.append(f'<rect x="{band_start:.1f}" y="{mt:.1f}" width="{max(2.0, _x(local_pts[-1][0]) - band_start):.1f}" height="{ph:.1f}" fill="#ff8182" opacity="0.24"/>')
 
+    extra_layers: list[str] = []
+    for ser in norm_extras:
+        col = html.escape(ser["color"], quote=True)
+        e_poly = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv in ser["points"])
+        extra_layers.append(f'<polyline fill="none" stroke="{col}" stroke-width="1.3" opacity="0.85" points="{e_poly}"/>')
+
     poly_pts = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv, _ in local_pts)
     dots = "".join(
         f'<circle cx="{_x(dt_v):.1f}" cy="{_y(tv):.1f}" r="2.1" fill="{"#cf222e" if is_on else "#0969da"}"/>'
         for dt_v, tv, is_on in local_pts
     )
+    main_layer = (
+        (f'<polyline fill="none" stroke="#1f6feb" stroke-width="2" points="{poly_pts}"/>' + dots)
+        if local_pts
+        else ""
+    )
     svg = (
         f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;height:auto">'
         + "".join(on_bands)
         + axes_svg
-        + f'<polyline fill="none" stroke="#1f6feb" stroke-width="2" points="{poly_pts}"/>'
-        + dots
+        + "".join(extra_layers)
+        + main_layer
         + "</svg>"
     )
 
-    t_vals = [p[1] for p in local_pts]
-    in_corr = sum(1 for v in t_vals if low_thr <= v <= high_thr)
-    on_cnt = sum(1 for _, _, on_f in local_pts if on_f)
+    if local_pts:
+        t_vals = [p[1] for p in local_pts]
+        in_corr = sum(1 for v in t_vals if low_thr <= v <= high_thr)
+        on_cnt = sum(1 for _, _, on_f in local_pts if on_f)
+        stats = {
+            "min_max": f"{min(t_vals):.1f} / {max(t_vals):.1f} °C",
+            "in_corridor": f"{round(100.0 * in_corr / len(local_pts))}%",
+            "on_pct": f"{round(100.0 * on_cnt / len(local_pts))}%",
+            "count": str(len(local_pts)),
+        }
+    else:
+        stats = {"min_max": "—", "in_corridor": "—", "on_pct": "—", "count": "0"}
+    return svg, stats
+
+
+def render_room_sensor_day_svg(
+    points: list[dict[str, Any]],
+    start_local: datetime,
+    end_local: datetime,
+    active_tz: tzinfo,
+    *,
+    unit: str = "",
+) -> tuple[str, dict[str, str]]:
+    w, h, ml, mr, mt, mb = 560.0, 210.0, 48.0, 14.0, 14.0, 26.0
+    pw, ph = w - ml - mr, h - mt - mb
+
+    local_pts: list[tuple[datetime, float]] = []
+    for pt in points:
+        raw_v = pt.get("value_num")
+        if raw_v is None or isinstance(raw_v, bool):
+            continue
+        try:
+            vf = float(raw_v)
+        except (TypeError, ValueError):
+            continue
+        ts_val = parse_utc_dt(pt.get("ts"))
+        if ts_val is not None and math.isfinite(vf):
+            local_pts.append((ts_val.astimezone(active_tz), vf))
+
+    if not local_pts:
+        empty_svg = (
+            f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;max-height:240px">'
+            f'<rect x="0" y="0" width="{int(w)}" height="{int(h)}" fill="#fff"/>'
+            f'<text x="{w / 2:.1f}" y="{h / 2:.1f}" text-anchor="middle" font-size="13" fill="#57606a">'
+            'Нет точек телеметрии за текущие сутки</text></svg>'
+        )
+        return empty_svg, {"min": "—", "avg": "—", "max": "—", "count": "0"}
+
+    vals = [p[1] for p in local_pts]
+    v_min_raw, v_max_raw = min(vals), max(vals)
+    pad = max(0.5, (v_max_raw - v_min_raw) * 0.12)
+    y_min = v_min_raw - pad
+    y_max = v_max_raw + pad
+    if y_max - y_min < 1e-6:
+        y_max = y_min + 1.0
+    t0 = start_local.timestamp()
+    span_s = max(60.0, end_local.timestamp() - t0)
+
+    def _x(dt_val: datetime) -> float:
+        return ml + max(0.0, min(1.0, (dt_val.timestamp() - t0) / span_s)) * pw
+
+    def _y(v_val: float) -> float:
+        return mt + (1.0 - max(0.0, min(1.0, (v_val - y_min) / (y_max - y_min)))) * ph
+
+    parts: list[str] = [f'<rect x="0" y="0" width="{int(w)}" height="{int(h)}" fill="#fff"/>']
+    digits = 0 if unit == "ppm" else 1
+    for i in range(5):
+        yv = y_min + (y_max - y_min) * (i / 4.0)
+        yy = _y(yv)
+        parts.append(f'<line x1="{ml:.1f}" y1="{yy:.1f}" x2="{w - mr:.1f}" y2="{yy:.1f}" stroke="#e5e8ec" stroke-width="1"/>')
+        lbl_y = f"{yv:.0f}" if digits == 0 else f"{yv:.1f}"
+        parts.append(f'<text x="{ml - 5:.1f}" y="{yy + 3:.1f}" text-anchor="end" font-size="9.5" fill="#57606a">{lbl_y}</text>')
+
+    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+        tick_dt = start_local + timedelta(seconds=span_s * frac)
+        xx = ml + pw * frac
+        parts.append(f'<line x1="{xx:.1f}" y1="{mt + ph:.1f}" x2="{xx:.1f}" y2="{mt + ph + 4:.1f}" stroke="#8c959f" stroke-width="1"/>')
+        t_lbl = "24:00" if frac == 1.0 else tick_dt.strftime("%H:%M")
+        parts.append(f'<text x="{xx:.1f}" y="{h - 6:.1f}" text-anchor="middle" font-size="9.5" fill="#57606a">{t_lbl}</text>')
+
+    poly_pts = " ".join(f"{_x(dt_v):.1f},{_y(vf):.1f}" for dt_v, vf in local_pts)
+    dots = "".join(
+        f'<circle cx="{_x(dt_v):.1f}" cy="{_y(vf):.1f}" r="2.2" fill="#8250df"/>'
+        for dt_v, vf in local_pts
+    )
+    svg = (
+        f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;height:auto">'
+        + "".join(parts)
+        + f'<polyline fill="none" stroke="#8250df" stroke-width="2" points="{poly_pts}"/>'
+        + dots
+        + "</svg>"
+    )
+    u_sfx = f" {unit}" if unit else ""
+    avg_v = sum(vals) / len(vals)
     stats = {
-        "min_max": f"{min(t_vals):.1f} / {max(t_vals):.1f} °C",
-        "in_corridor": f"{round(100.0 * in_corr / len(local_pts))}%",
-        "on_pct": f"{round(100.0 * on_cnt / len(local_pts))}%",
+        "min": (f"{v_min_raw:.0f}{u_sfx}" if digits == 0 else f"{v_min_raw:.1f}{u_sfx}"),
+        "avg": (f"{avg_v:.0f}{u_sfx}" if digits == 0 else f"{avg_v:.1f}{u_sfx}"),
+        "max": (f"{v_max_raw:.0f}{u_sfx}" if digits == 0 else f"{v_max_raw:.1f}{u_sfx}"),
         "count": str(len(local_pts)),
     }
     return svg, stats
@@ -1290,6 +1406,8 @@ def _render_history_tab(
     sel_dev: dict[str, Any] | None,
     interval: str,
     tz: tzinfo,
+    *,
+    extra_sensors: bool = False,
 ) -> str:
     if not sel_dev:
         return '<div class="card"><p class="muted">Нет пар для отображения истории.</p></div>'
@@ -1311,6 +1429,43 @@ def _render_history_tab(
         active_iv["plot_start"].astimezone(timezone.utc),
         active_iv["plot_end"].astimezone(timezone.utc),
     )
+    extra_series: list[dict[str, Any]] = []
+    extra_legend_items: list[str] = []
+    if extra_sensors:
+        r_alias = str(sel_dev.get("room_alias") or "").strip()
+        if r_alias:
+            temp_room_sensors = [
+                rs for rs in store.list_room_sensors(r_alias)
+                if str(rs.get("sensor_type") or "") == "temperature"
+            ]
+            palette = ("#8250df", "#bf8700", "#0550ae")
+            for idx_rs, rs in enumerate(temp_room_sensors):
+                sid_rs = str(rs.get("sensor_id") or "")
+                rs_pts_raw = store.query_room_sensor_telemetry_range(
+                    active_iv["plot_start"].astimezone(timezone.utc),
+                    active_iv["plot_end"].astimezone(timezone.utc),
+                    sensor_id=sid_rs,
+                )
+                parsed_pts: list[tuple[datetime, float]] = []
+                for rp in rs_pts_raw:
+                    rv = rp.get("value_num")
+                    if rv is None or isinstance(rv, bool):
+                        continue
+                    try:
+                        vf = float(rv)
+                    except (TypeError, ValueError):
+                        continue
+                    dt_p = parse_utc_dt(rp.get("ts"))
+                    if dt_p is not None and math.isfinite(vf):
+                        parsed_pts.append((dt_p, vf))
+                col = palette[idx_rs % len(palette)]
+                lbl_rs = str(rs.get("ha_name") or rs.get("entity_id") or sid_rs)
+                if parsed_pts:
+                    extra_series.append({"label": lbl_rs, "points": parsed_pts, "color": col})
+                    extra_legend_items.append(
+                        f'<span><i class="leg-sw" style="background:{col};height:2px;margin:4px 0;"></i>Доп.: {html.escape(lbl_rs)}</span>'
+                    )
+
     svg_html, stats = _render_history_svg(
         pts,
         active_iv["plot_start"],
@@ -1320,6 +1475,7 @@ def _render_history_tab(
         high_thr,
         win_start_local=None if active_iv.get("is_rolling") else active_iv["win_start"],
         win_end_local=None if active_iv.get("is_rolling") else active_iv["win_end"],
+        extra_series=extra_series,
     )
     dev_opts = "".join(
         f'<option value="{html.escape(str(d.get("device_id") or ""), quote=True)}" {"selected" if d.get("device_id") == did else ""}>'
@@ -1332,13 +1488,17 @@ def _render_history_tab(
     )
     return f"""
             <div class="card">
-              <form method="get" action="/settings" class="grid2" style="margin-bottom:10px;">
+              <form method="get" action="/settings" class="hist-filter-row" style="margin-bottom:10px;">
                 <input type="hidden" name="tab" value="history">
                 <label>Кондиционер:
                   <select name="device_id" onchange="this.form.submit()">{dev_opts}</select>
                 </label>
                 <label>Интервал (окно):
                   <select name="interval" onchange="this.form.submit()">{iv_opts}</select>
+                </label>
+                <label class="chk hist-extra-chk">
+                  <input type="checkbox" name="extra_sensors" value="1" {"checked" if extra_sensors else ""} onchange="this.form.submit()">
+                  <span>Доп. датчики</span>
                 </label>
               </form>
               <div class="card-head" style="margin-bottom:8px;">
@@ -1351,6 +1511,7 @@ def _render_history_tab(
                   <span><i class="leg-sw" style="background:#dafbe1;border:1px solid #4ac26b"></i>Коридор</span>
                   <span><i class="leg-sw" style="background:#ff8182;opacity:0.5"></i>Работа ON</span>
                   <span><i class="leg-sw" style="background:#0969da"></i>Границы окна</span>
+                  {"".join(extra_legend_items)}
                 </div>
               </div>
               <div class="hist-stats">
@@ -1841,7 +2002,8 @@ def _render_rooms_tab(
                 f'</label>'
                 f'</form>'
                 f'</td>'
-                f'<td>'
+                f'<td class="inline-row" style="gap:6px;flex-wrap:nowrap;">'
+                f'<button type="button" class="btn-icon" title="График за текущие сутки" aria-label="График за текущие сутки" onclick="openRoomSensorChart(&#39;{sid_q}&#39;);">&#128200;</button>'
                 f'<form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" style="margin:0;" id="del-rs-{sid_q}">'
                 f'<input type="hidden" name="action" value="delete_room_sensor">'
                 f'<input type="hidden" name="room_alias" value="{cur_alias_q}">'
@@ -1965,6 +2127,7 @@ def render_settings_page(
     pair_id: str = "",
     view: str = "",
     interval: str = "",
+    extra_sensors: bool = False,
     ac_alias: str = "",
     selected_remote_alias: str = "",
     selected_ac_alias: str = "",
@@ -2019,7 +2182,7 @@ def render_settings_page(
     elif active_tab == "profiles":
         body_html = _render_profiles_tab(store, devices, profiles, sel_dev, tz)
     elif active_tab == "history":
-        body_html = _render_history_tab(store, devices, sel_dev, interval, tz)
+        body_html = _render_history_tab(store, devices, sel_dev, interval, tz, extra_sensors=extra_sensors)
     elif active_tab == "rooms":
         body_html = _render_rooms_tab(store, ha_catalog, selected_room_alias=room_alias, tz=tz, base_path=base_path)
     elif active_tab == "weather":
@@ -2098,4 +2261,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/settings_ui.py | rooms single-row layout, live sensor N/A column, inline toggle, delete icon, area filter
+# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/settings_ui.py | add room sensor day chart SVG and history extra_sensors overlay
