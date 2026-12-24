@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | tests/test_techdebt_v5.py
+# FILE_BUILD: bld-20261224T1310Z-8c3e1a7f | tests/test_techdebt_v5.py
 import json
 import os
 import tempfile
@@ -66,6 +66,7 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
             "/settings",
             query_params={"tab": "rooms"},
             body_text="action=save_room&room_name=Test&room_alias=t_down&ha_area_id=area_bed",
+            client_ip="127.0.0.1",
         )
         self.assertEqual(res["statusCode"], 302)
         self.assertIn("lvl=err", res["headers"]["Location"])
@@ -124,4 +125,4 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | tests/test_techdebt_v5.py | unit tests for schema v5, FK, backup validation, HA cache, and thread-local SQLite
+# BUILD_END: bld-20261224T1310Z-8c3e1a7f | tests/test_techdebt_v5.py | unit tests for schema v5, FK, backup validation, HA cache, and thread-local SQLite

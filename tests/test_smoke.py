@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1258Z-6a4c8e1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261224T1310Z-8c3e1a7f | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -111,8 +111,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
     def test_cloud_dump_import_without_hardcode(self) -> None:
         files_map = {
-            "ydb_ic_room_profiles_20261220.txt": json.dumps({"user_id": "u1", "profile_id": "bedroom", "profile_name": "РЎРїР°Р»СЊРЅСЏ", "hysteresis_c": 1.0}) + "\n",
-            "ydb_ic_devices_20261220.txt": json.dumps({"user_id": "u1", "device_id": "bedroom_ac", "device_name": "РЎРїР°Р»СЊРЅСЏ", "ir_hub_id": "bf123", "sensor_id": "bf456", "season_mode": "winter", "target_temp_c": 23.5}) + "\n",
+            "ydb_ic_room_profiles_20261220.txt": json.dumps({"user_id": "u1", "profile_id": "bedroom", "profile_name": "Спальня", "hysteresis_c": 1.0}) + "\n",
+            "ydb_ic_devices_20261220.txt": json.dumps({"user_id": "u1", "device_id": "bedroom_ac", "device_name": "Спальня", "ir_hub_id": "bf123", "sensor_id": "bf456", "season_mode": "winter", "target_temp_c": 23.5}) + "\n",
             "ydb_ic_regulation_rules_20261220.txt": json.dumps({"user_id": "u1", "device_id": "bedroom_ac", "profile_id": "bedroom", "window_start": "22:00", "window_end": "10:00", "hysteresis_c": 1.0}) + "\n",
             "ydb_ic_control_state_20261220.txt": json.dumps({"user_id": "u1", "device_id": "bedroom_ac", "fsm_state": "IDLE_OFF"}) + "\n",
             "ydb_ic_telemetry_points_20261220.txt": json.dumps({"user_id": "u1", "device_id": "bedroom_ac", "ts": "2026-12-20T05:00:00Z", "temperature_c": 22.1, "assumed_is_on": False, "fsm_state": "IDLE_OFF"}) + "\n",
@@ -125,7 +125,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(res["telemetry_points"], 1)
         dev = self.store.get_device_state("bedroom_ac")
         self.assertIsNotNone(dev)
-        self.assertEqual(dev["device_name"], "РЎРїР°Р»СЊРЅСЏ")
+        self.assertEqual(dev["device_name"], "Спальня")
         self.assertEqual(dev["target_temp_c"], 23.5)
         self.assertNotIn("cloud_ir_hub_id", dev)
         self.assertFalse(self.store.is_empty_setup())
@@ -134,7 +134,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.upsert_device(
             {
                 "device_id": "bedroom",
-                "device_name": "РЎРїР°Р»СЊРЅСЏ",
+                "device_name": "Спальня",
                 "ir_mode": "existing",
                 "ir_device_name": "lg_bedroom",
                 "entity_mapping": {"remote_entity": "remote.bedroom", "temperature_sensor": "sensor.bedroom_t"},
@@ -193,30 +193,30 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_health["statusCode"], 200)
         r_empty = self._req("GET", "/settings")
         self.assertIn('<div class="modal-backdrop">', r_empty["body"])
-        self.assertIn("Р‘С‹СЃС‚СЂС‹Р№ СЃС‚Р°СЂС‚", r_empty["body"])
+        self.assertIn("Быстрый старт", r_empty["body"])
         self.assertTrue((Path(__file__).resolve().parent.parent / "smart_ic_local_bridge" / "src" / "assets" / "onboarding.html").exists())
-        self.assertIn("РћРљ", r_empty["body"])
-        self.assertNotIn("СѓСЃС‚Р°РІРє", r_empty["body"].lower())
+        self.assertIn("ОК", r_empty["body"])
+        self.assertNotIn("уставк", r_empty["body"].lower())
 
         r_dismiss = self._req("POST", "/settings", query_params={"tab": "settings"}, body_text="action=dismiss_onboarding"
         )
         self.assertEqual(r_dismiss["statusCode"], 302)
         r_clean = self._req("GET", "/settings", query_params={"tab": "settings"})
         self.assertNotIn('<div class="modal-backdrop">', r_clean["body"])
-        self.assertIn("+ Р”РѕР±Р°РІРёС‚СЊ РїР°СЂСѓ", r_clean["body"])
-        self.assertIn('class="btn primary">РЎРѕС…СЂР°РЅРёС‚СЊ', r_clean["body"])
+        self.assertIn("+ Добавить пару", r_clean["body"])
+        self.assertIn('class="btn primary">Сохранить', r_clean["body"])
 
         r_new = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "__new__"})
-        self.assertIn("РџСѓР»СЊС‚ Рё РґР°С‚С‡РёРєРё", r_new["body"])
-        self.assertIn("РљРѕРЅРґРёС†РёРѕРЅРµСЂ", r_new["body"])
-        self.assertIn("РђРІС‚Рѕ / РїСѓР»СЊС‚", r_new["body"])
+        self.assertIn("Пульт и датчики", r_new["body"])
+        self.assertIn("Кондиционер", r_new["body"])
+        self.assertIn("Авто / пульт", r_new["body"])
         self.assertNotIn("(slug)", r_new["body"])
         self.assertNotIn("remote.*", r_new["body"])
 
         self.store.upsert_device(
             {
                 "device_id": "living",
-                "device_name": "Р“РѕСЃС‚РёРЅР°СЏ",
+                "device_name": "Гостиная",
                 "ir_device_name": "",
                 "entity_mapping": {"remote_entity": "remote.living", "temperature_sensor": "sensor.living_t"},
             }
@@ -236,7 +236,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             {
                 "user_id": "cloud_u1",
                 "profile_id": "bed_winter",
-                "profile_name": "РЎРїР°Р»СЊРЅСЏ (Р·РёРјР°)",
+                "profile_name": "Спальня (зима)",
                 "hysteresis_c": 0.8,
                 "target_temp_c": 23.0,
                 "season_mode": "winter",
@@ -256,8 +256,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(backup_res["statusCode"], 200)
         self.assertIn("bed_winter", backup_res["body"])
 
-        self.store.upsert_device({"device_id": "cab", "device_name": "РљР°Р±РёРЅРµС‚", "ir_device_name": "lg_cab", "ir_vendor": "LG"})
-        self.store.upsert_device({"device_id": "bed", "device_name": "РЎРїР°Р»СЊРЅСЏ", "ir_device_name": "lg_bed", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "cab", "device_name": "Кабинет", "ir_device_name": "lg_cab", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "bed", "device_name": "Спальня", "ir_device_name": "lg_bed", "ir_vendor": "LG"})
 
         r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "cab"})
         self.assertEqual(r_ir["statusCode"], 200)
@@ -281,17 +281,17 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         r_prof = self._req("GET", "/settings", query_params={"tab": "profiles", "device_id": "cab"})
         self.assertEqual(r_prof["statusCode"], 200)
-        self.assertIn("РЎРѕС…СЂР°РЅРёС‚СЊ РІСЃРµ РїСЂРѕС„РёР»Рё РІ С„Р°Р№Р»", r_prof["body"])
-        self.assertIn("Р’РѕСЃСЃС‚Р°РЅРѕРІРёС‚СЊ РІСЃРµ РїСЂРѕС„РёР»Рё РёР· С„Р°Р№Р»Р°", r_prof["body"])
-        self.assertIn("РЎРѕР·РґР°С‚СЊ РїСЂРѕС„РёР»СЊ", r_prof["body"])
-        self.assertNotIn("СѓСЃС‚Р°РІРє", r_prof["body"].lower())
+        self.assertIn("Сохранить все профили в файл", r_prof["body"])
+        self.assertIn("Восстановить все профили из файла", r_prof["body"])
+        self.assertIn("Создать профиль", r_prof["body"])
+        self.assertNotIn("уставк", r_prof["body"].lower())
 
         r_ren = self._post_follow(
             "action=profile_rename&device_id=cab&profile_id=bed_winter&new_profile_name=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5+%D0%B8%D0%BC%D1%8F",
             query_params={"tab": "profiles", "device_id": "cab"},
         )
         self.assertEqual(r_ren["statusCode"], 200)
-        self.assertEqual(self.store.get_room_profile("bed_winter")["profile_name"], "РќРѕРІРѕРµ РёРјСЏ")
+        self.assertEqual(self.store.get_room_profile("bed_winter")["profile_name"], "Новое имя")
 
         r_del = self._post_follow(
             "action=profile_delete&device_id=cab&profile_id=bed_winter",
@@ -315,7 +315,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         dev = self.store.get_device_state("lg_cab")
         self.assertIsNotNone(dev)
         self.assertEqual(dev["remote_alias"], "cab_ir")
-        self.assertIn("SmartIR Cab вЂ” РљР°Р±РёРЅРµС‚", r_save["body"])
+        self.assertIn("SmartIR Cab — Кабинет", r_save["body"])
 
         # Rename alias
         r_ren = self._post_follow(
@@ -334,8 +334,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "lg_cabinet"}
         )
         self.assertEqual(r_ir["statusCode"], 200)
-        self.assertIn("РљРѕРјР°РЅРґР°: РћР±РѕРіСЂРµРІ (Р·РёРјР°) (on_winter)", r_ir["body"])
-        self.assertIn("РљР»РѕРЅРёСЂРѕРІР°С‚СЊ", r_ir["body"])
+        self.assertIn("Команда: Обогрев (зима) (on_winter)", r_ir["body"])
+        self.assertIn("Клонировать", r_ir["body"])
 
         r_pair_open = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_cabinet"}
         )
@@ -397,8 +397,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         )
         self.assertEqual(r_pair["statusCode"], 200)
         self.assertIn("pair-row-link", r_pair["body"])
-        self.assertIn("РџСѓР»СЊС‚ Р“РѕСЃС‚РµРІР°СЏ вЂ” Р“РѕСЃС‚РµРІР°СЏ", r_pair["body"])
-        self.assertNotIn("РџСѓР»СЊС‚ Р“РѕСЃС‚РµРІР°СЏ (smartir_guest)", r_pair["body"])
+        self.assertIn("Пульт Гостевая — Гостевая", r_pair["body"])
+        self.assertNotIn("Пульт Гостевая (smartir_guest)", r_pair["body"])
 
         # Cannot delete remote or AC while in pair
         ok_r, _ = self.store.delete_remote("smartir_guest")
@@ -411,14 +411,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertIn("readonly", r_edit["body"])
         self.assertIn('class="breadcrumbs"', r_edit["body"])
-        self.assertIn("<h3>РџР°СЂР°: РџСѓР»СЊС‚ Р“РѕСЃС‚РµРІР°СЏ вЂ” Р“РѕСЃС‚РµРІР°СЏ</h3>", r_edit["body"])
-        self.assertNotIn("Рљ СЃРїРёСЃРєСѓ РїР°СЂ", r_edit["body"])
+        self.assertIn("<h3>Пара: Пульт Гостевая — Гостевая</h3>", r_edit["body"])
+        self.assertNotIn("К списку пар", r_edit["body"])
 
         r_ir_bc = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest", "pair_id": "lg_guest"})
         self.assertEqual(r_ir_bc["statusCode"], 200)
         self.assertIn('class="breadcrumbs"', r_ir_bc["body"])
-        self.assertIn("РРљ-РєРѕРґС‹:", r_ir_bc["body"])
-        self.assertNotIn("РќР°Р·Р°Рґ Рє РїР°СЂРµ", r_ir_bc["body"])
+        self.assertIn("ИК-коды:", r_ir_bc["body"])
+        self.assertNotIn("Назад к паре", r_ir_bc["body"])
 
         # 4. Delete pair -> pair gone, remote & AC with IR codes preserved!
         r_del = self._post_follow(
@@ -442,7 +442,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
                 query_params={"tab": "control"},
             )
             self.assertEqual(r_empty["statusCode"], 200)
-            self.assertIn("Р’С‹Р±РµСЂРёС‚Рµ РёР»Рё СЃРѕР·РґР°Р№С‚Рµ РїР°СЂСѓ", r_empty["body"])
+            self.assertIn("Выберите или создайте пару", r_empty["body"])
 
         # Create remote & AC, then try to overwrite via "new" (empty orig_*_alias)
         self.store.upsert_remote({"remote_alias": "rem_a", "remote_name": "Original Remote", "remote_entity": "remote.a"})
@@ -451,7 +451,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             body_text="action=save_remote&orig_remote_alias=&remote_alias=rem_a&remote_ha_device_name=Hacked&remote_entity=remote.a",
         )
         self.assertEqual(r_dup_rem["statusCode"], 200)
-        self.assertIn("СѓР¶Рµ СЃСѓС‰РµСЃС‚РІСѓРµС‚", r_dup_rem["body"])
+        self.assertIn("уже существует", r_dup_rem["body"])
         self.assertEqual(self.store.get_remote("rem_a")["remote_name"], "Original Remote")
 
         self.store.upsert_air_conditioner({"ac_alias": "ac_a", "ac_name": "Original AC", "ir_vendor": "LG"})
@@ -460,7 +460,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             body_text="action=save_ac&orig_ac_alias=&ir_device_name=ac_a&device_name=Hacked+AC&ir_vendor=Samsung",
         )
         self.assertEqual(r_dup_ac["statusCode"], 200)
-        self.assertIn("СѓР¶Рµ СЃСѓС‰РµСЃС‚РІСѓРµС‚", r_dup_ac["body"])
+        self.assertIn("уже существует", r_dup_ac["body"])
         self.assertEqual(self.store.get_air_conditioner("ac_a")["ac_name"], "Original AC")
 
         # Link pair, add telemetry, rename AC via upsert_air_conditioner -> device_id & telemetry follow
@@ -486,25 +486,25 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.gw.states["sensor.living_t"] = {"entity_id": "sensor.living_t", "state": "22.5"}
         self.store.upsert_remote({
             "remote_alias": "rem_living",
-            "remote_name": "РџСѓР»СЊС‚ Р“РѕСЃС‚РёРЅР°СЏ",
+            "remote_name": "Пульт Гостиная",
             "remote_entity": "remote.living",
             "temperature_sensor": "sensor.living_t",
         })
-        self.store.upsert_air_conditioner({"ac_alias": "lg_living", "ac_name": "Р“РѕСЃС‚РёРЅР°СЏ", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_living", "ac_name": "Гостиная", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "lg_living",
-            "device_name": "Р“РѕСЃС‚РёРЅР°СЏ",
+            "device_name": "Гостиная",
             "ac_alias": "lg_living",
             "ir_device_name": "lg_living",
             "remote_alias": "rem_living",
-            "remote_ha_device_name": "РџСѓР»СЊС‚ Р“РѕСЃС‚РёРЅР°СЏ",
+            "remote_ha_device_name": "Пульт Гостиная",
             "entity_mapping": {"remote_entity": "remote.living", "temperature_sensor": "sensor.living_t"},
             "assumed_is_on": True,
         })
         self.store.upsert_regulation_rule({"device_id": "lg_living", "window_start": "22:00", "window_end": "10:00"})
         now = datetime.now(timezone.utc)
         self.store.write_telemetry_point_if_needed(
-            device_id="lg_living", device_name="Р“РѕСЃС‚РёРЅР°СЏ", raw_temp_c=22.5, t_eff=22.5,
+            device_id="lg_living", device_name="Гостиная", raw_temp_c=22.5, t_eff=22.5,
             humidity_pct=45.0, assumed_is_on=True, fsm_state="ACTIVE_ON", season_mode="winter",
             slope_c_h=0.2, status="ok", now_utc=now,
         )
@@ -513,19 +513,19 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_par = self._req("GET", "/settings", query_params={"tab": "params", "device_id": "lg_living"})
         self.assertEqual(r_par["statusCode"], 200)
         self.assertNotIn("tab=params", r_par["body"])
-        self.assertIn("РџСЂРѕС„РёР»Рё", r_par["body"])
+        self.assertIn("Профили", r_par["body"])
 
         # 2. Control tab PWA layout & control_modes
         r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "lg_living"})
         self.assertEqual(r_ctrl["statusCode"], 200)
         self.assertIn("btn-grid", r_ctrl["body"])
-        self.assertIn("Р РµР¶РёРј:", r_ctrl["body"])
-        self.assertIn("Р¦РµР»СЊ, В°C:", r_ctrl["body"])
+        self.assertIn("Режим:", r_ctrl["body"])
+        self.assertIn("Цель, °C:", r_ctrl["body"])
         self.assertIn("histZoomOverlay", r_ctrl["body"])
         self.assertIn('data-pwa-hide="1" href="/settings?tab=profiles', r_ctrl["body"])
 
-        self.assertIn("РЎРѕС…СЂР°РЅРёС‚СЊ</button>", r_ctrl["body"])
-        self.assertNotIn("РџСЂРёРјРµРЅРёС‚СЊ</button>", r_ctrl["body"])
+        self.assertIn("Сохранить</button>", r_ctrl["body"])
+        self.assertNotIn("Применить</button>", r_ctrl["body"])
 
         r_vac = self._post_follow(
             "action=control_modes&device_id=lg_living&mode_cmd=vac_on",
@@ -546,7 +546,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_hist["statusCode"], 200)
         self.assertIn("hist-chart-wrap", r_hist["body"])
         self.assertIn("hist-stats", r_hist["body"])
-        self.assertIn("РРЅС‚РµСЂРІР°Р» (РѕРєРЅРѕ):", r_hist["body"])
+        self.assertIn("Интервал (окно):", r_hist["body"])
 
         # 4. IR file-pick-btn
         r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_living"})
@@ -578,13 +578,13 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         tested_json = json.loads((self.store.get_air_conditioner("lg_living") or {}).get("ir_tested_json") or "{}")
         self.assertTrue(tested_json.get("on_winter", {}).get("ok"))
 
-        # 7. Renaming AC alias via save_ac inside pair editor keeps pair_id synced (no 'РџР°СЂР° РЅРµ РЅР°Р№РґРµРЅР°')
+        # 7. Renaming AC alias via save_ac inside pair editor keeps pair_id synced (no 'Пара не найдена')
         r_ren_ac = self._post_follow(
             "action=save_ac&orig_device_id=lg_living&orig_ac_alias=lg_living&ir_device_name=lg_hall&device_name=%D0%93%D0%BE%D1%81%D1%82%D0%B8%D0%BD%D0%B0%D1%8F&ir_vendor=LG",
             query_params={"tab": "settings"},
         )
         self.assertEqual(r_ren_ac["statusCode"], 200)
-        self.assertNotIn("РџР°СЂР° РЅРµ РЅР°Р№РґРµРЅР°", r_ren_ac["body"])
+        self.assertNotIn("Пара не найдена", r_ren_ac["body"])
         self.assertIn("lg_hall", r_ren_ac["body"])
 
 
@@ -598,18 +598,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         self.store.upsert_remote({
             "remote_alias": "rem_bed",
-            "remote_name": "РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ",
+            "remote_name": "Пульт Спальня",
             "remote_entity": "infrared.bed_ir",
             "temperature_sensor": "sensor.bed_t",
         })
-        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "РЎРїР°Р»СЊРЅСЏ", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "lg_bed",
-            "device_name": "РЎРїР°Р»СЊРЅСЏ",
+            "device_name": "Спальня",
             "ac_alias": "lg_bed",
             "ir_device_name": "lg_bed",
             "remote_alias": "rem_bed",
-            "remote_ha_device_name": "РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ",
+            "remote_ha_device_name": "Пульт Спальня",
             "entity_mapping": {"remote_entity": "infrared.bed_ir", "temperature_sensor": "sensor.bed_t"},
         })
 
@@ -618,8 +618,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_ctrl["statusCode"], 200)
         self.assertIn("wrap wrap-narrow", r_ctrl["body"])
         self.assertIn("grid2-ctrl", r_ctrl["body"])
-        self.assertIn(">РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ вЂ” РЎРїР°Р»СЊРЅСЏ</option>", r_ctrl["body"])
-        self.assertNotIn("РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ (rem_bed) вЂ” РЎРїР°Р»СЊРЅСЏ (lg_bed)", r_ctrl["body"])
+        self.assertIn(">Пульт Спальня — Спальня</option>", r_ctrl["body"])
+        self.assertNotIn("Пульт Спальня (rem_bed) — Спальня (lg_bed)", r_ctrl["body"])
 
         r_hist = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "lg_bed"})
         self.assertEqual(r_hist["statusCode"], 200)
@@ -628,7 +628,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_prof = self._req("GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
         self.assertEqual(r_prof["statusCode"], 200)
         self.assertNotIn("wrap wrap-narrow", r_prof["body"])
-        self.assertIn(">РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ вЂ” РЎРїР°Р»СЊРЅСЏ</option>", r_prof["body"])
+        self.assertIn(">Пульт Спальня — Спальня</option>", r_prof["body"])
 
         # 2. 3-state remote dot (remote.* on -> on, infrared.* -> warn, unavailable -> warn, missing field -> off)
         r_states = {"infrared.bed_ir": "unknown", "remote.bed_ir": "on"}
@@ -678,9 +678,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
     def test_v210_ui_fixes_backup_desc_dirty_guard_and_tabs(self) -> None:
         from runner import dispatch_http_request
-        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t"})
-        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "РЎРїР°Р»СЊРЅСЏ", "ir_vendor": "LG"})
-        self.store.upsert_device({"device_id": "lg_bed", "device_name": "РЎРїР°Р»СЊРЅСЏ", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт Спальня", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "lg_bed", "device_name": "Спальня", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
 
         # 1. Control tab: aligned 1fr 1fr grid, tab order, scroll-restore, zoom fix
         r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
@@ -694,15 +694,15 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         js_txt2 = _b64_css.b64decode(r_js2["body"]).decode("utf-8") if r_js2.get("isBase64Encoded") else str(r_js2["body"])
         self.assertIn("smart_ic_scroll_post", js_txt2)
         self.assertIn("applyZoomLayout", js_txt2)
-        # Tab order: РЈРїСЂР°РІР»РµРЅРёРµ -> РСЃС‚РѕСЂРёСЏ -> РџСЂРѕС„РёР»Рё -> РќР°СЃС‚СЂРѕР№РєРё
-        i_ctrl = b_ctrl.index(">РЈРїСЂР°РІР»РµРЅРёРµ</a>")
-        i_hist = b_ctrl.index(">РСЃС‚РѕСЂРёСЏ</a>")
-        i_prof = b_ctrl.index(">РџСЂРѕС„РёР»Рё</a>")
-        i_sett = b_ctrl.index(">РќР°СЃС‚СЂРѕР№РєРё</a>")
+        # Tab order: Управление -> История -> Профили -> Настройки
+        i_ctrl = b_ctrl.index(">Управление</a>")
+        i_hist = b_ctrl.index(">История</a>")
+        i_prof = b_ctrl.index(">Профили</a>")
+        i_sett = b_ctrl.index(">Настройки</a>")
         self.assertTrue(i_ctrl < i_hist < i_prof < i_sett)
 
         # 2. Profiles tab: edit description icon & POST action
-        self.store.upsert_room_profile("prof1", "РќРѕС‡СЊ", {"target_temp_c": 20.0, "description": "РЎС‚Р°СЂРѕРµ"})
+        self.store.upsert_room_profile("prof1", "Ночь", {"target_temp_c": 20.0, "description": "Старое"})
         r_prof = self._req("GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
         self.assertIn("prof-desc-view", r_prof["body"])
         self.assertIn("prof-desc-plate", r_prof["body"])
@@ -717,7 +717,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             body_text="action=profile_update_desc&profile_id=prof1&new_profile_description=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5+%D0%BE%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D0%B5",
         )
         self.assertEqual(r_desc["statusCode"], 302)
-        self.assertEqual(self.store.get_room_profile("prof1")["params"]["description"], "РќРѕРІРѕРµ РѕРїРёСЃР°РЅРёРµ")
+        self.assertEqual(self.store.get_room_profile("prof1")["params"]["description"], "Новое описание")
 
         # 3. IR editor: dirty-guard modal & Save/Discard buttons
         r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_bed", "pair_id": "lg_bed"})
@@ -739,7 +739,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(bkp_json["schema"], "smart-ic-settings-v1")
 
         # Add extra profile after backup, then restore backup -> extra profile must be gone, orphan telemetry cleaned
-        self.store.upsert_room_profile("extra_prof", "Р›РёС€РЅРёР№", {"target_temp_c": 25.0})
+        self.store.upsert_room_profile("extra_prof", "Лишний", {"target_temp_c": 25.0})
         from urllib.parse import urlencode
         r_rest = self._req("POST",
             "/settings", query_params={"tab": "settings"},
@@ -803,7 +803,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
                 device_id, device_name, remote_ha_device_id, remote_ha_device_name,
                 entity_mapping_json, ir_device_name, ir_pronto_winter, updated_at
             ) VALUES (
-                'living_ac', 'Р“РѕСЃС‚РёРЅР°СЏ', 'ha_rem_1', 'РџСѓР»СЊС‚ Р“РѕСЃС‚РёРЅР°СЏ',
+                'living_ac', 'Гостиная', 'ha_rem_1', 'Пульт Гостиная',
                 '{"remote_entity": "remote.living_ir", "temperature_sensor": "sensor.living_t"}',
                 'lg_living', '0000 006D 0002 0000 0014 0014 0014 003C', '2026-12-20T10:00:00Z'
             );
@@ -848,9 +848,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         from automation import apply_manual_command
         from local_storage import read_recent_logs
 
-        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t"})
-        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "РЎРїР°Р»СЊРЅСЏ", "ir_vendor": "LG"})
-        self.store.upsert_device({"device_id": "lg_bed", "device_name": "РЎРїР°Р»СЊРЅСЏ", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт Спальня", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "lg_bed", "device_name": "Спальня", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
 
         r_pair = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
         self.assertEqual(r_pair["statusCode"], 200)
@@ -956,11 +956,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             CREATE TABLE ic_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
             CREATE TABLE ic_control_state (device_id TEXT PRIMARY KEY, fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF', updated_at TEXT NOT NULL);
             CREATE TABLE ic_telemetry_points (device_id TEXT NOT NULL, ts TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (device_id, ts));
-            INSERT INTO ic_remotes VALUES ('rem_liv', 'РџСѓР»СЊС‚ Р“РѕСЃС‚РёРЅР°СЏ', 'ha_r1', 'remote.living_ir', 'ha_s1', 'Р”Р°С‚С‡РёРє', 'sensor.living_t', 'sensor.living_h', '2026-12-22T00:00:00Z');
-            INSERT INTO ic_air_conditioners VALUES ('ac_liv', 'Р“РѕСЃС‚РёРЅР°СЏ', 'LG', '0000 006D', '', '', '', '', '', '{}', '{}', '2026-12-22T00:00:00Z');
+            INSERT INTO ic_remotes VALUES ('rem_liv', 'Пульт Гостиная', 'ha_r1', 'remote.living_ir', 'ha_s1', 'Датчик', 'sensor.living_t', 'sensor.living_h', '2026-12-22T00:00:00Z');
+            INSERT INTO ic_air_conditioners VALUES ('ac_liv', 'Гостиная', 'LG', '0000 006D', '', '', '', '', '', '{}', '{}', '2026-12-22T00:00:00Z');
             INSERT INTO ic_devices (
                 device_id, device_name, remote_alias, ac_alias, assumed_is_on, season_mode, target_temp_c, updated_at
-            ) VALUES ('ac_liv', 'Р“РѕСЃС‚РёРЅР°СЏ', 'rem_liv', 'ac_liv', 1, 'winter', 20.0, '2026-12-22T00:00:00Z');
+            ) VALUES ('ac_liv', 'Гостиная', 'rem_liv', 'ac_liv', 1, 'winter', 20.0, '2026-12-22T00:00:00Z');
             PRAGMA user_version = 1;
             """
         )
@@ -1002,16 +1002,16 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
     def test_v214_post_migration_fixes_rename_backup_and_clone(self) -> None:
         # 1. Rename remote in v2 (must not reference dropped remote_ha_device_name)
-        self.store.upsert_remote({"remote_alias": "rem_old", "remote_name": "РџСѓР»СЊС‚ 1", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"})
-        self.store.upsert_air_conditioner({"ac_alias": "ac_1", "ac_name": "РљРѕРјРЅР°С‚Р° 1", "ir_vendor": "LG", "ir_pronto_winter": "0000 006D 0002 0000 0010 0010"})
-        self.store.upsert_air_conditioner({"ac_alias": "ac_2", "ac_name": "РљРѕРјРЅР°С‚Р° 2", "ir_vendor": "LG"})
-        self.store.upsert_device({"device_id": "ac_1", "device_name": "РљРѕРјРЅР°С‚Р° 1", "remote_alias": "rem_old", "ac_alias": "ac_1"})
-        self.store.upsert_device({"device_id": "ac_2", "device_name": "РљРѕРјРЅР°С‚Р° 2", "remote_alias": "rem_old", "ac_alias": "ac_2"})
+        self.store.upsert_remote({"remote_alias": "rem_old", "remote_name": "Пульт 1", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_1", "ac_name": "Комната 1", "ir_vendor": "LG", "ir_pronto_winter": "0000 006D 0002 0000 0010 0010"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_2", "ac_name": "Комната 2", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "ac_1", "device_name": "Комната 1", "remote_alias": "rem_old", "ac_alias": "ac_1"})
+        self.store.upsert_device({"device_id": "ac_2", "device_name": "Комната 2", "remote_alias": "rem_old", "ac_alias": "ac_2"})
 
-        self.store.upsert_remote({"remote_alias": "rem_new", "remote_name": "РџСѓР»СЊС‚ 1 РќРѕРІ", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"}, old_alias="rem_old")
+        self.store.upsert_remote({"remote_alias": "rem_new", "remote_name": "Пульт 1 Нов", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"}, old_alias="rem_old")
         d1 = self.store.get_device_state("ac_1")
         self.assertEqual(d1["remote_alias"], "rem_new")
-        self.assertEqual(d1["remote_ha_device_name"], "РџСѓР»СЊС‚ 1 РќРѕРІ")
+        self.assertEqual(d1["remote_ha_device_name"], "Пульт 1 Нов")
 
         # 2. clone_ir_button and clone_ir_settings update ic_air_conditioners in v2
         self.assertTrue(self.store.clone_ir_button("ac_2", "on_winter", "ac_1", "on_winter"))
@@ -1033,7 +1033,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # 4. upsert_device with legacy entity_mapping creates ic_remotes row
         self.store.upsert_device({
             "device_id": "leg_room",
-            "device_name": "Р›РµРіР°СЃРё",
+            "device_name": "Легаси",
             "ac_alias": "ac_1",
             "entity_mapping": {"remote_entity": "remote.leg", "temperature_sensor": "sensor.leg_t"},
         })
@@ -1048,11 +1048,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         from local_storage import append_log
         from report import _compute_device_metrics, build_markdown_report
 
-        self.store.upsert_remote({"remote_alias": "rem_liv", "remote_name": "РџСѓР»СЊС‚ Р“РѕСЃС‚РёРЅР°СЏ", "remote_entity": "remote.liv", "temperature_sensor": "sensor.liv_t"})
-        self.store.upsert_air_conditioner({"ac_alias": "ac_liv", "ac_name": "Р“РѕСЃС‚РёРЅР°СЏ", "ir_vendor": "LG"})
+        self.store.upsert_remote({"remote_alias": "rem_liv", "remote_name": "Пульт Гостиная", "remote_entity": "remote.liv", "temperature_sensor": "sensor.liv_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_liv", "ac_name": "Гостиная", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "ac_liv",
-            "device_name": "Р“РѕСЃС‚РёРЅР°СЏ",
+            "device_name": "Гостиная",
             "remote_alias": "rem_liv",
             "ac_alias": "ac_liv",
             "season_mode": "winter",
@@ -1072,7 +1072,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         for mins, temp, is_on, fsm, slope in sample:
             self.store.write_telemetry_point_if_needed(
                 device_id="ac_liv",
-                device_name="Р“РѕСЃС‚РёРЅР°СЏ",
+                device_name="Гостиная",
                 raw_temp_c=temp,
                 t_eff=temp,
                 humidity_pct=55.0,
@@ -1096,15 +1096,15 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertGreater(m["discomfort_pct"], 0.0)
 
         md = build_markdown_report(self.store, hours=24, device_id="ac_liv")
-        self.assertIn("## 2. РЎРІРѕРґРЅС‹Рµ РјРµС‚СЂРёРєРё РєР°С‡РµСЃС‚РІР° СЂРµРіСѓР»РёСЂРѕРІР°РЅРёСЏ", md)
-        self.assertIn("РљРѕСЂРёРґРѕСЂ РєРѕРјС„РѕСЂС‚Р° (`19.0вЂ“21.0 В°C`)", md)
-        self.assertIn("С†РёРєР»РѕРІ ON **1**", md)
-        self.assertIn("РїСЂРµРґРёРєС‚РѕСЂ `1`", md)
-        self.assertIn("РЅРµС‚ СЂРµР°РєС†РёРё `1`", md)
+        self.assertIn("## 2. Сводные метрики качества регулирования", md)
+        self.assertIn("Коридор комфорта (`19.0–21.0 °C`)", md)
+        self.assertIn("циклов ON **1**", md)
+        self.assertIn("предиктор `1`", md)
+        self.assertIn("нет реакции `1`", md)
     def test_profile_delete_report_and_rename_uniqueness(self) -> None:
-        self.store.upsert_room_profile("p1", "Р“РѕСЃС‚РёРЅР°СЏ", {"target_temp_c": 20.0})
-        self.store.upsert_room_profile("p2", "РЎРїР°Р»СЊРЅСЏ", {"target_temp_c": 18.5})
-        rule = {**default_ic_regulation_rule("liv", "Р“РѕСЃС‚РёРЅР°СЏ"), "profile_id": "p1"}
+        self.store.upsert_room_profile("p1", "Гостиная", {"target_temp_c": 20.0})
+        self.store.upsert_room_profile("p2", "Спальня", {"target_temp_c": 18.5})
+        rule = {**default_ic_regulation_rule("liv", "Гостиная"), "profile_id": "p1"}
         self.store.upsert_regulation_rule(rule)
 
         # Duplicate rename blocked (case-insensitive)
@@ -1112,35 +1112,35 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "action=profile_rename&device_id=liv&profile_id=p1&new_profile_name=%D1%81%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F",
             query_params={"tab": "profiles", "device_id": "liv"},
         )
-        self.assertIn("СѓР¶Рµ СЃСѓС‰РµСЃС‚РІСѓРµС‚", r_dup["body"])
-        self.assertEqual(self.store.get_room_profile("p1")["profile_name"], "Р“РѕСЃС‚РёРЅР°СЏ")
+        self.assertIn("уже существует", r_dup["body"])
+        self.assertEqual(self.store.get_room_profile("p1")["profile_name"], "Гостиная")
 
         # Delete active profile resets rule to custom and reports room name
         r_del = self._post_follow(
             "action=profile_delete&device_id=liv&profile_id=p1",
             query_params={"tab": "profiles", "device_id": "liv"},
         )
-        self.assertIn("РїРµСЂРµРІРµРґРµРЅС‹ РІ custom: Р“РѕСЃС‚РёРЅР°СЏ", r_del["body"])
+        self.assertIn("переведены в custom: Гостиная", r_del["body"])
         self.assertIsNone(self.store.get_room_profile("p1"))
         self.assertEqual(self.store.get_regulation_rule("liv")["profile_id"], "custom")
 
 
     def test_v224_profile_auto_description_and_inpage_confirm_modal(self) -> None:
-        self.store.upsert_device({"device_id": "bed", "device_name": "РЎРїР°Р»СЊРЅСЏ", "season_mode": "winter", "target_temp_c": 18.5})
+        self.store.upsert_device({"device_id": "bed", "device_name": "Спальня", "season_mode": "winter", "target_temp_c": 18.5})
         r_create = self._post_follow(
             "action=control_params&sub_action=create_profile&device_id=bed&season_mode=winter&target_temp_c=18.5"
             "&hysteresis_c=0.5&offset_winter=0.0&win_start=21%3A00&win_end=10%3A00&auto_enabled=1&predictive_enabled=1"
             "&new_profile_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F+%D0%B0%D0%B2%D1%82%D0%BE&new_profile_description=",
             query_params={"tab": "profiles", "device_id": "bed"},
         )
-        self.assertIn("СЃРѕР·РґР°РЅ Рё РїСЂРёРІСЏР·Р°РЅ Рє РїР°СЂРµ", r_create["body"])
+        self.assertIn("создан и привязан к паре", r_create["body"])
         profs = self.store.list_room_profiles()
-        created = next((p for p in profs if p["profile_name"] == "РЎРїР°Р»СЊРЅСЏ Р°РІС‚Рѕ"), None)
+        created = next((p for p in profs if p["profile_name"] == "Спальня авто"), None)
         self.assertIsNotNone(created)
         desc = created["description"]
-        self.assertIn("РўР°СЂРіРµС‚: 18.5В°C", desc)
-        self.assertIn("РћРєРЅРѕ: 21:00вЂ“10:00", desc)
-        self.assertIn("РљР°Р»РёР±СЂРѕРІРєР°", desc)
+        self.assertIn("Таргет: 18.5°C", desc)
+        self.assertIn("Окно: 21:00–10:00", desc)
+        self.assertIn("Калибровка", desc)
         self.assertIn("OLS:", desc)
         self.assertLessEqual(len(desc), 400)
 
@@ -1175,27 +1175,27 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.upsert_remote(
             {
                 "remote_alias": "rem_c",
-                "remote_name": "РџСѓР»СЊС‚ РљРѕРЅС‚СЂР°РєС‚",
+                "remote_name": "Пульт Контракт",
                 "remote_entity": "remote.c1",
                 "temperature_sensor": "sensor.t1",
             }
         )
-        self.store.upsert_air_conditioner({"ac_alias": "ac_c", "ac_name": "РљРѕРЅРґ РљРѕРЅС‚СЂР°РєС‚", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_c", "ac_name": "Конд Контракт", "ir_vendor": "LG"})
         self.store.upsert_device(
             {
                 "device_id": "dev_c",
-                "device_name": "Р“РѕСЃС‚РёРЅР°СЏ",
+                "device_name": "Гостиная",
                 "remote_alias": "rem_c",
                 "ac_alias": "ac_c",
                 "season_mode": "winter",
                 "target_temp_c": 20.0,
             }
         )
-        self.store.upsert_room_profile("p_c", "РџСЂРѕС„РёР»СЊ РљРѕРЅС‚СЂР°РєС‚", {"target_temp_c": 20.0, "description": "desc"})
-        self.store.upsert_regulation_rule({**default_ic_regulation_rule("dev_c", "Р“РѕСЃС‚РёРЅР°СЏ"), "profile_id": "p_c"})
+        self.store.upsert_room_profile("p_c", "Профиль Контракт", {"target_temp_c": 20.0, "description": "desc"})
+        self.store.upsert_regulation_rule({**default_ic_regulation_rule("dev_c", "Гостиная"), "profile_id": "p_c"})
 
         pages: dict[str, str] = {}
-        self.store.upsert_room({"room_name": "Р“РѕСЃС‚РёРЅР°СЏ", "room_alias": "living"})
+        self.store.upsert_room({"room_name": "Гостиная", "room_alias": "living"})
         for tab in ("control", "history", "rooms", "profiles", "weather", "settings"):
             pages[tab] = self._req(
                 "GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
@@ -1248,16 +1248,16 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # 1) save_pair updates remote_entity on existing remote
         self.store.upsert_remote({
             "remote_alias": "rem_bed",
-            "remote_name": "РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ",
+            "remote_name": "Пульт Спальня",
             "ha_device_id": "ha_bed_1",
             "remote_entity": "infrared.bedroom_smartir",
             "temperature_sensor": "sensor.bed_t",
             "humidity_sensor": "sensor.bed_h",
         })
-        self.store.upsert_air_conditioner({"ac_alias": "AC_Bed", "ac_name": "РЎРїР°Р»СЊРЅСЏ", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "AC_Bed", "ac_name": "Спальня", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "AC_Bed",
-            "device_name": "РЎРїР°Р»СЊРЅСЏ",
+            "device_name": "Спальня",
             "remote_alias": "rem_bed",
             "ac_alias": "AC_Bed",
         })
@@ -1322,7 +1322,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         profs_after = self.store.list_room_profiles()
         self.assertEqual(len(profs_after), 1)
         self.assertEqual(profs_after[0]["target_temp_c"], 19.5)
-        self.assertIn("РўР°СЂРіРµС‚: 19.5В°C", profs_after[0]["description"])
+        self.assertIn("Таргет: 19.5°C", profs_after[0]["description"])
 
 
 
@@ -1344,26 +1344,26 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "temperature_sensor": "sensor.bed_t",
         })
         self.assertFalse(v_missing["ok"])
-        self.assertTrue(any("РЅРµ РЅР°Р№РґРµРЅ" in e for e in v_missing["errors"]))
+        self.assertTrue(any("не найден" in e for e in v_missing["errors"]))
 
         # 2) Legacy infrared.* remote is shown in #sel-remote-ent with warning and #wrap-remote-ent visible
         self.store.upsert_remote({
             "remote_alias": "infrared.bed_smartir",
-            "remote_name": "РџСѓР»СЊС‚ РЎРїР°Р»СЊРЅСЏ",
+            "remote_name": "Пульт Спальня",
             "ha_device_id": "ha_bed_1",
             "remote_entity": "infrared.bed_smartir",
             "temperature_sensor": "sensor.bed_t",
         })
-        self.store.upsert_air_conditioner({"ac_alias": "AC_Bed2", "ac_name": "РЎРїР°Р»СЊРЅСЏ", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "AC_Bed2", "ac_name": "Спальня", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "AC_Bed2",
-            "device_name": "РЎРїР°Р»СЊРЅСЏ",
+            "device_name": "Спальня",
             "remote_alias": "infrared.bed_smartir",
             "ac_alias": "AC_Bed2",
         })
         r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Bed2"})
         self.assertEqual(r_edit["statusCode"], 200)
-        self.assertIn("РЅРµ РїРѕРґРґРµСЂР¶РёРІР°РµС‚СЃСЏ вЂ” РІС‹Р±РµСЂРёС‚Рµ remote.*", r_edit["body"])
+        self.assertIn("не поддерживается — выберите remote.*", r_edit["body"])
         self.assertIn('id="wrap-remote-ent" style="display:flex;"', r_edit["body"])
         self.assertIn('onchange="onRemoteEntityChanged();"', r_edit["body"])
 
@@ -1389,11 +1389,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         from datetime import datetime, timezone
         from settings_ui import _build_available_intervals
 
-        self.store.upsert_remote({"remote_alias": "rem_cab", "remote_name": "РџСѓР»СЊС‚ РљР°Р±РёРЅРµС‚", "remote_entity": "remote.cab_ir", "temperature_sensor": "sensor.cab_t"})
-        self.store.upsert_air_conditioner({"ac_alias": "AC_Cab", "ac_name": "РљРѕРЅРґРёС†РёРѕРЅРµСЂ РљР°Р±РёРЅРµС‚", "ir_vendor": "LG"})
+        self.store.upsert_remote({"remote_alias": "rem_cab", "remote_name": "Пульт Кабинет", "remote_entity": "remote.cab_ir", "temperature_sensor": "sensor.cab_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "AC_Cab", "ac_name": "Кондиционер Кабинет", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "AC_Cab",
-            "device_name": "РљРѕРЅРґРёС†РёРѕРЅРµСЂ РљР°Р±РёРЅРµС‚",
+            "device_name": "Кондиционер Кабинет",
             "remote_alias": "rem_cab",
             "ac_alias": "AC_Cab",
         })
@@ -1402,15 +1402,15 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_list = self._req("GET", "/settings", query_params={"tab": "settings"})
         self.assertEqual(r_list["statusCode"], 200)
         self.assertIn('class="pair-item"', r_list["body"])
-        self.assertIn("РџСѓР»СЊС‚ РљР°Р±РёРЅРµС‚ вЂ” РљРѕРЅРґРёС†РёРѕРЅРµСЂ РљР°Р±РёРЅРµС‚", r_list["body"])
-        self.assertNotIn("(rem_cab) вЂ” РљРѕРЅРґРёС†РёРѕРЅРµСЂ РљР°Р±РёРЅРµС‚ (AC_Cab)", r_list["body"])
-        self.assertIn("Р РµРґР°РєС‚РёСЂРѕРІР°С‚СЊ", r_list["body"])
+        self.assertIn("Пульт Кабинет — Кондиционер Кабинет", r_list["body"])
+        self.assertNotIn("(rem_cab) — Кондиционер Кабинет (AC_Cab)", r_list["body"])
+        self.assertIn("Редактировать", r_list["body"])
         self.assertIn("confirmDeletePair(", r_list["body"])
 
         r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Cab"})
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertNotIn("value=\'delete_pair\'", r_edit["body"])
-        self.assertNotIn("РЈРґР°Р»РёС‚СЊ СЌС‚Сѓ РїР°СЂСѓ?", r_edit["body"])
+        self.assertNotIn("Удалить эту пару?", r_edit["body"])
 
         # 2) Applying IR preset keeps btn_mode as 'preset' (single & bulk)
         self._post_follow(
@@ -1439,7 +1439,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             cron_status={"last_cron_at": "2026-12-22T10:00:00Z", "last_cron_ok": True},
         )
         self.assertEqual(r_hist["statusCode"], 200)
-        self.assertIn("РџРѕСЃР»РµРґРЅРёРµ 24 С‡Р°СЃР°", r_hist["body"])
+        self.assertIn("Последние 24 часа", r_hist["body"])
         self.assertIn('data-active-tab="history"', r_hist["body"])
         self.assertIn('data-last-cron-at="2026-12-22T10:00:00Z"', r_hist["body"])
 
@@ -1502,7 +1502,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_authed["statusCode"], 200)
 
         # 5. Report download button moved from History tab to Settings tab, CSS uses @media (max-width: 768px)
-        self.store.upsert_device({"device_id": "d_rep", "device_name": "РљРѕРјРЅР°С‚Р°", "season_mode": "winter", "target_temp_c": 20.0})
+        self.store.upsert_device({"device_id": "d_rep", "device_name": "Комната", "season_mode": "winter", "target_temp_c": 20.0})
         r_hist = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "d_rep"})
         self.assertNotIn("/api/v1/report?download=1", r_hist["body"])
         r_sett = self._req("GET", "/settings", query_params={"tab": "settings"})
@@ -1524,13 +1524,13 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
                 b64 = resolve_ir_b64(pronto_hex=pronto)
                 self.assertTrue(b64.startswith("b64:"), f"Invalid b64 for {pkey}:{cmd}")
 
-        self.store.upsert_air_conditioner({"ac_alias": "lg_living", "ac_name": "Р“РѕСЃС‚РёРЅР°СЏ", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "lg_living", "ac_name": "Гостиная", "ir_vendor": "LG"})
         r_all = self._post_follow(
             "action=apply_ir_preset_all&ac_alias=lg_living&builtin_preset_profile=lg_presets%3Alg_living_long",
             query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_living"},
         )
         self.assertEqual(r_all["statusCode"], 200)
-        self.assertNotIn("РџСЂРѕРїСѓС‰РµРЅС‹", r_all["body"])
+        self.assertNotIn("Пропущены", r_all["body"])
         ac = self.store.get_air_conditioner("lg_living")
         self.assertTrue(str(ac["ir_b64_winter"]).startswith("b64:"))
         self.assertTrue(str(ac["ir_b64_summer"]).startswith("b64:"))
@@ -1554,25 +1554,25 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
                 "pressure": 1015,
                 "pressure_unit": "hPa",
                 "wind_speed": 3.4,
-                "wind_speed_unit": "Рј/СЃ",
+                "wind_speed_unit": "м/с",
                 "friendly_name": "Home Weather",
             },
         }
 
         self.store.upsert_remote({
             "remote_alias": "rem_w",
-            "remote_name": "РџСѓР»СЊС‚",
+            "remote_name": "Пульт",
             "remote_entity": "remote.w_ir",
             "temperature_sensor": "sensor.w_room_t",
         })
         self.store.upsert_air_conditioner({
             "ac_alias": "ac_w",
-            "ac_name": "Р“РѕСЃС‚РёРЅР°СЏ",
+            "ac_name": "Гостиная",
             "ir_vendor": "LG",
         })
         self.store.upsert_device({
             "device_id": "ac_w",
-            "device_name": "Р“РѕСЃС‚РёРЅР°СЏ",
+            "device_name": "Гостиная",
             "remote_alias": "rem_w",
             "ac_alias": "ac_w",
             "season_mode": "winter",
@@ -1580,7 +1580,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "assumed_is_on": False,
         })
         rule = {
-            **default_ic_regulation_rule("ac_w", "Р“РѕСЃС‚РёРЅР°СЏ"),
+            **default_ic_regulation_rule("ac_w", "Гостиная"),
             "window_start": "00:00",
             "window_end": "00:00",
             "hysteresis_c": 1.0,
@@ -1593,14 +1593,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_w["statusCode"], 200)
         self.assertIn('data-pwa-hide="1" href="/settings?tab=weather', r_w["body"])
         b_w = r_w["body"]
-        self.assertLess(b_w.index(">РСЃС‚РѕСЂРёСЏ<"), b_w.index(">РџРѕРіРѕРґР°<"))
-        self.assertLess(b_w.index(">РџРѕРіРѕРґР°<"), b_w.index(">РџСЂРѕС„РёР»Рё<"))
-        self.assertIn("<h3>РџРѕРіРѕРґР°</h3>", b_w)
-        self.assertIn("РСЃС‚РѕС‡РЅРёРє РґР°РЅРЅС‹С…", b_w)
-        self.assertIn("РљСЂРёС‚РµСЂРёРё Р±Р»РѕРєРёСЂРѕРІРєРё РїСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕРіРѕ РІРєР»СЋС‡РµРЅРёСЏ", b_w)
+        self.assertLess(b_w.index(">История<"), b_w.index(">Погода<"))
+        self.assertLess(b_w.index(">Погода<"), b_w.index(">Профили<"))
+        self.assertIn("<h3>Погода</h3>", b_w)
+        self.assertIn("Источник данных", b_w)
+        self.assertIn("Критерии блокировки принудительного включения", b_w)
         self.assertIn('id="chk-weather-ignore"', b_w)
         self.assertIn('id="weather-fields-wrap" class="weather-fieldset" disabled', b_w)
-        self.assertNotIn("РџСЂРѕРіРЅРѕР· РІ HA", b_w)
+        self.assertNotIn("Прогноз в HA", b_w)
         self.assertIn("sensor.outdoor_aqara", b_w)
         self.assertIn("weather.forecast_home", b_w)
 
@@ -1610,12 +1610,12 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             query_params={"tab": "weather"},
         )
         self.assertEqual(r_save["statusCode"], 200)
-        self.assertIn("17.0 В°C", r_save["body"])
-        self.assertIn("РџРµСЂРµРјРµРЅРЅР°СЏ РѕР±Р»Р°С‡РЅРѕСЃС‚СЊ", r_save["body"])
-        self.assertIn("Р’Р»Р°Р¶РЅРѕСЃС‚СЊ: 62%", r_save["body"])
-        self.assertIn("Р±Р»РѕРєРёСЂСѓРµС‚СЃСЏ", r_save["body"])
+        self.assertIn("17.0 °C", r_save["body"])
+        self.assertIn("Переменная облачность", r_save["body"])
+        self.assertIn("Влажность: 62%", r_save["body"])
+        self.assertIn("блокируется", r_save["body"])
         self.assertNotIn('id="weather-fields-wrap" class="weather-fieldset" disabled', r_save["body"])
-        self.assertNotIn("РџСЂРѕРіРЅРѕР· РІ HA", r_save["body"])
+        self.assertNotIn("Прогноз в HA", r_save["body"])
 
         # 2b. Toggle weather_ignore=1 preserves saved entity_id and thresholds
         r_ign = self._post_follow(
@@ -1704,14 +1704,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         }
         self.store.upsert_remote({
             "remote_alias": "rem_ws",
-            "remote_name": "РџСѓР»СЊС‚",
+            "remote_name": "Пульт",
             "remote_entity": "remote.ws_ir",
             "temperature_sensor": "sensor.ws_room_t",
         })
-        self.store.upsert_air_conditioner({"ac_alias": "ac_ws", "ac_name": "РЎРїР°Р»СЊРЅСЏ", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_ws", "ac_name": "Спальня", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "ac_ws",
-            "device_name": "РЎРїР°Р»СЊРЅСЏ",
+            "device_name": "Спальня",
             "remote_alias": "rem_ws",
             "ac_alias": "ac_ws",
             "season_mode": "winter",
@@ -1719,7 +1719,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "assumed_is_on": False,
         })
         self.store.upsert_regulation_rule({
-            **default_ic_regulation_rule("ac_ws", "РЎРїР°Р»СЊРЅСЏ"),
+            **default_ic_regulation_rule("ac_ws", "Спальня"),
             "window_start": "00:00",
             "window_end": "00:00",
             "hysteresis_c": 1.0,
@@ -1729,7 +1729,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # 1. UI renders Safety section and POST saves safety settings
         r_get = self._req("GET", "/settings", query_params={"tab": "weather"})
         self.assertEqual(r_get["statusCode"], 200)
-        self.assertIn("Р‘РµР·РѕРїР°СЃРЅРѕСЃС‚СЊ", r_get["body"])
+        self.assertIn("Безопасность", r_get["body"])
         self.assertIn("chk-weather-safety", r_get["body"])
         self.assertIn("weather_safety_hyst_c", r_get["body"])
 
@@ -1740,8 +1740,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             query_params={"tab": "weather"},
         )
         self.assertEqual(r_post["statusCode"], 200)
-        self.assertIn("РїСѓСЃРєРё РєРѕРјРїСЂРµСЃСЃРѕСЂР°", r_post["body"])
-        self.assertIn("Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅС‹", r_post["body"])
+        self.assertIn("пуски компрессора", r_post["body"])
+        self.assertIn("заблокированы", r_post["body"])
 
         # 2. Outdoor -16.0 <= -15.0 -> relay ON blocked
         now_utc = datetime.now(timezone.utc)
@@ -1789,17 +1789,17 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.gw.states["sensor.outdoor_ok"] = {
             "entity_id": "sensor.outdoor_ok",
             "state": "12.0",
-            "attributes": {"device_class": "temperature", "unit_of_measurement": "В°C", "friendly_name": "Outdoor OK"},
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C", "friendly_name": "Outdoor OK"},
         }
         self.gw.states["sensor.cpu_temperature"] = {
             "entity_id": "sensor.cpu_temperature",
             "state": "55.0",
-            "attributes": {"device_class": "temperature", "unit_of_measurement": "В°C"},
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C"},
         }
         self.gw.states["sensor.diag_temp"] = {
             "entity_id": "sensor.diag_temp",
             "state": "40.0",
-            "attributes": {"device_class": "temperature", "unit_of_measurement": "В°C", "entity_category": "diagnostic"},
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C", "entity_category": "diagnostic"},
         }
         self.gw.states["sensor.bad_unit_temperature"] = {
             "entity_id": "sensor.bad_unit_temperature",
@@ -1809,18 +1809,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.gw.states["sensor.prana_inside_temperature"] = {
             "entity_id": "sensor.prana_inside_temperature",
             "state": "22.0",
-            "attributes": {"device_class": "temperature", "unit_of_measurement": "В°C"},
+            "attributes": {"device_class": "temperature", "unit_of_measurement": "°C"},
         }
         self.store.upsert_remote({
             "remote_alias": "rem_s",
-            "remote_name": "РџСѓР»СЊС‚",
+            "remote_name": "Пульт",
             "remote_entity": "remote.s_ir",
             "temperature_sensor": "sensor.outdoor_ok",
         })
-        self.store.upsert_air_conditioner({"ac_alias": "ac_s", "ac_name": "РљР°Р±РёРЅРµС‚", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_s", "ac_name": "Кабинет", "ir_vendor": "LG"})
         self.store.upsert_device({
             "device_id": "ac_s",
-            "device_name": "РљР°Р±РёРЅРµС‚",
+            "device_name": "Кабинет",
             "remote_alias": "rem_s",
             "ac_alias": "ac_s",
             "season_mode": "winter",
@@ -1836,21 +1836,21 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("sensor.bad_unit_temperature", r_w["body"])
         self.assertNotIn("sensor.prana_inside_temperature", r_w["body"])
 
-        # 2. Control badge shows "РЎРµР·РѕРЅ: РЅРµ Р·Р°РґР°РЅ" initially, Settings has "РЎРµР·РѕРЅ"
+        # 2. Control badge shows "Сезон: не задан" initially, Settings has "Сезон"
         r_c0 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_s"})
-        self.assertIn("РЎРµР·РѕРЅ: РЅРµ Р·Р°РґР°РЅ", r_c0["body"])
+        self.assertIn("Сезон: не задан", r_c0["body"])
         r_set = self._req("GET", "/settings", query_params={"tab": "settings"})
-        self.assertIn("<h3>РЎРµР·РѕРЅ</h3>", r_set["body"])
+        self.assertIn("<h3>Сезон</h3>", r_set["body"])
 
-        # 3. Save full-year winter range -> Control badge shows "РЎРµР·РѕРЅ: Р—РёРјР°"
+        # 3. Save full-year winter range -> Control badge shows "Сезон: Зима"
         r_save = self._post_follow(
             "action=save_season_dates&winter_start=1&winter_end=12&summer_start=&summer_end=",
             query_params={"tab": "settings"},
         )
         self.assertEqual(r_save["statusCode"], 200)
         r_c1 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_s"})
-        self.assertIn("РЎРµР·РѕРЅ: Р—РёРјР°", r_c1["body"])
+        self.assertIn("Сезон: Зима", r_c1["body"])
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1258Z-6a4c8e1f | tests/test_smoke.py | update migration test for SCHEMA_VERSION=4
+# BUILD_END: bld-20261224T1310Z-8c3e1a7f | tests/test_smoke.py | update migration test for SCHEMA_VERSION=4
