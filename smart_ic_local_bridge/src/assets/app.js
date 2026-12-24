@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261224T1135Z-7f9a3e2c | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -723,7 +723,6 @@ function onWeatherSourceChange(sel) {
   if (mWrap) mWrap.style.display = (v === 'manual') ? 'block' : 'none';
 }
 
-// BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.js | add onWeatherSafetyChange toggle for Weather Safety fieldset
 
 function onRoomViewChange(sel, basePath) {
   if (sel && sel.value) {
@@ -745,4 +744,5 @@ function onRoomFormSubmit() {
     inp.value = (opt && opt.value) ? (opt.getAttribute('data-name') || '') : '';
   }
   return true;
-// BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/assets/app.js | room-based pair device filtering and room sensor selector helpers
+}
+// BUILD_END: bld-20261224T1135Z-7f9a3e2c | smart_ic_local_bridge/src/assets/app.js | fix missing closing brace in onRoomFormSubmit and remove stale mid-file BUILD_END
