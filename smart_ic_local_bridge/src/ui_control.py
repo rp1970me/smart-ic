@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_control.py
+# FILE_BUILD: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/ui_control.py
 import html
 from datetime import datetime, timezone, tzinfo
 from typing import Any
@@ -10,7 +10,7 @@ from local_storage import (
     resolve_effective_window,
 )
 from ui_common import _fmt_local_ts, _render_device_selector
-from utils import normalize_hhmm, parse_utc_dt, safe_float
+from utils import normalize_hhmm, parse_utc_dt
 
 
 def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_dev: dict[str, Any] | None, tz: tzinfo) -> str:
@@ -109,4 +109,4 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
               </form>
             </div>
             """
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_control.py | control tab renderer
+# BUILD_END: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/ui_control.py | control tab renderer

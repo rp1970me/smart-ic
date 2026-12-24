@@ -1,7 +1,7 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/automation.py
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -12,6 +12,7 @@ from local_storage import (
     append_log,
     compute_window_status,
     default_ic_regulation_rule,
+    resolve_calendar_season,
     resolve_seasonal_temp_offset,
 )
 from utils import (
@@ -1196,4 +1197,4 @@ def poll_room_sensors_cycle(
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/automation.py | weather safety, calendar season overlay, and poll_room_sensors_cycle
+# BUILD_END: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/automation.py | weather safety, calendar season overlay, and poll_room_sensors_cycle
