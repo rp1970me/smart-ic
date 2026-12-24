@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1310Z-8c3e1a7f | tests/test_techdebt_v5.py
+# FILE_BUILD: bld-20261224T1315Z-9a2e4c1d | tests/test_techdebt_v5.py
 import json
 import os
 import tempfile
@@ -8,7 +8,9 @@ from pathlib import Path
 
 os.environ.setdefault("SMART_IC_AUTH_MODE", "none")
 
+from config import SETTINGS_COOKIE_NAME  # noqa: E402
 from ha_client import DeviceGateway  # noqa: E402
+from local_auth import create_session_token  # noqa: E402
 from local_storage import SCHEMA_VERSION, StateStore  # noqa: E402
 from runner import dispatch_http_request  # noqa: E402
 
@@ -64,7 +66,7 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
             down_gw,
             "POST",
             "/settings",
-            query_params={"tab": "rooms"},
+            query_params={"tab": "rooms"}, headers={"Cookie": f"{SETTINGS_COOKIE_NAME}={create_session_token()}"},
             body_text="action=save_room&room_name=Test&room_alias=t_down&ha_area_id=area_bed",
             client_ip="127.0.0.1",
         )
@@ -125,4 +127,4 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1310Z-8c3e1a7f | tests/test_techdebt_v5.py | unit tests for schema v5, FK, backup validation, HA cache, and thread-local SQLite
+# BUILD_END: bld-20261224T1315Z-9a2e4c1d | tests/test_techdebt_v5.py | unit tests for schema v5, FK, backup validation, HA cache, and thread-local SQLite
