@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -157,7 +157,7 @@ def _render_rooms_tab(
         )
 
     del_room_btn = (
-        '<button type="button" class="btn danger" onclick="openConfirmModal(\'Удалить комнату и все её независимые датчики? Привязанные пары останутся в системе.\', function(){document.getElementById(\'room-delete-form\').submit();}, \'Удалить\');">Удалить комнату</button>'
+        '<button type="button" class="btn danger" data-confirm-msg="Удалить комнату и все её независимые датчики? Привязанные пары останутся в системе." data-confirm-form="room-delete-form" data-confirm-label="Удалить">Удалить комнату</button>'
         if (not is_new and cur_alias)
         else ""
     )
@@ -319,4 +319,4 @@ def _render_rooms_tab(
     </div>
     {sensors_card_html}
     """
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_rooms.py | rooms tab and independent sensor day chart SVG renderer
+# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_rooms.py | use data-confirm-msg for room deletion button

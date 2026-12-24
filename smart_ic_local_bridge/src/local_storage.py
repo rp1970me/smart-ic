@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -163,24 +163,47 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         self.db_path = str(db_path or LOCAL_DB_PATH)
         self._lock = threading.RLock()
         self._conns_lock = threading.Lock()
-        self._conns: list[sqlite3.Connection] = []
+        self._conns: dict[int, tuple[threading.Thread, sqlite3.Connection]] = {}
         self._local = threading.local()
         self._mem_conn: sqlite3.Connection | None = None
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         else:
-            self._mem_conn = self._open_connection(check_same_thread=False)
+            self._mem_conn = self._open_connection()
         self._init_schema()
 
-    def _open_connection(self, *, check_same_thread: bool = True) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=check_same_thread, timeout=15.0)
+    def _prune_dead_connections(self) -> None:
+        dead: list[sqlite3.Connection] = []
+        with self._conns_lock:
+            for tid in list(self._conns.keys()):
+                thr, conn = self._conns[tid]
+                if not thr.is_alive():
+                    dead.append(conn)
+                    del self._conns[tid]
+        for conn in dead:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def _open_connection(self) -> sqlite3.Connection:
+        self._prune_dead_connections()
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA busy_timeout=5000;")
         conn.execute("PRAGMA foreign_keys=ON;")
+        thr = threading.current_thread()
+        tid = thr.ident or id(thr)
         with self._conns_lock:
-            self._conns.append(conn)
+            old = self._conns.get(tid)
+            self._conns[tid] = (thr, conn)
+        if old is not None and old[1] is not conn:
+            try:
+                old[1].close()
+            except sqlite3.Error:
+                pass
         return conn
 
     @property
@@ -189,20 +212,41 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             return self._mem_conn
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            conn = self._open_connection(check_same_thread=True)
+            conn = self._open_connection()
             self._local.conn = conn
         return conn
+
+    def close_thread_connection(self) -> None:
+        if self._mem_conn is not None:
+            return
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            return
+        delattr(self._local, "conn")
+        thr = threading.current_thread()
+        tid = thr.ident or id(thr)
+        with self._conns_lock:
+            cur = self._conns.get(tid)
+            if cur is not None and cur[1] is conn:
+                del self._conns[tid]
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
 
     def close(self) -> None:
         with self._lock:
             with self._conns_lock:
-                conns = list(self._conns)
+                conns = [c for _, c in self._conns.values()]
                 self._conns.clear()
+            checkpointed = False
             for conn in conns:
-                try:
-                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                except sqlite3.Error:
-                    pass
+                if not checkpointed and self.db_path != ":memory:":
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                        checkpointed = True
+                    except sqlite3.Error:
+                        pass
                 try:
                     conn.close()
                 except sqlite3.Error:
@@ -346,4 +390,4 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             m = _norm_month(cfg.get(k))
             self.set_setting(s_key, str(m) if m is not None else "")
         return self.get_season_config()
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/local_storage.py | thread-local SQLite connections, FK pragma, weather and month season config
+# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/local_storage.py | prevent SQLite connection leak across ThreadingHTTPServer threads

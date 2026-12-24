@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -817,4 +817,25 @@ async function openRoomSensorChart(sensorId) {
   }
 }
 
-// BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/assets/app.js | delegated data-confirm-msg handler without inline onclick
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('[data-confirm-msg]') : null;
+  if (!btn) return;
+  e.preventDefault();
+  const msg = btn.getAttribute('data-confirm-msg') || 'Подтвердить действие?';
+  const formId = btn.getAttribute('data-confirm-form') || '';
+  const actId = btn.getAttribute('data-confirm-action-id') || '';
+  const actVal = btn.getAttribute('data-confirm-action-val') || '';
+  const okLabel = btn.getAttribute('data-confirm-label') || 'Удалить';
+  openConfirmModal(msg, function() {
+    if (actId && actVal) {
+      const actEl = document.getElementById(actId);
+      if (actEl) actEl.value = actVal;
+    }
+    const form = formId ? document.getElementById(formId) : btn.closest('form');
+    if (form) {
+      saveScrollForPost();
+      form.submit();
+    }
+  }, okLabel);
+});
+// BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/assets/app.js | add delegated data-confirm-msg handler with optional action override

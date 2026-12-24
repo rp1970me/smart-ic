@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -394,29 +394,32 @@ def make_http_handler(
             if content_len > 0:
                 body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
 
-            res = dispatch_http_request(
-                store=store,
-                gateway=gateway,
-                method=method,
-                path=parsed.path,
-                query_params=q_params,
-                headers=hdrs,
-                body_text=body_text,
-                cron_status=cron_status,
-                client_ip=str(self.client_address[0] or "") if self.client_address else "",
-            )
-            status = int(res.get("statusCode", 200))
-            self.send_response(status)
-            for hk, hv in (res.get("headers") or {}).items():
-                self.send_header(str(hk), str(hv))
-            self.end_headers()
-            body = res.get("body", "")
-            if res.get("isBase64Encoded"):
-                self.wfile.write(base64.b64decode(body))
-            elif isinstance(body, bytes):
-                self.wfile.write(body)
-            else:
-                self.wfile.write(str(body).encode("utf-8"))
+            try:
+                res = dispatch_http_request(
+                    store=store,
+                    gateway=gateway,
+                    method=method,
+                    path=parsed.path,
+                    query_params=q_params,
+                    headers=hdrs,
+                    body_text=body_text,
+                    cron_status=cron_status,
+                    client_ip=str(self.client_address[0] or "") if self.client_address else "",
+                )
+                status = int(res.get("statusCode", 200))
+                self.send_response(status)
+                for hk, hv in (res.get("headers") or {}).items():
+                    self.send_header(str(hk), str(hv))
+                self.end_headers()
+                body = res.get("body", "")
+                if res.get("isBase64Encoded"):
+                    self.wfile.write(base64.b64decode(body))
+                elif isinstance(body, bytes):
+                    self.wfile.write(body)
+                else:
+                    self.wfile.write(str(body).encode("utf-8"))
+            finally:
+                store.close_thread_connection()
 
         def do_GET(self) -> None:
             self._handle("GET")
@@ -495,4 +498,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/runner.py | add /api/v1/rooms/sensor_telemetry endpoint for daily sensor chart
+# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/runner.py | close thread-local SQLite connection after each HTTP request

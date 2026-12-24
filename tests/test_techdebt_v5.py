@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1315Z-9a2e4c1d | tests/test_techdebt_v5.py
+# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | tests/test_techdebt_v5.py
 import json
 import os
 import tempfile
@@ -66,7 +66,8 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
             down_gw,
             "POST",
             "/settings",
-            query_params={"tab": "rooms"}, headers={"Cookie": f"{SETTINGS_COOKIE_NAME}={create_session_token()}"},
+            query_params={"tab": "rooms"},
+            headers={"Cookie": f"{SETTINGS_COOKIE_NAME}={create_session_token()}"},
             body_text="action=save_room&room_name=Test&room_alias=t_down&ha_area_id=area_bed",
             client_ip="127.0.0.1",
         )
@@ -118,13 +119,30 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
                 self.assertIsNotNone(self.store.get_room("r1"))
             except Exception as exc:
                 errs.append(exc)
+            finally:
+                self.store.close_thread_connection()
 
         t = threading.Thread(target=_worker)
         t.start()
         t.join(timeout=5)
         self.assertEqual(errs, [])
 
+    def test_thread_local_sqlite_cleanup_prevents_leak(self) -> None:
+        self.store.upsert_room({"room_name": "R_Leak", "room_alias": "r_leak"})
+        for _ in range(10):
+            t = threading.Thread(target=lambda: self.store.get_room("r_leak"))
+            t.start()
+            t.join(timeout=5)
+        # Next thread triggers _prune_dead_connections()
+        def _final_worker() -> None:
+            self.assertIsNotNone(self.store.get_room("r_leak"))
+            self.store.close_thread_connection()
+        t_last = threading.Thread(target=_final_worker)
+        t_last.start()
+        t_last.join(timeout=5)
+        self.assertLessEqual(len(self.store._conns), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1315Z-9a2e4c1d | tests/test_techdebt_v5.py | unit tests for schema v5, FK, backup validation, HA cache, and thread-local SQLite
+# BUILD_END: bld-20261224T1322Z-5c1e8a3b | tests/test_techdebt_v5.py | add thread-local SQLite cleanup test and session auth header

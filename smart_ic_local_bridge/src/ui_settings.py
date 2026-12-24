@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -492,17 +492,17 @@ def _render_pair_form(
         else '<a class="btn sm disabled" id="btn-ac-detail" href="#" onclick="return false;" title="Сначала сохраните кондиционер" style="pointer-events:none;opacity:.5;">Детально</a>'
     )
     del_rem_btn = (
-        '<button type="button" class="btn sm danger" id="btn-rem-del" onclick="openConfirmModal(\'Удалить этот пульт?\', function(){{document.getElementById(\'pair-action\').value=\'delete_remote\';document.getElementById(\'pair-form\').submit();}}, \'Удалить\');"'
+        '<button type="button" class="btn sm danger" id="btn-rem-del" data-confirm-msg="Удалить этот пульт?" data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_remote" data-confirm-label="Удалить"'
         + (' style="display:none;"' if is_rem_new else '')
         + '>Удалить</button>'
     )
     del_ac_btn = (
-        '<button type="button" class="btn sm danger" id="btn-ac-del" onclick="openConfirmModal(\'Удалить этот кондиционер и все его сохранённые ИК-коды?\', function(){{document.getElementById(\'pair-action\').value=\'delete_ac\';document.getElementById(\'pair-form\').submit();}}, \'Удалить\');"'
+        '<button type="button" class="btn sm danger" id="btn-ac-del" data-confirm-msg="Удалить этот кондиционер и все его сохранённые ИК-коды?" data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_ac" data-confirm-label="Удалить"'
         + (' style="display:none;"' if is_ac_new else '')
         + '>Удалить</button>'
     )
     del_pair_btn = (
-        '<button type="button" class="btn danger" onclick="openConfirmModal(\'Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе.\', function(){{document.getElementById(\'pair-action\').value=\'delete_pair\';document.getElementById(\'pair-form\').submit();}}, \'Удалить\');">Удалить</button>'
+        '<button type="button" class="btn danger" data-confirm-msg="Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе." data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_pair" data-confirm-label="Удалить">Удалить</button>'
         if not is_new and cur_did
         else ""
     )
@@ -738,4 +738,4 @@ def _render_settings_tab_body(
             </div>
             """
     return body, None
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_settings.py | settings tab, pair editor, and IR preset configurator
+# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_settings.py | replace inline onclick openConfirmModal with data-confirm-* attributes
