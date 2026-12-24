@@ -1,4 +1,4 @@
-﻿# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | tests/test_smoke.py
+# FILE_BUILD: bld-20261224T1258Z-6a4c8e1f | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1853,4 +1853,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | tests/test_smoke.py | update migration test for SCHEMA_VERSION=4
+# BUILD_END: bld-20261224T1258Z-6a4c8e1f | tests/test_smoke.py | update migration test for SCHEMA_VERSION=4
