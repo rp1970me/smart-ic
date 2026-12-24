@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261224T1258Z-6a4c8e1f | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -722,6 +722,27 @@ def _try_relay_or_predictive_decision(run: _ControlRun) -> dict[str, Any] | None
     relay_off_hit = assumed_is_on and (t_eff <= turn_off_thr if season_mode == "summer" else t_eff >= turn_off_thr)
     if relay_on_hit or relay_off_hit:
         turn_on_req = bool(relay_on_hit)
+        if turn_on_req:
+            s_blk, s_out_t = _evaluate_weather_safety_block(run.store, run.states_by_id)
+            if s_blk:
+                prev_reason = str(run.after.get("last_reason") or "")
+                run.after["fsm_state"] = "IDLE_OFF"
+                run.after["last_reason"] = "compressor_blocked_weather"
+                run.commit_if_needed()
+                if prev_reason != "compressor_blocked_weather":
+                    append_log(
+                        "ic_compressor_blocked_weather",
+                        {
+                            "device_id": dev_id, "device_name": dev_name, "season_mode": season_mode,
+                            "t_eff": t_eff, "outdoor_temp_c": s_out_t,
+                        },
+                        level="warn",
+                    )
+                return {
+                    "action": "none", "ok": True, "assumed_is_on": False,
+                    "fsm_state": "IDLE_OFF", "reason": "compressor_blocked_weather",
+                    "t_eff": t_eff, "outdoor_temp_c": s_out_t,
+                }
         reason = f"relay_{season_mode}_{'on' if turn_on_req else 'off'}"
         fsm = "ACTIVE_HOLD_ON" if turn_on_req else "HOLD_OFF"
         thr_used = turn_on_thr if turn_on_req else turn_off_thr
@@ -1197,4 +1218,4 @@ def poll_room_sensors_cycle(
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/automation.py | weather safety, calendar season overlay, and poll_room_sensors_cycle
+# BUILD_END: bld-20261224T1258Z-6a4c8e1f | smart_ic_local_bridge/src/automation.py | restore weather safety compressor block on relay turn-on
