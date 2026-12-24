@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -247,7 +247,7 @@ def build_markdown_report(
             h_str = f"{_fmt_num(dev.get('humidity_pct'), 0)} %" if dev.get("humidity_pct") is not None else "—"
             r_alias = str(dev.get("room_alias") or "").strip()
             r_obj = rooms_by_alias.get(r_alias) if r_alias else None
-            room_line = f" | Комната: **{_esc_md(r_obj.get('room_name') or r_alias)}** (`{_esc_md(r_alias)}`)" if r_alias else ""
+            room_line = f" | Комната: **{_esc_md((r_obj or {}).get('room_name') or r_alias)}** (`{_esc_md(r_alias)}`)" if r_alias else ""
             lines.extend(
                 [
                     f"### {dname} (`{_esc_md(did)}`)",
@@ -326,6 +326,13 @@ def build_markdown_report(
     return "\n".join(lines)
 
 
+def _fmt_local_dt(ts_raw: Any, tz: Any) -> str:
+    dt = parse_utc_dt(ts_raw)
+    if dt is None:
+        return _esc_md(ts_raw or "—")
+    return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def build_rooms_telemetry_report(
     store: StateStore,
     *,
@@ -336,14 +343,14 @@ def build_rooms_telemetry_report(
     tz = store.get_active_tz()
     tz_name = store.get_active_tz_name()
     local_now = now_utc.astimezone(tz)
-    raw_date = str(date_str or "").strip()
+    target_date = str(date_str or "").strip() or local_now.strftime("%Y-%m-%d")
     try:
-        day_parsed = datetime.strptime(raw_date, "%Y-%m-%d").date() if raw_date else local_now.date()
+        day_d = datetime.strptime(target_date, "%Y-%m-%d").date()
     except ValueError:
-        day_parsed = local_now.date()
-    target_date = day_parsed.strftime("%Y-%m-%d")
+        day_d = local_now.date()
+        target_date = day_d.strftime("%Y-%m-%d")
 
-    start_local = datetime(day_parsed.year, day_parsed.month, day_parsed.day, 0, 0, 0, tzinfo=tz)
+    start_local = datetime(day_d.year, day_d.month, day_d.day, 0, 0, 0, tzinfo=tz)
     end_local = start_local + timedelta(days=1)
     start_utc = start_local.astimezone(timezone.utc)
     end_utc = end_local.astimezone(timezone.utc)
@@ -355,10 +362,10 @@ def build_rooms_telemetry_report(
         sensors_by_room.setdefault(str(s.get("room_alias") or ""), []).append(s)
 
     types_by_key = {str(st.get("type_key") or ""): st for st in store.list_sensor_types()}
-    pts = store.query_room_sensor_telemetry_range(start_utc, end_utc)
+    all_pts = store.query_room_sensor_telemetry_range(start_utc, end_utc)
     pts_by_sensor: dict[str, list[dict[str, Any]]] = {}
     pts_by_room: dict[str, list[dict[str, Any]]] = {}
-    for p in pts:
+    for p in all_pts:
         pts_by_sensor.setdefault(str(p.get("sensor_id") or ""), []).append(p)
         pts_by_room.setdefault(str(p.get("room_alias") or ""), []).append(p)
 
@@ -367,7 +374,7 @@ def build_rooms_telemetry_report(
         "",
         f"- Сформирован: **{local_now.strftime('%Y-%m-%d %H:%M')}**",
         f"- Сутки выборки: **{target_date}** (`00:00`–`24:00` {tz_name})",
-        f"- Комнат в конфигурации: **{len(rooms)}** | Всего замеров за сутки: **{len(pts)}**",
+        f"- Комнат в конфигурации: **{len(rooms)}** | Всего замеров за сутки: **{len(all_pts)}**",
         "",
     ]
 
@@ -380,10 +387,14 @@ def build_rooms_telemetry_report(
         r_alias = str(r.get("room_alias") or "")
         r_name = _esc_md(r.get("room_name") or r_alias)
         area_lbl = _esc_md(r.get("ha_area_name") or r.get("ha_area_id") or "—")
-        a_m2 = _fmt_num(r.get("area_m2"), 1) if r.get("area_m2") is not None else "—"
-        h_m = _fmt_num(r.get("height_m"), 2) if r.get("height_m") is not None else "—"
+        dims = []
+        if r.get("area_m2") is not None:
+            dims.append(f"Площадь: **{r['area_m2']} м²**")
+        if r.get("height_m") is not None:
+            dims.append(f"Высота: **{r['height_m']:.2f} м**")
+        dim_str = (" | " + " | ".join(dims)) if dims else ""
         lines.append(f"## {r_name} (`{_esc_md(r_alias)}`)")
-        lines.append(f"- Область HA: {area_lbl} | Площадь: **{a_m2} м²** | Высота: **{h_m} м**")
+        lines.append(f"- Область HA: {area_lbl}{dim_str}")
         r_sensors = sensors_by_room.get(r_alias, [])
         if not r_sensors:
             lines.append("- Независимые датчики: _не добавлены_")
@@ -393,58 +404,56 @@ def build_rooms_telemetry_report(
         lines.append("")
         lines.append("| Тип | Сущность HA | Описание | Включён | Точек | Мин | Средн | Макс |")
         lines.append("|---|---|---|---|---|---|---|---|")
-        sensors_by_id = {}
+        sensors_map: dict[str, dict[str, Any]] = {}
         for s in r_sensors:
             sid = str(s.get("sensor_id") or "")
-            sensors_by_id[sid] = s
+            sensors_map[sid] = s
             t_obj = types_by_key.get(str(s.get("sensor_type") or ""), {})
             t_lbl = _esc_md(t_obj.get("label") or s.get("sensor_type") or "—")
-            t_unit = str(t_obj.get("unit") or "")
+            t_unit = str(t_obj.get("unit") or "").strip()
             s_pts = pts_by_sensor.get(sid, [])
             nums = [
                 float(p["value_num"])
                 for p in s_pts
-                if p.get("value_num") is not None and not isinstance(p.get("value_num"), bool) and math.isfinite(float(p["value_num"]))
+                if p.get("value_num") is not None and math.isfinite(float(p["value_num"]))
             ]
-            if nums:
-                u_sfx = f" {t_unit}" if t_unit else ""
-                v_min = f"{_fmt_num(min(nums), 2)}{u_sfx}"
-                v_avg = f"{_fmt_num(sum(nums) / len(nums), 2)}{u_sfx}"
-                v_max = f"{_fmt_num(max(nums), 2)}{u_sfx}"
-            else:
-                v_min = v_avg = v_max = "—"
+            u_sfx = f" {t_unit}" if t_unit else ""
+            mn = f"{min(nums):.2f}{u_sfx}" if nums else "—"
+            av = f"{(sum(nums) / len(nums)):.2f}{u_sfx}" if nums else "—"
+            mx = f"{max(nums):.2f}{u_sfx}" if nums else "—"
             lines.append(
                 f"| {t_lbl} | `{_esc_md(s.get('entity_id'))}` | {_esc_md(s.get('ha_name') or '—')} | "
-                f"{'да' if s.get('enabled') else 'нет'} | {len(s_pts)} | {v_min} | {v_avg} | {v_max} |"
+                f"{'да' if s.get('enabled') else 'нет'} | {len(s_pts)} | {mn} | {av} | {mx} |"
             )
         lines.append("")
-
-        r_pts = sorted(pts_by_room.get(r_alias, []), key=lambda x: (str(x.get("ts") or ""), str(x.get("sensor_type") or ""), str(x.get("sensor_id") or "")))
+        r_pts = sorted(pts_by_room.get(r_alias, []), key=lambda x: str(x.get("ts") or ""))
         if not r_pts:
-            lines.append("_Замеров за выбранные сутки нет._")
+            lines.append("_За выбранные сутки замеров нет._")
             lines.append("")
-            continue
-        lines.append("### Замеры за сутки")
-        lines.append("")
-        lines.append("| Время | Тип | Сущность HA | Значение | Статус |")
-        lines.append("|---|---|---|---|---|")
-        for p in r_pts:
-            ts_dt = parse_utc_dt(p.get("ts")); ts_s = ts_dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S") if ts_dt else str(p.get("ts") or "")
-            stype = str(p.get("sensor_type") or "")
-            t_obj = types_by_key.get(stype, {})
-            t_lbl = _esc_md(t_obj.get("label") or stype or "—")
-            t_unit = str(t_obj.get("unit") or "")
-            s_obj = sensors_by_id.get(str(p.get("sensor_id") or ""), {})
-            eid = _esc_md(s_obj.get("entity_id") or p.get("sensor_id") or "")
-            if p.get("value_num") is not None and not isinstance(p.get("value_num"), bool) and math.isfinite(float(p["value_num"])):
-                val_s = f"{_fmt_num(p['value_num'], 2)}{(' ' + t_unit) if t_unit else ''}"
-            elif p.get("value_text") is not None:
-                val_s = _esc_md(p.get("value_text"))
-            else:
-                val_s = "N/A"
-            lines.append(f"| {ts_s} | {t_lbl} | `{eid}` | {val_s} | {_esc_md(p.get('status') or 'ok')} |")
-        lines.append("")
+        else:
+            lines.append("### Замеры за сутки")
+            lines.append("")
+            lines.append("| Время | Тип | Сущность HA | Значение | Статус |")
+            lines.append("|---|---|---|---|---|")
+            for p in r_pts:
+                sid = str(p.get("sensor_id") or "")
+                s_obj = sensors_map.get(sid) or {}
+                t_obj = types_by_key.get(str(p.get("sensor_type") or ""), {})
+                t_lbl = _esc_md(t_obj.get("label") or p.get("sensor_type") or "—")
+                t_unit = str(t_obj.get("unit") or "").strip()
+                eid = _esc_md(s_obj.get("entity_id") or sid)
+                ts_s = _fmt_local_dt(p.get("ts"), tz)
+                if p.get("value_num") is not None and math.isfinite(float(p["value_num"])):
+                    val_s = f"{float(p['value_num']):.2f}" + (f" {t_unit}" if t_unit else "")
+                elif p.get("value_text") is not None:
+                    val_s = _esc_md(p.get("value_text"))
+                elif str(p.get("status") or "") != "ok":
+                    val_s = "N/A"
+                else:
+                    val_s = "—"
+                lines.append(f"| {ts_s} | {t_lbl} | `{eid}` | {val_s} | {_esc_md(p.get('status') or 'ok')} |")
+            lines.append("")
 
     return "\n".join(lines)
 
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/report.py | build_rooms_telemetry_report with daily room sensor stats and measurements
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/report.py | room_alias in pair report and daily rooms telemetry report

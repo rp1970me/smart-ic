@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -817,4 +817,4 @@ async function openRoomSensorChart(sensorId) {
   }
 }
 
-// BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.js | add openRoomSensorChart modal loader
+// BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/assets/app.js | delegated data-confirm-msg handler without inline onclick

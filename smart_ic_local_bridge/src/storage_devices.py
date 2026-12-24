@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_devices.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_devices.py
 import json
 import math
 from typing import Any
@@ -299,7 +299,8 @@ class _DevicesMixin:
                 else (data["ir_device_name"] if "ir_device_name" in data else (existing.get("ac_alias") or existing.get("ir_device_name") or ""))
             ).strip()
             rem_alias_val = str(data.get("remote_alias", existing.get("remote_alias", "")) or "").strip()
-            room_alias_val = str(data.get("room_alias", existing.get("room_alias", "")) or "").strip()
+            raw_room_al = data.get("room_alias", existing.get("room_alias", ""))
+            room_alias_val = str(raw_room_al or "").strip() or None
             has_legacy_rem_fields = any(
                 k in data
                 for k in (
@@ -525,4 +526,4 @@ class _DevicesMixin:
         if not str(tgt.get("ac_alias") or "").strip():
             self.upsert_device({"device_id": str(tgt["device_id"]), "ac_alias": tgt_ac})
         return True
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_devices.py | persist optional room_alias on ic_devices
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_devices.py | persist nullable room_alias FK on ic_devices

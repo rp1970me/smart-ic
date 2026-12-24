@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -141,7 +141,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
             self.assertEqual(migrated.list_rooms(), [])
             dev = migrated.get_device_state("ac_bed")
             self.assertIsNotNone(dev)
-            self.assertEqual(dev["room_alias"], "")
+            self.assertIsNone(dev["room_alias"])
             stypes = [s["type_key"] for s in migrated.list_sensor_types()]
             self.assertEqual(stypes, ["temperature", "humidity", "co2"])
         finally:
@@ -218,7 +218,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         # 6. Backup & restore preserves rooms and room_sensors
         bkp = self.store.export_all_settings_backup()
         self.store.delete_room("bedroom")
-        self.assertEqual(self.store.get_device_state("ac_bed")["room_alias"], "")
+        self.assertIsNone(self.store.get_device_state("ac_bed")["room_alias"])
         self.assertEqual(self.store.list_room_sensors("bedroom"), [])
         res = self.store.import_all_settings_backup(bkp)
         self.assertEqual(res["rooms"], 1)
@@ -269,7 +269,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
 
         migrated = StateStore(str(v3_db))
         try:
-            self.assertEqual(migrated.get_schema_version(), 4)
+            self.assertEqual(migrated.get_schema_version(), 5)
             cols = {str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_rooms)").fetchall()}
             self.assertIn("height_m", cols)
             self.assertNotIn("volume_m3", cols)
@@ -497,4 +497,4 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1220Z-5d8f2a1c | tests/test_rooms_step1.py | add tests for daily room sensor chart and history extra_sensors overlay
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | tests/test_rooms_step1.py | update schema v5 assertions

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -6,6 +6,7 @@ import os
 import socket
 import ssl
 import struct
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -143,6 +144,15 @@ class DeviceGateway:
         self.ha_url = (ha_url if ha_url is not None else default_url).rstrip("/")
         self.ha_token = ha_token if ha_token is not None else default_token
         self.timeout = float(timeout)
+        self._catalog_lock = threading.Lock()
+        self._catalog_cache: dict[str, Any] | None = None
+        self._catalog_cache_ts: float = 0.0
+        self._catalog_ttl_sec: float = 60.0
+
+    def invalidate_catalog_cache(self) -> None:
+        with self._catalog_lock:
+            self._catalog_cache = None
+            self._catalog_cache_ts = 0.0
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -275,7 +285,20 @@ class DeviceGateway:
             "areas": [x for x in (areas or []) if isinstance(x, dict)],
         }
 
-    def list_available_devices(self, registries: dict[str, Any] | None = None) -> dict[str, Any]:
+    def list_available_devices(
+        self,
+        registries: dict[str, Any] | None = None,
+        *,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        if registries is None and not force_refresh:
+            with self._catalog_lock:
+                if (
+                    self._catalog_cache is not None
+                    and (time.monotonic() - self._catalog_cache_ts) < self._catalog_ttl_sec
+                ):
+                    return self._catalog_cache
+
         regs = registries or self.fetch_registries()
         states = {str(s.get("entity_id") or ""): s for s in self.get_states()}
         areas_by_id = {str(a.get("area_id") or ""): str(a.get("name") or "") for a in regs.get("areas", [])}
@@ -287,6 +310,7 @@ class DeviceGateway:
 
         ir_remotes: list[dict[str, Any]] = []
         climate_sensors: list[dict[str, Any]] = []
+        dev_meta_by_id: dict[str, dict[str, str]] = {}
 
         for dev in regs.get("devices", []):
             if dev.get("disabled_by"):
@@ -295,8 +319,9 @@ class DeviceGateway:
             if not did:
                 continue
             dev_name = str(dev.get("name_by_user") or dev.get("name") or did).strip()
-            area_id = str(dev.get("area_id") or "").strip()
-            area_name = areas_by_id.get(area_id, "")
+            dev_area_id = str(dev.get("area_id") or "").strip()
+            area_name = areas_by_id.get(dev_area_id, "")
+            dev_meta_by_id[did] = {"area_id": dev_area_id, "area_name": area_name, "name": dev_name}
             ents = entities_by_dev.get(did, [])
 
             remotes: list[str] = []
@@ -324,7 +349,7 @@ class DeviceGateway:
                     {
                         "ha_device_id": did,
                         "name": dev_name,
-                        "area_id": area_id,
+                        "area_id": dev_area_id,
                         "area_name": area_name,
                         "remote_entities": remotes,
                         "default_remote_entity": remotes[0],
@@ -336,7 +361,7 @@ class DeviceGateway:
                     {
                         "ha_device_id": did,
                         "name": dev_name,
-                        "area_id": area_id,
+                        "area_id": dev_area_id,
                         "area_name": area_name,
                         "temperature_entities": temp_sensors,
                         "humidity_entities": hum_sensors,
@@ -356,13 +381,19 @@ class DeviceGateway:
             for eid, st_obj in states.items()
             if eid.startswith("sensor.")
         }
-        entity_cat_by_id = {
-            str(e.get("entity_id") or "").strip(): str(e.get("entity_category") or "").strip().lower()
+        ent_meta_by_id = {
+            str(e.get("entity_id") or "").strip(): {
+                "device_id": str(e.get("device_id") or "").strip(),
+                "entity_category": str(e.get("entity_category") or "").strip().lower(),
+                "original_device_class": str(e.get("original_device_class") or "").strip().lower(),
+                "area_id": str(e.get("area_id") or "").strip(),
+            }
             for e in regs.get("entities", [])
-            if e.get("entity_id")
+            if e.get("entity_id") and not e.get("disabled_by")
         }
         weather_entities: list[dict[str, Any]] = []
         temperature_sensors: list[dict[str, Any]] = []
+        room_sensor_candidates: list[dict[str, Any]] = []
         for eid, st_obj in sorted(states.items()):
             attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
             fname = str(attrs.get("friendly_name") or eid).strip()
@@ -384,9 +415,10 @@ class DeviceGateway:
                     }
                 )
             elif eid.startswith("sensor."):
-                dclass = str(attrs.get("device_class") or "").strip().lower()
+                emeta = ent_meta_by_id.get(eid) or {}
+                dclass = str(attrs.get("device_class") or emeta.get("original_device_class") or "").strip().lower()
                 unit = str(attrs.get("unit_of_measurement") or "").strip()
-                ecat = str(attrs.get("entity_category") or entity_cat_by_id.get(eid) or "").strip().lower()
+                ecat = str(attrs.get("entity_category") or emeta.get("entity_category") or "").strip().lower()
                 low_eid = eid.lower()
                 is_sys = any(tok in low_eid for tok in ("cpu_", "_cpu", "processor", "battery_", "_battery", "inside_"))
                 unit_ok = (not unit) or (unit in ("°C", "°F", "C", "F", "K", "℃", "℉"))
@@ -400,57 +432,27 @@ class DeviceGateway:
                             "temperature": t_val,
                         }
                     )
+                if ecat not in ("diagnostic", "config") and (
+                    dclass in ("temperature", "humidity", "carbon_dioxide") or unit.lower() == "ppm"
+                ):
+                    dev_id = str(emeta.get("device_id") or "")
+                    dmeta = dev_meta_by_id.get(dev_id) or {}
+                    a_id = str(emeta.get("area_id") or dmeta.get("area_id") or "")
+                    a_name = areas_by_id.get(a_id, "") or str(dmeta.get("area_name") or "")
+                    room_sensor_candidates.append(
+                        {
+                            "entity_id": eid,
+                            "name": fname,
+                            "device_class": dclass or ("carbon_dioxide" if unit.lower() == "ppm" else ""),
+                            "unit": unit,
+                            "ha_device_id": dev_id,
+                            "area_id": a_id,
+                            "area_name": a_name,
+                            "state": st_str,
+                        }
+                    )
 
-        dev_meta_by_id = {
-            str(d.get("id") or "").strip(): {
-                "area_id": str(d.get("area_id") or "").strip(),
-                "area_name": areas_by_id.get(str(d.get("area_id") or "").strip(), ""),
-            }
-            for d in regs.get("devices", [])
-            if d.get("id") and not d.get("disabled_by")
-        }
-        ent_meta_by_id = {
-            str(e.get("entity_id") or "").strip(): {
-                "device_id": str(e.get("device_id") or "").strip(),
-                "original_device_class": str(e.get("original_device_class") or "").strip().lower(),
-                "area_id": str(e.get("area_id") or "").strip(),
-            }
-            for e in regs.get("entities", [])
-            if e.get("entity_id") and not e.get("disabled_by")
-        }
-        room_sensor_candidates: list[dict[str, Any]] = []
-        for eid, st_obj in sorted(states.items()):
-            if not eid.startswith("sensor."):
-                continue
-            attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
-            emeta = ent_meta_by_id.get(eid) or {}
-            dclass = str(attrs.get("device_class") or emeta.get("original_device_class") or "").strip().lower()
-            unit = str(attrs.get("unit_of_measurement") or "").strip()
-            ecat = str(attrs.get("entity_category") or entity_cat_by_id.get(eid) or "").strip().lower()
-            if ecat in ("diagnostic", "config"):
-                continue
-            if dclass not in ("temperature", "humidity", "carbon_dioxide") and unit.lower() != "ppm":
-                continue
-            fname = str(attrs.get("friendly_name") or eid).strip()
-            st_str = str(st_obj.get("state") or "unknown").strip()
-            dev_id = str(emeta.get("device_id") or "")
-            dmeta = dev_meta_by_id.get(dev_id) or {}
-            a_id = str(emeta.get("area_id") or dmeta.get("area_id") or "")
-            a_name = areas_by_id.get(a_id, "") or str(dmeta.get("area_name") or "")
-            room_sensor_candidates.append(
-                {
-                    "entity_id": eid,
-                    "name": fname,
-                    "device_class": dclass or ("carbon_dioxide" if unit.lower() == "ppm" else ""),
-                    "unit": unit,
-                    "ha_device_id": dev_id,
-                    "area_id": a_id,
-                    "area_name": a_name,
-                    "state": st_str,
-                }
-            )
-
-        return {
+        catalog_out = {
             "ir_remotes": ir_remotes,
             "climate_sensors": climate_sensors,
             "weather_entities": weather_entities,
@@ -460,6 +462,11 @@ class DeviceGateway:
             "remote_states": remote_states,
             "sensor_states": sensor_states,
         }
+        if registries is None:
+            with self._catalog_lock:
+                self._catalog_cache = catalog_out
+                self._catalog_cache_ts = time.monotonic()
+        return catalog_out
 
     def resolve_pair_entities(
         self,
@@ -574,40 +581,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-
-
-def read_outdoor_temperature(
-    states_by_id: dict[str, dict[str, Any]],
-    source: str,
-    entity_id: str = "",
-    manual_temp_c: float | None = None,
-) -> tuple[float | None, str]:
-    """Returns (outdoor_temp_c, status_code). status_code: disabled|manual|manual_invalid|no_entity|unavailable|ok."""
-    src = str(source or "none").strip().lower()
-    if src == "none" or not src:
-        return None, "disabled"
-    if src == "manual":
-        val = _parse_ha_float(manual_temp_c)
-        if val is None:
-            return None, "manual_invalid"
-        return round(val, 2), "manual"
-    eid = str(entity_id or "").strip()
-    if not eid:
-        return None, "no_entity"
-    st_obj = (states_by_id or {}).get(eid)
-    if not _is_state_available(st_obj):
-        return None, "unavailable"
-    if src == "weather":
-        attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
-        val = _parse_ha_float(attrs.get("temperature"))
-        if val is None:
-            return None, "unavailable"
-        return round(val, 2), "ok"
-    if src == "sensor":
-        val = _parse_ha_float(st_obj.get("state"))
-        if val is None:
-            return None, "unavailable"
-        return round(val, 2), "ok"
-    return None, "disabled"
-
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/ha_client.py | include area_id and room_sensor_candidates in HA catalog
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ha_client.py | 60s catalog cache, area_id, weather and room_sensor_candidates

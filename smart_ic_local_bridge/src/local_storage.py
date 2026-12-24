@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
@@ -48,6 +48,7 @@ __all__ = [
     "load_builtin_ir_presets",
     "read_raw_log_text",
     "read_recent_logs",
+    "resolve_calendar_season",
     "resolve_effective_window",
     "resolve_seasonal_temp_offset",
 ]
@@ -78,10 +79,10 @@ def append_log(event: str, data: dict[str, Any] | None = None, level: str = "inf
             if fp.exists() and fp.stat().st_size > _DEFAULT_LOG_MAX_BYTES:
                 bak = fp.with_suffix(".jsonl.1")
                 if bak.exists():
-                    bak.unlink(missing_ok=True)
+                    bak.unlink()
                 fp.replace(bak)
-            with fp.open("a", encoding="utf-8") as fh:
-                fh.write(line)
+            with fp.open("a", encoding="utf-8") as f:
+                f.write(line)
         except OSError:
             pass
 
@@ -90,15 +91,15 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
     fp = _log_file_path()
     if not fp.exists():
         return []
-    n = max(1, min(5000, int(tail)))
+    n = max(1, min(2000, int(tail)))
     with _LOG_LOCK:
         try:
             lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             return []
     out: list[dict[str, Any]] = []
-    for raw in lines[-n:]:
-        s = raw.strip()
+    for ln in lines[-n:]:
+        s = ln.strip()
         if not s:
             continue
         try:
@@ -121,7 +122,39 @@ def read_raw_log_text() -> str:
             return ""
 
 
-class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _RoomsMixin, _TelemetryMixin):
+def _norm_month(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        m = int(s)
+    except (TypeError, ValueError):
+        return None
+    return m if 1 <= m <= 12 else None
+
+
+def _month_in_range(cur: int, start: int, end: int) -> bool:
+    if start <= end:
+        return start <= cur <= end
+    return cur >= start or cur <= end
+
+
+def resolve_calendar_season(now_local: Any, season_cfg: dict[str, Any]) -> str | None:
+    cur = int(now_local.month)
+    ws = _norm_month(season_cfg.get("winter_start"))
+    we = _norm_month(season_cfg.get("winter_end"))
+    ss = _norm_month(season_cfg.get("summer_start"))
+    se = _norm_month(season_cfg.get("summer_end"))
+    if ws is not None and we is not None and _month_in_range(cur, ws, we):
+        return "winter"
+    if ss is not None and se is not None and _month_in_range(cur, ss, se):
+        return "summer"
+    return None
+
+
+class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMixin, _RoomsMixin):
     @staticmethod
     def _append_log(event: str, data: dict[str, Any] | None = None, level: str = "info") -> None:
         append_log(event, data, level=level)
@@ -129,22 +162,54 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _RoomsMixin, 
     def __init__(self, db_path: str = LOCAL_DB_PATH) -> None:
         self.db_path = str(db_path or LOCAL_DB_PATH)
         self._lock = threading.RLock()
+        self._conns_lock = threading.Lock()
+        self._conns: list[sqlite3.Connection] = []
+        self._local = threading.local()
+        self._mem_conn: sqlite3.Connection | None = None
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15.0)
-        self._conn.row_factory = sqlite3.Row
+        else:
+            self._mem_conn = self._open_connection(check_same_thread=False)
         self._init_schema()
+
+    def _open_connection(self, *, check_same_thread: bool = True) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, check_same_thread=check_same_thread, timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=5000;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        with self._conns_lock:
+            self._conns.append(conn)
+        return conn
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        if self._mem_conn is not None:
+            return self._mem_conn
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._open_connection(check_same_thread=True)
+            self._local.conn = conn
+        return conn
 
     def close(self) -> None:
         with self._lock:
-            try:
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            except sqlite3.Error:
-                pass
-            try:
-                self._conn.close()
-            except sqlite3.Error:
-                pass
+            with self._conns_lock:
+                conns = list(self._conns)
+                self._conns.clear()
+            for conn in conns:
+                try:
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                except sqlite3.Error:
+                    pass
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            self._mem_conn = None
+            if hasattr(self._local, "conn"):
+                delattr(self._local, "conn")
 
     def health_check(self) -> bool:
         with self._lock:
@@ -196,63 +261,57 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _RoomsMixin, 
         src = str(self.get_setting("weather_source", "none") or "none").strip().lower()
         if src not in ("none", "sensor", "weather", "manual"):
             src = "none"
-        eid = str(self.get_setting("weather_entity_id", "") or "").strip()
-        def _f(key: str, default: float) -> float:
-            raw = self.get_setting(key, "")
-            if not raw:
-                return default
-            try:
-                v = float(raw)
-                import math as _m
-                return v if _m.isfinite(v) else default
-            except (TypeError, ValueError):
-                return default
         last_src = str(self.get_setting("weather_last_source", "weather") or "weather").strip().lower()
         if last_src not in ("sensor", "weather", "manual"):
             last_src = "weather"
-        if src != "none":
-            last_src = src
+
+        def _f(key: str, default: float) -> float:
+            try:
+                v = float(self.get_setting(key, str(default)))
+                return v if v == v else default
+            except (TypeError, ValueError):
+                return default
+
         return {
             "source": src,
             "last_source": last_src,
-            "entity_id": eid,
-            "manual_temp_c": round(_f("weather_manual_temp_c", 18.0), 1),
-            "winter_warm_c": round(_f("weather_winter_warm_c", 15.0), 1),
-            "summer_cool_c": round(_f("weather_summer_cool_c", 22.0), 1),
+            "entity_id": str(self.get_setting("weather_entity_id", "") or "").strip(),
+            "manual_temp_c": _f("weather_manual_temp_c", 18.0),
+            "winter_warm_c": _f("weather_winter_warm_c", 15.0),
+            "summer_cool_c": _f("weather_summer_cool_c", 22.0),
             "safety_enabled": self.get_setting("weather_safety_enabled", "0") == "1",
-            "safety_min_temp_c": round(_f("weather_safety_min_temp_c", -15.0), 1),
-            "safety_max_temp_c": round(_f("weather_safety_max_temp_c", 43.0), 1),
-            "safety_hyst_c": round(_f("weather_safety_hyst_c", 2.0), 1),
+            "safety_min_temp_c": _f("weather_safety_min_temp_c", -15.0),
+            "safety_max_temp_c": _f("weather_safety_max_temp_c", 43.0),
+            "safety_hyst_c": _f("weather_safety_hyst_c", 2.0),
             "safety_blocked": self.get_setting("weather_safety_blocked", "0") == "1",
         }
 
     def set_weather_safety_blocked(self, blocked: bool) -> None:
-        val = "1" if blocked else "0"
-        if self.get_setting("weather_safety_blocked", "0") != val:
-            self.set_setting("weather_safety_blocked", val)
+        self.set_setting("weather_safety_blocked", "1" if blocked else "0")
 
     def set_weather_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
-        import math as _m
         src = str(cfg.get("source") or "none").strip().lower()
         if src not in ("none", "sensor", "weather", "manual"):
             src = "none"
         eid = str(cfg.get("entity_id") or "").strip()
+
         def _clamp(val: Any, default: float, lo: float, hi: float) -> float:
             try:
                 v = float(val)
-                if not _m.isfinite(v):
+                if v != v:
                     return default
                 return round(max(lo, min(hi, v)), 1)
             except (TypeError, ValueError):
                 return default
-        manual_t = _clamp(cfg.get("manual_temp_c"), 18.0, -40.0, 55.0)
+
+        manual_t = _clamp(cfg.get("manual_temp_c"), 18.0, -40.0, 60.0)
         winter_w = _clamp(cfg.get("winter_warm_c"), 15.0, -20.0, 35.0)
         summer_c = _clamp(cfg.get("summer_cool_c"), 22.0, 0.0, 40.0)
         s_en = bool(cfg.get("safety_enabled", False))
         s_min = _clamp(cfg.get("safety_min_temp_c"), -15.0, -40.0, 20.0)
         s_max = _clamp(cfg.get("safety_max_temp_c"), 43.0, 20.0, 60.0)
-        if s_max <= s_min:
-            s_max = round(min(60.0, s_min + 5.0), 1)
+        if s_min >= s_max:
+            s_min, s_max = -15.0, 43.0
         s_hyst = _clamp(cfg.get("safety_hyst_c"), 2.0, 0.5, 10.0)
         self.set_setting("weather_source", src)
         if src in ("sensor", "weather", "manual"):
@@ -287,37 +346,4 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _RoomsMixin, 
             m = _norm_month(cfg.get(k))
             self.set_setting(s_key, str(m) if m is not None else "")
         return self.get_season_config()
-
-
-def _norm_month(raw: Any) -> int | None:
-    if raw is None or isinstance(raw, bool):
-        return None
-    s = str(raw).strip()
-    if not s or not s.isdigit():
-        return None
-    m = int(s)
-    return m if 1 <= m <= 12 else None
-
-
-def _month_in_range(cur_m: int, start_m: int | None, end_m: int | None) -> bool:
-    if start_m is None or end_m is None:
-        return False
-    if start_m <= end_m:
-        return start_m <= cur_m <= end_m
-    return cur_m >= start_m or cur_m <= end_m
-
-
-def resolve_calendar_season(now_local: Any, season_cfg: dict[str, Any]) -> str | None:
-    cur_m = int(now_local.month)
-    ws = _norm_month(season_cfg.get("winter_start"))
-    we = _norm_month(season_cfg.get("winter_end"))
-    ss = _norm_month(season_cfg.get("summer_start"))
-    se = _norm_month(season_cfg.get("summer_end"))
-    if _month_in_range(cur_m, ws, we):
-        return "winter"
-    if _month_in_range(cur_m, ss, se):
-        return "summer"
-    return None
-
-
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/local_storage.py | wire _RoomsMixin and month-based season config
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/local_storage.py | thread-local SQLite connections, FK pragma, weather and month season config

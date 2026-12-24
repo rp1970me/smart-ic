@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
@@ -114,10 +114,8 @@ class _RoomsMixin:
                 ).fetchone()
                 if dup is not None:
                     raise ValueError(f"Комната с алиасом «{room_alias}» уже существует.")
-                self._conn.execute("UPDATE ic_devices SET room_alias = ? WHERE room_alias = ?", (room_alias, old_a))
-                self._conn.execute("UPDATE ic_room_sensors SET room_alias = ? WHERE room_alias = ?", (room_alias, old_a))
+                self._conn.execute("UPDATE ic_rooms SET room_alias = ? WHERE room_alias = ?", (room_alias, old_a))
                 self._conn.execute("UPDATE ic_room_sensor_telemetry SET room_alias = ? WHERE room_alias = ?", (room_alias, old_a))
-                self._conn.execute("DELETE FROM ic_rooms WHERE room_alias = ?", (old_a,))
 
             self._conn.execute(
                 """
@@ -143,9 +141,6 @@ class _RoomsMixin:
         if not alias:
             return False
         with self._lock, self._conn:
-            self._conn.execute("DELETE FROM ic_room_sensor_telemetry WHERE room_alias = ?", (alias,))
-            self._conn.execute("DELETE FROM ic_room_sensors WHERE room_alias = ?", (alias,))
-            self._conn.execute("UPDATE ic_devices SET room_alias = '' WHERE room_alias = ?", (alias,))
             cur = self._conn.execute("DELETE FROM ic_rooms WHERE room_alias = ?", (alias,))
             return int(cur.rowcount or 0) > 0
 
@@ -344,4 +339,4 @@ class _RoomsMixin:
                     (s_iso, e_iso),
                 ).fetchall()
             return [dict(r) for r in rows]
-# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/storage_rooms.py | support sensor_id filter in query_room_sensor_telemetry_range
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_rooms.py | FK-aware room rename and cascade delete

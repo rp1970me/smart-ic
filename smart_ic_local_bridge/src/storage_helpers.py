@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -56,7 +56,7 @@ def default_ic_regulation_rule(device_id: str, device_name: str = "") -> dict[st
     }
 
 
-def resolve_seasonal_temp_offset(rule: dict[str, Any] | None, season_mode: str) -> float:
+def resolve_seasonal_temp_offset(rule: dict[str, Any] | None, season_mode: str = "winter") -> float:
     r = rule if isinstance(rule, dict) else {}
     return parse_temp_offset(r.get("temp_offset_c"), 0.0)
 
@@ -179,7 +179,6 @@ def device_row_to_ui_dict(row: dict[str, Any]) -> dict[str, Any]:
         else:
             cmd_modes[cmd_k] = "existing"
     d["ir_cmd_modes"] = cmd_modes
-    d["room_alias"] = str(d.get("room_alias") or "").strip()
     d["assumed_is_on"] = bool(d.get("assumed_is_on", False))
     d["vacation_mode"] = bool(d.get("vacation_mode", False))
     d["target_temp_c"] = normalize_target_temp(d.get("target_temp_c"), DEFAULT_TARGET_TEMP_C)
@@ -354,8 +353,9 @@ def build_ic_profile_description(params: dict[str, Any]) -> str:
     ols_s = "да" if bool(p.get("predictive_enabled", True)) else "нет"
     hyst = safe_float(p.get("hysteresis_c"), 1.0)
     margin = safe_float(p.get("overshoot_margin_c"), 2.0)
+    season_raw = str(p.get("season_mode") or "winter").strip().lower()
+    season_lbl = "Лето" if season_raw in ("summer", "cool") else "Зима"
     off_b = parse_temp_offset(p.get("temp_offset_c"), 0.0)
-    s_mode = "лето" if str(p.get("season_mode") or "winter").strip().lower() in ("summer", "cool") else "зима"
     hold_m = safe_int(p.get("min_hold_minutes"), 15)
     start_m = safe_int(p.get("startup_delay_minutes"), 5)
     max_on = safe_int(p.get("max_on_minutes"), 90)
@@ -374,7 +374,7 @@ def build_ic_profile_description(params: dict[str, Any]) -> str:
     desc = (
         f"Таргет: {target_t:.1f}°C | Окно: {ws}–{we} | Авто: {auto_s}, OLS: {ols_s} | "
         f"Гистерезис: {hyst:.1f}°C, cut-off: +{margin:.1f}°C | "
-        f"Калибровка ({s_mode}): {off_b:+.1f}°C | "
+        f"Калибровка ({season_lbl.lower()}): {off_b:+.1f}°C | "
         f"Удержание: {hold_m}м, задержка старта: {start_m}м, max ON/OFF: {max_on}/{max_off}м | "
         f"Плато: проверка {pl_chk}м, порог {pl_slp:.2f}°C/ч, отдых {pl_rst}м | "
         f"OLS: окно {ols_win}м, горизонт {look_m}м, R²>={min_r2:.2f}, slope>={min_slp:.2f}°C/ч, "
@@ -403,4 +403,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return out
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_helpers.py | single profile temp_offset_c and room_alias in device_row_to_ui_dict
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_helpers.py | remove legacy seasonal offset fields

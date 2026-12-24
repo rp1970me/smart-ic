@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _parse_json_dict, _utc_iso, _utc_now
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -13,6 +13,22 @@ class _SchemaMixin:
         with self._lock:
             row = self._conn.execute("PRAGMA user_version").fetchone()
             return int(row[0]) if row else 0
+
+    def _seed_sensor_types_locked(self) -> None:
+        base_types = [
+            ("temperature", "Температура", "°C", "float", '["temperature"]', 10),
+            ("humidity", "Влажность", "%", "float", '["humidity"]', 20),
+            ("co2", "CO₂", "ppm", "float", '["carbon_dioxide"]', 30),
+        ]
+        for type_key, label, unit, value_kind, dc_json, sort_order in base_types:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO ic_sensor_types (
+                    type_key, label, unit, value_kind, ha_device_classes_json, sort_order
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (type_key, label, unit, value_kind, dc_json, sort_order),
+            )
 
     def _create_base_tables_locked(self) -> None:
         ddl_statements = [
@@ -24,12 +40,38 @@ class _SchemaMixin:
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS ic_sensor_types (
+                type_key TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                unit TEXT NOT NULL DEFAULT '',
+                value_kind TEXT NOT NULL DEFAULT 'float',
+                ha_device_classes_json TEXT NOT NULL DEFAULT '[]',
+                sort_order INTEGER NOT NULL DEFAULT 100
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ic_rooms (
+                room_alias TEXT PRIMARY KEY,
+                room_name TEXT NOT NULL,
+                ha_area_id TEXT NOT NULL DEFAULT '',
+                ha_area_name TEXT NOT NULL DEFAULT '',
+                area_m2 REAL,
+                height_m REAL,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique
+                ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''
+            """,
+            """
             CREATE TABLE IF NOT EXISTS ic_devices (
                 device_id TEXT PRIMARY KEY,
                 device_name TEXT NOT NULL,
                 remote_alias TEXT NOT NULL DEFAULT '',
                 ac_alias TEXT NOT NULL DEFAULT '',
-                room_alias TEXT NOT NULL DEFAULT '',
+                room_alias TEXT REFERENCES ic_rooms(room_alias) ON DELETE SET NULL ON UPDATE CASCADE,
                 assumed_is_on INTEGER NOT NULL DEFAULT 0,
                 season_mode TEXT NOT NULL DEFAULT 'winter',
                 target_temp_c REAL NOT NULL DEFAULT 24.0,
@@ -58,8 +100,6 @@ class _SchemaMixin:
                 hysteresis_c REAL NOT NULL DEFAULT 1.0,
                 overshoot_margin_c REAL NOT NULL DEFAULT 2.0,
                 temp_offset_c REAL NOT NULL DEFAULT 0.0,
-                temp_offset_winter_c REAL NOT NULL DEFAULT 0.0,
-                temp_offset_summer_c REAL NOT NULL DEFAULT 0.0,
                 window_start TEXT NOT NULL DEFAULT '22:00',
                 window_end TEXT NOT NULL DEFAULT '10:00',
                 min_hold_minutes INTEGER NOT NULL DEFAULT 15,
@@ -152,36 +192,10 @@ class _SchemaMixin:
             )
             """,
             """
-            CREATE TABLE IF NOT EXISTS ic_sensor_types (
-                type_key TEXT PRIMARY KEY,
-                label TEXT NOT NULL,
-                unit TEXT NOT NULL DEFAULT '',
-                value_kind TEXT NOT NULL DEFAULT 'float',
-                ha_device_classes_json TEXT NOT NULL DEFAULT '[]',
-                sort_order INTEGER NOT NULL DEFAULT 100
-            )
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS ic_rooms (
-                room_alias TEXT PRIMARY KEY,
-                room_name TEXT NOT NULL,
-                ha_area_id TEXT NOT NULL DEFAULT '',
-                ha_area_name TEXT NOT NULL DEFAULT '',
-                area_m2 REAL,
-                height_m REAL,
-                meta_json TEXT NOT NULL DEFAULT '{}',
-                updated_at TEXT NOT NULL
-            )
-            """,
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique
-                ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''
-            """,
-            """
             CREATE TABLE IF NOT EXISTS ic_room_sensors (
                 sensor_id TEXT PRIMARY KEY,
-                room_alias TEXT NOT NULL,
-                sensor_type TEXT NOT NULL,
+                room_alias TEXT NOT NULL REFERENCES ic_rooms(room_alias) ON DELETE CASCADE ON UPDATE CASCADE,
+                sensor_type TEXT NOT NULL REFERENCES ic_sensor_types(type_key),
                 ha_device_id TEXT NOT NULL DEFAULT '',
                 entity_id TEXT NOT NULL,
                 ha_name TEXT NOT NULL DEFAULT '',
@@ -195,7 +209,7 @@ class _SchemaMixin:
             """,
             """
             CREATE TABLE IF NOT EXISTS ic_room_sensor_telemetry (
-                sensor_id TEXT NOT NULL,
+                sensor_id TEXT NOT NULL REFERENCES ic_room_sensors(sensor_id) ON DELETE CASCADE,
                 room_alias TEXT NOT NULL,
                 sensor_type TEXT NOT NULL,
                 ts TEXT NOT NULL,
@@ -258,15 +272,23 @@ class _SchemaMixin:
             self._conn.execute("ALTER TABLE ic_devices ADD COLUMN remote_alias TEXT NOT NULL DEFAULT ''")
         if "ac_alias" not in cols:
             self._conn.execute("ALTER TABLE ic_devices ADD COLUMN ac_alias TEXT NOT NULL DEFAULT ''")
-        self._migrate_split_objects_locked()
+        ctrl_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_control_state)").fetchall()}
+        if "pending_window_off" not in ctrl_cols:
+            self._conn.execute("ALTER TABLE ic_control_state ADD COLUMN pending_window_off INTEGER NOT NULL DEFAULT 0")
+        if "remote_unavailable_since" not in ctrl_cols:
+            self._conn.execute("ALTER TABLE ic_control_state ADD COLUMN remote_unavailable_since TEXT")
+        if "entity_mapping_json" in cols or "ir_pronto_winter" in cols:
+            self._migrate_split_objects_locked()
 
     def _migrate_v1_to_v2_locked(self) -> None:
+        self._create_base_tables_locked()
         cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
         target_cols = {
             "device_id",
             "device_name",
             "remote_alias",
             "ac_alias",
+            "room_alias",
             "assumed_is_on",
             "season_mode",
             "target_temp_c",
@@ -278,7 +300,6 @@ class _SchemaMixin:
         }
         if cols == target_cols:
             return
-        # Ensure any remaining split objects from legacy columns are migrated before dropping them
         if "entity_mapping_json" in cols or "ir_pronto_winter" in cols:
             self._migrate_split_objects_locked()
         self._conn.execute("DROP TABLE IF EXISTS ic_devices_v2")
@@ -289,6 +310,7 @@ class _SchemaMixin:
                 device_name TEXT NOT NULL,
                 remote_alias TEXT NOT NULL DEFAULT '',
                 ac_alias TEXT NOT NULL DEFAULT '',
+                room_alias TEXT,
                 assumed_is_on INTEGER NOT NULL DEFAULT 0,
                 season_mode TEXT NOT NULL DEFAULT 'winter',
                 target_temp_c REAL NOT NULL DEFAULT 24.0,
@@ -300,15 +322,16 @@ class _SchemaMixin:
             )
             """
         )
+        room_expr = "NULLIF(TRIM(room_alias), '')" if "room_alias" in cols else "NULL"
         self._conn.execute(
-            """
+            f"""
             INSERT INTO ic_devices_v2 (
-                device_id, device_name, remote_alias, ac_alias,
+                device_id, device_name, remote_alias, ac_alias, room_alias,
                 assumed_is_on, season_mode, target_temp_c, vacation_mode,
                 temperature_c, humidity_pct, last_command_at, updated_at
             )
             SELECT
-                device_id, device_name, remote_alias, ac_alias,
+                device_id, device_name, remote_alias, ac_alias, {room_expr},
                 assumed_is_on, season_mode, target_temp_c, vacation_mode,
                 temperature_c, humidity_pct, last_command_at, updated_at
             FROM ic_devices
@@ -317,96 +340,16 @@ class _SchemaMixin:
         self._conn.execute("DROP TABLE ic_devices")
         self._conn.execute("ALTER TABLE ic_devices_v2 RENAME TO ic_devices")
 
-
-    def _seed_sensor_types_locked(self) -> None:
-        base_types = [
-            ("temperature", "Температура", "°C", "float", '["temperature"]', 10),
-            ("humidity", "Влажность", "%", "float", '["humidity"]', 20),
-            ("co2", "CO₂", "ppm", "float", '["carbon_dioxide"]', 30),
-        ]
-        for type_key, label, unit, value_kind, dc_json, sort_order in base_types:
-            self._conn.execute(
-                """
-                INSERT OR IGNORE INTO ic_sensor_types (
-                    type_key, label, unit, value_kind, ha_device_classes_json, sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (type_key, label, unit, value_kind, dc_json, sort_order),
-            )
-
     def _migrate_v2_to_v3_locked(self) -> None:
-        cols = {
-            str(r[1])
-            for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()
-        }
+        cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(ic_devices)").fetchall()}
         if "room_alias" not in cols:
-            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN room_alias TEXT NOT NULL DEFAULT ''")
-        for ddl in (
-            """
-            CREATE TABLE IF NOT EXISTS ic_sensor_types (
-                type_key TEXT PRIMARY KEY,
-                label TEXT NOT NULL,
-                unit TEXT NOT NULL DEFAULT '',
-                value_kind TEXT NOT NULL DEFAULT 'float',
-                ha_device_classes_json TEXT NOT NULL DEFAULT '[]',
-                sort_order INTEGER NOT NULL DEFAULT 100
-            )
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS ic_rooms (
-                room_alias TEXT PRIMARY KEY,
-                room_name TEXT NOT NULL,
-                ha_area_id TEXT NOT NULL DEFAULT '',
-                ha_area_name TEXT NOT NULL DEFAULT '',
-                area_m2 REAL,
-                height_m REAL,
-                meta_json TEXT NOT NULL DEFAULT '{}',
-                updated_at TEXT NOT NULL
-            )
-            """,
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique
-                ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''
-            """,
-            """
-            CREATE TABLE IF NOT EXISTS ic_room_sensors (
-                sensor_id TEXT PRIMARY KEY,
-                room_alias TEXT NOT NULL,
-                sensor_type TEXT NOT NULL,
-                ha_device_id TEXT NOT NULL DEFAULT '',
-                entity_id TEXT NOT NULL,
-                ha_name TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1,
-                updated_at TEXT NOT NULL
-            )
-            """,
-            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensors_room ON ic_room_sensors(room_alias)",
-            """
-            CREATE TABLE IF NOT EXISTS ic_room_sensor_telemetry (
-                sensor_id TEXT NOT NULL,
-                room_alias TEXT NOT NULL,
-                sensor_type TEXT NOT NULL,
-                ts TEXT NOT NULL,
-                value_num REAL,
-                value_text TEXT,
-                status TEXT NOT NULL DEFAULT 'ok',
-                expires_at INTEGER NOT NULL,
-                PRIMARY KEY (sensor_id, ts)
-            )
-            """,
-            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_room_ts ON ic_room_sensor_telemetry(room_alias, ts)",
-            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_expires ON ic_room_sensor_telemetry(expires_at)",
-        ):
-            self._conn.execute(ddl)
-        self._seed_sensor_types_locked()
-
+            self._conn.execute("ALTER TABLE ic_devices ADD COLUMN room_alias TEXT")
+        self._create_base_tables_locked()
 
     def _migrate_v3_to_v4_locked(self) -> None:
-        cols = {
-            str(r[1])
-            for r in self._conn.execute("PRAGMA table_info(ic_rooms)").fetchall()
-        }
-        if "height_m" not in cols:
+        self._create_base_tables_locked()
+        r_cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(ic_rooms)").fetchall()}
+        if "height_m" not in r_cols:
             self._conn.execute("DROP TABLE IF EXISTS ic_rooms_v4")
             self._conn.execute(
                 """
@@ -436,7 +379,6 @@ class _SchemaMixin:
             )
             self._conn.execute("DROP TABLE ic_rooms")
             self._conn.execute("ALTER TABLE ic_rooms_v4 RENAME TO ic_rooms")
-        # Ensure unique ha_area_id before creating unique partial index
         rows = self._conn.execute(
             "SELECT room_alias, ha_area_id FROM ic_rooms WHERE ha_area_id <> '' ORDER BY updated_at DESC, room_alias"
         ).fetchall()
@@ -454,11 +396,195 @@ class _SchemaMixin:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''"
         )
 
+    def _migrate_v4_to_v5_locked(self) -> None:
+        self._create_base_tables_locked()
+        # 1. Drop legacy temp_offset_winter_c / temp_offset_summer_c from ic_regulation_rules
+        rule_cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(ic_regulation_rules)").fetchall()}
+        if "temp_offset_winter_c" in rule_cols or "temp_offset_summer_c" in rule_cols:
+            self._conn.execute("DROP TABLE IF EXISTS ic_regulation_rules_v5")
+            self._conn.execute(
+                """
+                CREATE TABLE ic_regulation_rules_v5 (
+                    device_id TEXT PRIMARY KEY,
+                    device_name TEXT NOT NULL DEFAULT '',
+                    profile_id TEXT NOT NULL DEFAULT 'custom',
+                    auto_enabled INTEGER NOT NULL DEFAULT 1,
+                    predictive_enabled INTEGER NOT NULL DEFAULT 1,
+                    hysteresis_c REAL NOT NULL DEFAULT 1.0,
+                    overshoot_margin_c REAL NOT NULL DEFAULT 2.0,
+                    temp_offset_c REAL NOT NULL DEFAULT 0.0,
+                    window_start TEXT NOT NULL DEFAULT '22:00',
+                    window_end TEXT NOT NULL DEFAULT '10:00',
+                    min_hold_minutes INTEGER NOT NULL DEFAULT 15,
+                    startup_delay_minutes INTEGER NOT NULL DEFAULT 5,
+                    max_on_minutes INTEGER NOT NULL DEFAULT 90,
+                    max_off_minutes INTEGER NOT NULL DEFAULT 0,
+                    plateau_check_minutes INTEGER NOT NULL DEFAULT 45,
+                    plateau_slope_c_h REAL NOT NULL DEFAULT 0.08,
+                    plateau_rest_minutes INTEGER NOT NULL DEFAULT 35,
+                    ols_window_minutes INTEGER NOT NULL DEFAULT 30,
+                    look_ahead_minutes INTEGER NOT NULL DEFAULT 15,
+                    min_r2 REAL NOT NULL DEFAULT 0.55,
+                    min_slope_c_h REAL NOT NULL DEFAULT 0.15,
+                    min_points INTEGER NOT NULL DEFAULT 5,
+                    smooth_points INTEGER NOT NULL DEFAULT 3,
+                    gradient_check_min_delta_c REAL NOT NULL DEFAULT 0.1,
+                    max_retry_count INTEGER NOT NULL DEFAULT 3,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                INSERT INTO ic_regulation_rules_v5 (
+                    device_id, device_name, profile_id, auto_enabled, predictive_enabled,
+                    hysteresis_c, overshoot_margin_c, temp_offset_c,
+                    window_start, window_end, min_hold_minutes, startup_delay_minutes,
+                    max_on_minutes, max_off_minutes, plateau_check_minutes, plateau_slope_c_h,
+                    plateau_rest_minutes, ols_window_minutes, look_ahead_minutes, min_r2,
+                    min_slope_c_h, min_points, smooth_points, gradient_check_min_delta_c,
+                    max_retry_count, updated_at
+                )
+                SELECT
+                    device_id, device_name, profile_id, auto_enabled, predictive_enabled,
+                    hysteresis_c, overshoot_margin_c, temp_offset_c,
+                    window_start, window_end, min_hold_minutes, startup_delay_minutes,
+                    max_on_minutes, max_off_minutes, plateau_check_minutes, plateau_slope_c_h,
+                    plateau_rest_minutes, ols_window_minutes, look_ahead_minutes, min_r2,
+                    min_slope_c_h, min_points, smooth_points, gradient_check_min_delta_c,
+                    max_retry_count, updated_at
+                FROM ic_regulation_rules
+                """
+            )
+            self._conn.execute("DROP TABLE ic_regulation_rules")
+            self._conn.execute("ALTER TABLE ic_regulation_rules_v5 RENAME TO ic_regulation_rules")
+
+        # 2. Rebuild ic_devices with FK room_alias -> ic_rooms(room_alias) ON DELETE SET NULL ON UPDATE CASCADE
+        self._conn.execute("DROP TABLE IF EXISTS ic_devices_v5")
+        self._conn.execute(
+            """
+            CREATE TABLE ic_devices_v5 (
+                device_id TEXT PRIMARY KEY,
+                device_name TEXT NOT NULL,
+                remote_alias TEXT NOT NULL DEFAULT '',
+                ac_alias TEXT NOT NULL DEFAULT '',
+                room_alias TEXT REFERENCES ic_rooms(room_alias) ON DELETE SET NULL ON UPDATE CASCADE,
+                assumed_is_on INTEGER NOT NULL DEFAULT 0,
+                season_mode TEXT NOT NULL DEFAULT 'winter',
+                target_temp_c REAL NOT NULL DEFAULT 24.0,
+                vacation_mode INTEGER NOT NULL DEFAULT 0,
+                temperature_c REAL,
+                humidity_pct REAL,
+                last_command_at TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            INSERT INTO ic_devices_v5 (
+                device_id, device_name, remote_alias, ac_alias, room_alias,
+                assumed_is_on, season_mode, target_temp_c, vacation_mode,
+                temperature_c, humidity_pct, last_command_at, updated_at
+            )
+            SELECT
+                d.device_id,
+                d.device_name,
+                d.remote_alias,
+                d.ac_alias,
+                CASE
+                    WHEN TRIM(COALESCE(d.room_alias, '')) <> ''
+                         AND EXISTS (SELECT 1 FROM ic_rooms r WHERE r.room_alias = d.room_alias)
+                    THEN d.room_alias
+                    ELSE NULL
+                END,
+                d.assumed_is_on, d.season_mode, d.target_temp_c, d.vacation_mode,
+                d.temperature_c, d.humidity_pct, d.last_command_at, d.updated_at
+            FROM ic_devices d
+            """
+        )
+        self._conn.execute("DROP TABLE ic_devices")
+        self._conn.execute("ALTER TABLE ic_devices_v5 RENAME TO ic_devices")
+
+        # 3. Rebuild ic_room_sensors with FK room_alias -> ic_rooms & sensor_type -> ic_sensor_types
+        self._conn.execute("DROP TABLE IF EXISTS ic_room_sensors_v5")
+        self._conn.execute(
+            """
+            CREATE TABLE ic_room_sensors_v5 (
+                sensor_id TEXT PRIMARY KEY,
+                room_alias TEXT NOT NULL REFERENCES ic_rooms(room_alias) ON DELETE CASCADE ON UPDATE CASCADE,
+                sensor_type TEXT NOT NULL REFERENCES ic_sensor_types(type_key),
+                ha_device_id TEXT NOT NULL DEFAULT '',
+                entity_id TEXT NOT NULL,
+                ha_name TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            INSERT INTO ic_room_sensors_v5 (
+                sensor_id, room_alias, sensor_type, ha_device_id,
+                entity_id, ha_name, enabled, updated_at
+            )
+            SELECT
+                s.sensor_id, s.room_alias, s.sensor_type, s.ha_device_id,
+                s.entity_id, s.ha_name, s.enabled, s.updated_at
+            FROM ic_room_sensors s
+            WHERE EXISTS (SELECT 1 FROM ic_rooms r WHERE r.room_alias = s.room_alias)
+              AND EXISTS (SELECT 1 FROM ic_sensor_types t WHERE t.type_key = s.sensor_type)
+            """
+        )
+        self._conn.execute("DROP TABLE ic_room_sensors")
+        self._conn.execute("ALTER TABLE ic_room_sensors_v5 RENAME TO ic_room_sensors")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_ic_room_sensors_room ON ic_room_sensors(room_alias)")
+
+        # 4. Rebuild ic_room_sensor_telemetry with FK sensor_id -> ic_room_sensors ON DELETE CASCADE
+        self._conn.execute("DROP TABLE IF EXISTS ic_room_sensor_telemetry_v5")
+        self._conn.execute(
+            """
+            CREATE TABLE ic_room_sensor_telemetry_v5 (
+                sensor_id TEXT NOT NULL REFERENCES ic_room_sensors(sensor_id) ON DELETE CASCADE,
+                room_alias TEXT NOT NULL,
+                sensor_type TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                value_num REAL,
+                value_text TEXT,
+                status TEXT NOT NULL DEFAULT 'ok',
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (sensor_id, ts)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            INSERT INTO ic_room_sensor_telemetry_v5 (
+                sensor_id, room_alias, sensor_type, ts,
+                value_num, value_text, status, expires_at
+            )
+            SELECT
+                t.sensor_id, t.room_alias, t.sensor_type, t.ts,
+                t.value_num, t.value_text, t.status, t.expires_at
+            FROM ic_room_sensor_telemetry t
+            WHERE EXISTS (SELECT 1 FROM ic_room_sensors s WHERE s.sensor_id = t.sensor_id)
+            """
+        )
+        self._conn.execute("DROP TABLE ic_room_sensor_telemetry")
+        self._conn.execute("ALTER TABLE ic_room_sensor_telemetry_v5 RENAME TO ic_room_sensor_telemetry")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_room_ts ON ic_room_sensor_telemetry(room_alias, ts)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_expires ON ic_room_sensor_telemetry(expires_at)"
+        )
+
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._conn.execute("PRAGMA busy_timeout=5000;")
+            self._conn.execute("PRAGMA foreign_keys=ON;")
 
             tbl_row = self._conn.execute(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -495,30 +621,35 @@ class _SchemaMixin:
                 2: self._migrate_v1_to_v2_locked,
                 3: self._migrate_v2_to_v3_locked,
                 4: self._migrate_v3_to_v4_locked,
+                5: self._migrate_v4_to_v5_locked,
             }
-            for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
-                fn = migrations.get(target_ver)
-                if fn is None:
-                    raise RuntimeError(f"Missing DB migration step for version {target_ver}")
-                try:
-                    if not self._conn.in_transaction:
-                        self._conn.execute("BEGIN")
-                    fn()
-                    self._conn.execute(f"PRAGMA user_version = {int(target_ver)}")
-                    self._conn.commit()
-                    self._append_log(
-                        "db_migration_step_ok",
-                        {"from_version": target_ver - 1, "to_version": target_ver},
-                    )
-                except Exception as exc:
-                    if self._conn.in_transaction:
-                        self._conn.rollback()
-                    self._append_log(
-                        "db_migration_failed",
-                        {"from_version": target_ver - 1, "to_version": target_ver, "error": str(exc)},
-                        level="error",
-                    )
-                    raise
+            self._conn.execute("PRAGMA foreign_keys=OFF;")
+            try:
+                for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
+                    fn = migrations.get(target_ver)
+                    if fn is None:
+                        raise RuntimeError(f"Missing DB migration step for version {target_ver}")
+                    try:
+                        if not self._conn.in_transaction:
+                            self._conn.execute("BEGIN")
+                        fn()
+                        self._conn.execute(f"PRAGMA user_version = {int(target_ver)}")
+                        self._conn.commit()
+                        self._append_log(
+                            "db_migration_step_ok",
+                            {"from_version": target_ver - 1, "to_version": target_ver},
+                        )
+                    except Exception as exc:
+                        if self._conn.in_transaction:
+                            self._conn.rollback()
+                        self._append_log(
+                            "db_migration_failed",
+                            {"from_version": target_ver - 1, "to_version": target_ver, "error": str(exc)},
+                            level="error",
+                        )
+                        raise
+            finally:
+                self._conn.execute("PRAGMA foreign_keys=ON;")
 
     def _migrate_split_objects_locked(self) -> None:
         now_iso = _utc_iso()
@@ -540,28 +671,27 @@ class _SchemaMixin:
                     """,
                     (
                         ac_alias,
-                        str(d.get("device_name") or ac_alias).strip(),
-                        str(d.get("ir_vendor") or "").strip(),
-                        str(d.get("ir_pronto_winter") or "").strip(),
-                        str(d.get("ir_pronto_summer") or "").strip(),
-                        str(d.get("ir_pronto_off") or "").strip(),
-                        str(d.get("ir_b64_winter") or "").strip(),
-                        str(d.get("ir_b64_summer") or "").strip(),
-                        str(d.get("ir_b64_off") or "").strip(),
+                        str(d.get("device_name") or ac_alias),
+                        str(d.get("ir_vendor") or ""),
+                        str(d.get("ir_pronto_winter") or ""),
+                        str(d.get("ir_pronto_summer") or ""),
+                        str(d.get("ir_pronto_off") or ""),
+                        str(d.get("ir_b64_winter") or ""),
+                        str(d.get("ir_b64_summer") or ""),
+                        str(d.get("ir_b64_off") or ""),
                         str(d.get("ir_cmd_modes_json") or "{}"),
                         str(d.get("ir_tested_json") or "{}"),
                         str(d.get("updated_at") or now_iso),
                     ),
                 )
-                if not str(d.get("ac_alias") or "").strip():
-                    self._conn.execute("UPDATE ic_devices SET ac_alias=? WHERE device_id=?", (ac_alias, did))
-
             rem_eid = str(em.get("remote_entity") or "").strip()
-            rem_ha_id = str(d.get("remote_ha_device_id") or "").strip()
+            rem_ha = str(d.get("remote_ha_device_id") or "").strip()
             rem_alias = str(d.get("remote_alias") or "").strip()
-            if not rem_alias and (rem_ha_id or rem_eid):
-                rem_alias = rem_eid.split(".", 1)[-1] if rem_eid else rem_ha_id
-            if rem_alias:
+            if not rem_alias:
+                rem_alias = rem_eid.split(".", 1)[-1] if rem_eid else rem_ha
+            if not rem_alias and did:
+                rem_alias = f"rem_{did}"
+            if rem_alias and (rem_eid or rem_ha or em.get("temperature_sensor") or em.get("humidity_sensor")):
                 self._conn.execute(
                     """
                     INSERT OR IGNORE INTO ic_remotes (
@@ -572,16 +702,18 @@ class _SchemaMixin:
                     """,
                     (
                         rem_alias,
-                        str(d.get("remote_ha_device_name") or rem_alias).strip(),
-                        rem_ha_id,
+                        str(d.get("remote_ha_device_name") or rem_alias),
+                        rem_ha,
                         rem_eid,
-                        str(d.get("sensor_ha_device_id") or "").strip(),
-                        str(d.get("sensor_ha_device_name") or "").strip(),
-                        str(em.get("temperature_sensor") or "").strip(),
-                        str(em.get("humidity_sensor") or "").strip(),
+                        str(em.get("sensor_ha_device_id") or ""),
+                        str(em.get("sensor_ha_device_name") or ""),
+                        str(em.get("temperature_sensor") or ""),
+                        str(em.get("humidity_sensor") or ""),
                         str(d.get("updated_at") or now_iso),
                     ),
                 )
-                if not str(d.get("remote_alias") or "").strip():
-                    self._conn.execute("UPDATE ic_devices SET remote_alias=? WHERE device_id=?", (rem_alias, did))
-# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_schema.py | schema v4 with ic_rooms.height_m and unique ha_area_id index
+            self._conn.execute(
+                "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
+                (ac_alias, rem_alias, did),
+            )
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_schema.py | schema v5 with foreign keys and drop legacy seasonal offset columns

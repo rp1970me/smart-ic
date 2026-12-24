@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -15,6 +15,7 @@ from local_auth import (
     render_auth_error_page,
 )
 from local_storage import (
+    append_log,
     StateStore,
     compute_next_window_boundary_utc,
     default_ic_regulation_rule,
@@ -1075,18 +1076,21 @@ def _post_save_room(ctx: _PostCtx) -> None:
     if ha_aid:
         try:
             cat = ctx.gateway.list_available_devices()
-            areas = cat.get("areas") or []
-            if areas:
-                area_map = {str(a.get("area_id") or "").strip(): str(a.get("name") or "").strip() for a in areas if a.get("area_id")}
-                if ha_aid not in area_map:
-                    ctx.room_alias = old_a or "__new__"
-                    ctx.msg = f"Область HA «{ha_aid}» не найдена в Home Assistant."
-                    ctx.lvl = "err"
-                    return
-                if not ha_aname:
-                    ha_aname = area_map[ha_aid]
-        except Exception:
-            pass
+        except Exception as exc:
+            append_log("room_ha_area_verify_failed", {"ha_area_id": ha_aid, "error": str(exc)}, level="warn")
+            ctx.room_alias = old_a or "__new__"
+            ctx.msg = f"Не удалось проверить область HA «{ha_aid}»: Home Assistant недоступен ({exc})."
+            ctx.lvl = "err"
+            return
+        areas = cat.get("areas") or []
+        area_map = {str(a.get("area_id") or "").strip(): str(a.get("name") or "").strip() for a in areas if a.get("area_id")}
+        if ha_aid not in area_map:
+            ctx.room_alias = old_a or "__new__"
+            ctx.msg = f"Область HA «{ha_aid}» не найдена в Home Assistant."
+            ctx.lvl = "err"
+            return
+        if not ha_aname:
+            ha_aname = area_map[ha_aid]
     try:
         saved = ctx.store.upsert_room(
             {
@@ -1262,6 +1266,14 @@ def handle_settings_post(
     handler = _POST_HANDLERS.get(action)
     if handler is not None:
         handler(ctx)
+        if ctx.lvl == "ok" and action in (
+            "save_room", "delete_room", "add_room_sensor", "toggle_room_sensor", "delete_room_sensor",
+            "save_remote", "delete_remote", "save_ac", "delete_ac", "save_pair", "delete_pair",
+            "restore_all_settings",
+        ):
+            inv_fn = getattr(gateway, "invalidate_catalog_cache", None)
+            if callable(inv_fn):
+                inv_fn()
 
     keep_inline = action in ("validate_remote", "validate_room") or (
         ctx.lvl == "err" and action in ("save_remote", "save_ac", "save_pair")
@@ -1295,4 +1307,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/web_ui.py | pass extra_sensors query flag to history tab
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/web_ui.py | strict HA area verification on save_room and catalog cache invalidation on POST

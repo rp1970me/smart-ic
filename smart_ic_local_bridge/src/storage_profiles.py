@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_profiles.py
 import json
 import uuid
 from typing import Any
@@ -233,6 +233,47 @@ class _ProfilesRulesMixin:
         rooms = [r for r in (parsed.get("rooms") or []) if isinstance(r, dict) and str(r.get("room_alias") or "").strip()]
         room_sensors = [s for s in (parsed.get("room_sensors") or []) if isinstance(s, dict) and str(s.get("sensor_id") or "").strip()]
 
+        # Application-level validation before mutating DB
+        room_aliases_seen: set[str] = set()
+        ha_areas_seen: dict[str, str] = {}
+        for r in rooms:
+            r_al = str(r.get("room_alias") or "").strip()
+            if r_al in room_aliases_seen:
+                raise ValueError(f"Дублирующийся room_alias в резервной копии: «{r_al}».")
+            room_aliases_seen.add(r_al)
+            aid = str(r.get("ha_area_id") or "").strip()
+            if aid:
+                if aid in ha_areas_seen:
+                    raise ValueError(
+                        f"Конфликт ha_area_id «{aid}» в резервной копии: указан в «{ha_areas_seen[aid]}» и «{r_al}»."
+                    )
+                ha_areas_seen[aid] = r_al
+
+        for d in devices:
+            d_room = str(d.get("room_alias") or "").strip()
+            if d_room and d_room not in room_aliases_seen:
+                raise ValueError(
+                    f"Устройство «{d.get('device_id')}» ссылается на отсутствующую комнату «{d_room}»."
+                )
+            d["room_alias"] = d_room or None
+
+        with self._lock:
+            valid_stypes = {
+                str(r[0]) for r in self._conn.execute("SELECT type_key FROM ic_sensor_types").fetchall()
+            }
+        for s in room_sensors:
+            s_room = str(s.get("room_alias") or "").strip()
+            if s_room not in room_aliases_seen:
+                raise ValueError(
+                    f"Датчик «{s.get('sensor_id')}» ссылается на отсутствующую комнату «{s_room}»."
+                )
+            s_type = str(s.get("sensor_type") or "").strip().lower()
+            if s_type not in valid_stypes:
+                raise ValueError(
+                    f"Датчик «{s.get('sensor_id')}» использует неизвестный тип «{s_type}»."
+                )
+            s["sensor_type"] = s_type
+
         now_iso = _utc_iso()
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM ic_regulation_rules")
@@ -269,12 +310,12 @@ class _ProfilesRulesMixin:
                         tuple(row_map[c] for c in use_cols),
                     )
 
+            _bulk_restore("ic_rooms", rooms)
             _bulk_restore("ic_remotes", remotes)
             _bulk_restore("ic_air_conditioners", acs)
-            _bulk_restore("ic_devices", devices)
             _bulk_restore("ic_room_profiles", profiles)
+            _bulk_restore("ic_devices", devices)
             _bulk_restore("ic_regulation_rules", rules)
-            _bulk_restore("ic_rooms", rooms)
             _bulk_restore("ic_room_sensors", room_sensors)
 
             valid_dids = [str(d.get("device_id") or "").strip() for d in devices if str(d.get("device_id") or "").strip()]
@@ -348,13 +389,12 @@ class _ProfilesRulesMixin:
                 """
                 INSERT INTO ic_regulation_rules (
                     device_id, device_name, profile_id, auto_enabled, predictive_enabled,
-                    hysteresis_c, overshoot_margin_c, temp_offset_c, temp_offset_winter_c,
-                    temp_offset_summer_c, window_start, window_end, min_hold_minutes,
+                    hysteresis_c, overshoot_margin_c, temp_offset_c, window_start, window_end, min_hold_minutes,
                     startup_delay_minutes, max_on_minutes, max_off_minutes, plateau_check_minutes,
                     plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes, look_ahead_minutes,
                     min_r2, min_slope_c_h, min_points, smooth_points, gradient_check_min_delta_c,
                     max_retry_count, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name=excluded.device_name,
                     profile_id=excluded.profile_id,
@@ -363,8 +403,6 @@ class _ProfilesRulesMixin:
                     hysteresis_c=excluded.hysteresis_c,
                     overshoot_margin_c=excluded.overshoot_margin_c,
                     temp_offset_c=excluded.temp_offset_c,
-                    temp_offset_winter_c=excluded.temp_offset_winter_c,
-                    temp_offset_summer_c=excluded.temp_offset_summer_c,
                     window_start=excluded.window_start,
                     window_end=excluded.window_end,
                     min_hold_minutes=excluded.min_hold_minutes,
@@ -393,8 +431,6 @@ class _ProfilesRulesMixin:
                     safe_float(merged["hysteresis_c"], 1.0),
                     safe_float(merged["overshoot_margin_c"], 2.0),
                     parse_temp_offset(merged["temp_offset_c"], 0.0),
-                    parse_temp_offset(merged.get("temp_offset_winter_c", 0.0), 0.0),
-                    parse_temp_offset(merged.get("temp_offset_summer_c", 0.0), 0.0),
                     normalize_hhmm(merged["window_start"]) or "22:00",
                     normalize_hhmm(merged["window_end"]) or "10:00",
                     max(1, safe_int(merged["min_hold_minutes"], 15)),
@@ -481,4 +517,4 @@ class _ProfilesRulesMixin:
                 ),
             )
             self._conn.commit()
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_profiles.py | include rooms and room_sensors in backup/restore
+# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_profiles.py | validate backup rooms/sensors and drop legacy seasonal offsets
