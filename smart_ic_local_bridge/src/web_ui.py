@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -1068,15 +1068,32 @@ def _post_save_season_dates(ctx: _PostCtx) -> None:
 def _post_save_room(ctx: _PostCtx) -> None:
     ctx.tab = "rooms"
     old_a = str(ctx.form.get("orig_room_alias") or "").strip()
+    ha_aid = str(ctx.form.get("ha_area_id") or "").strip()
+    ha_aname = str(ctx.form.get("ha_area_name") or "").strip()
+    if ha_aid:
+        try:
+            cat = ctx.gateway.list_available_devices()
+            areas = cat.get("areas") or []
+            if areas:
+                area_map = {str(a.get("area_id") or "").strip(): str(a.get("name") or "").strip() for a in areas if a.get("area_id")}
+                if ha_aid not in area_map:
+                    ctx.room_alias = old_a or "__new__"
+                    ctx.msg = f"Область HA «{ha_aid}» не найдена в Home Assistant."
+                    ctx.lvl = "err"
+                    return
+                if not ha_aname:
+                    ha_aname = area_map[ha_aid]
+        except Exception:
+            pass
     try:
         saved = ctx.store.upsert_room(
             {
                 "room_name": ctx.form.get("room_name"),
                 "room_alias": ctx.form.get("room_alias"),
-                "ha_area_id": ctx.form.get("ha_area_id"),
-                "ha_area_name": ctx.form.get("ha_area_name"),
+                "ha_area_id": ha_aid,
+                "ha_area_name": ha_aname,
                 "area_m2": ctx.form.get("area_m2"),
-                "volume_m3": ctx.form.get("volume_m3"),
+                "height_m": ctx.form.get("height_m"),
             },
             old_alias=old_a,
         )
@@ -1276,4 +1293,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/web_ui.py | handle Rooms tab CRUD, single temp_offset_c, pair room_alias
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/web_ui.py | validate HA area existence and height_m on room save

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 import math
@@ -1747,6 +1747,7 @@ def _render_rooms_tab(
     cat = ha_catalog if isinstance(ha_catalog, dict) else {}
     areas = cat.get("areas") or []
     candidates = cat.get("room_sensor_candidates") or []
+    sensor_states_map = cat.get("sensor_states") or {}
 
     is_new = selected_room_alias == "__new__" or (not selected_room_alias and not rooms)
     sel_room: dict[str, Any] | None = None
@@ -1762,7 +1763,7 @@ def _render_rooms_tab(
     cur_ha_aid = str(sel_room.get("ha_area_id") or "") if sel_room else ""
     cur_ha_aname = str(sel_room.get("ha_area_name") or "") if sel_room else ""
     cur_area_m2 = "" if (not sel_room or sel_room.get("area_m2") is None) else str(sel_room.get("area_m2"))
-    cur_vol_m3 = "" if (not sel_room or sel_room.get("volume_m3") is None) else str(sel_room.get("volume_m3"))
+    cur_height_m = "" if (not sel_room or sel_room.get("height_m") is None) else str(sel_room.get("height_m"))
 
     room_sel_opts = "".join(
         f'<option value="{html.escape(str(r["room_alias"]), quote=True)}" {"selected" if str(r["room_alias"]) == cur_alias else ""}>'
@@ -1799,6 +1800,7 @@ def _render_rooms_tab(
 
     sensors_card_html = ""
     if not is_new and cur_alias:
+        cur_alias_q = html.escape(cur_alias, quote=True)
         r_sensors = store.list_room_sensors(cur_alias)
         rows_html = []
         for s in r_sensors:
@@ -1812,27 +1814,39 @@ def _render_rooms_tab(
             eid = str(s.get("entity_id") or "")
             ha_nm = str(s.get("ha_name") or eid)
             en = bool(s.get("enabled", True))
-            en_badge = '<span class="badge on">Вкл</span>' if en else '<span class="badge off">Выкл</span>'
-            tog_lbl = "Выключить" if en else "Включить"
             tog_val = "0" if en else "1"
+
+            raw_st = sensor_states_map.get(eid)
+            low_st = str(raw_st or "").strip().lower()
+            if raw_st is None or low_st in ("", "unavailable", "unknown", "none", "null", "nan"):
+                cur_data_html = '<span class="na-val">N/A</span>'
+            else:
+                val_disp = f"{raw_st} {t_unit}".strip()
+                cur_data_html = f'<span class="sensor-live-val">{html.escape(val_disp)}</span>'
+
             rows_html.append(
                 f'<tr>'
                 f'<td>{html.escape(type_disp)}</td>'
                 f'<td><div>{html.escape(ha_nm)}</div><div class="muted"><code>{html.escape(eid)}</code></div></td>'
-                f'<td>{en_badge}</td>'
-                f'<td class="inline-row" style="gap:6px;">'
-                f'<form method="post" action="/settings?tab=rooms&room_alias={html.escape(cur_alias, quote=True)}" style="margin:0;">'
+                f'<td>{cur_data_html}</td>'
+                f'<td>'
+                f'<form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" style="margin:0;">'
                 f'<input type="hidden" name="action" value="toggle_room_sensor">'
-                f'<input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">'
+                f'<input type="hidden" name="room_alias" value="{cur_alias_q}">'
                 f'<input type="hidden" name="sensor_id" value="{sid_q}">'
                 f'<input type="hidden" name="enabled" value="{tog_val}">'
-                f'<button type="submit" class="btn sm">{tog_lbl}</button>'
+                f'<label class="toggle-switch" title="{"Выключить датчик" if en else "Включить датчик"}">'
+                f'<input type="checkbox" {"checked" if en else ""} onchange="this.form.submit();" aria-label="Статус датчика">'
+                f'<span class="toggle-slider"></span>'
+                f'</label>'
                 f'</form>'
-                f'<form method="post" action="/settings?tab=rooms&room_alias={html.escape(cur_alias, quote=True)}" style="margin:0;" id="del-rs-{sid_q}">'
+                f'</td>'
+                f'<td>'
+                f'<form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" style="margin:0;" id="del-rs-{sid_q}">'
                 f'<input type="hidden" name="action" value="delete_room_sensor">'
-                f'<input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">'
+                f'<input type="hidden" name="room_alias" value="{cur_alias_q}">'
                 f'<input type="hidden" name="sensor_id" value="{sid_q}">'
-                f'<button type="button" class="btn sm danger" onclick="openConfirmModal(&#39;Удалить датчик из комнаты?&#39;, function(){{document.getElementById(&#39;del-rs-{sid_q}&#39;).submit();}}, &#39;Удалить&#39;);">Удалить</button>'
+                f'<button type="button" class="btn-icon danger" title="Удалить датчик" aria-label="Удалить датчик" onclick="openConfirmModal(&#39;Удалить датчик из комнаты?&#39;, function(){{document.getElementById(&#39;del-rs-{sid_q}&#39;).submit();}}, &#39;Удалить&#39;);">&#128465;</button>'
                 f'</form>'
                 f'</td>'
                 f'</tr>'
@@ -1842,6 +1856,7 @@ def _render_rooms_tab(
             '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">'
             '<thead><tr><th style="text-align:left;padding:6px 8px;">Тип</th>'
             '<th style="text-align:left;padding:6px 8px;">Сущность HA и описание</th>'
+            '<th style="text-align:left;padding:6px 8px;">Текущие данные</th>'
             '<th style="text-align:left;padding:6px 8px;">Статус</th>'
             '<th style="text-align:left;padding:6px 8px;">Действия</th></tr></thead>'
             f'<tbody>{"".join(rows_html)}</tbody></table></div>'
@@ -1861,12 +1876,13 @@ def _render_rooms_tab(
             c_dc = str(c.get("device_class") or "")
             c_unit = str(c.get("unit") or "")
             c_dev = str(c.get("ha_device_id") or "")
+            c_aid = str(c.get("area_id") or "")
             c_area = str(c.get("area_name") or "")
             lbl = f"{c_nm} [{c_area}] ({c_eid})" if c_area else f"{c_nm} ({c_eid})"
             cand_opts_parts.append(
                 f'<option value="{html.escape(c_eid, quote=True)}" data-dclass="{html.escape(c_dc, quote=True)}" '
                 f'data-unit="{html.escape(c_unit, quote=True)}" data-name="{html.escape(c_nm, quote=True)}" '
-                f'data-dev="{html.escape(c_dev, quote=True)}">{html.escape(lbl)}</option>'
+                f'data-dev="{html.escape(c_dev, quote=True)}" data-area-id="{html.escape(c_aid, quote=True)}">{html.escape(lbl)}</option>'
             )
 
         sensors_card_html = f"""
@@ -1875,9 +1891,9 @@ def _render_rooms_tab(
           {table_html}
           <div class="section-box" style="margin-top:12px;">
             <div class="section-title">Добавить независимый датчик</div>
-            <form method="post" action="/settings?tab=rooms&room_alias={html.escape(cur_alias, quote=True)}" class="inline-row" style="gap:8px;flex-wrap:wrap;" onsubmit="return onAddRoomSensorSubmit(this);">
+            <form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" class="inline-row" style="gap:8px;flex-wrap:wrap;" onsubmit="return onAddRoomSensorSubmit(this);">
               <input type="hidden" name="action" value="add_room_sensor">
-              <input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">
+              <input type="hidden" name="room_alias" value="{cur_alias_q}">
               <input type="hidden" name="ha_name" id="inp-rs-ha-name" value="">
               <input type="hidden" name="ha_device_id" id="inp-rs-ha-dev" value="">
               <select name="sensor_type" id="sel-room-sensor-type" onchange="filterRoomSensorEntities();" style="width:auto;min-width:170px;">{type_opts}</select>
@@ -1909,24 +1925,22 @@ def _render_rooms_tab(
         <input type="hidden" name="action" value="save_room">
         <input type="hidden" name="orig_room_alias" value="{html.escape(cur_alias, quote=True)}">
         <input type="hidden" name="ha_area_name" id="inp-room-ha-area-name" value="{html.escape(cur_ha_aname, quote=True)}">
-        <div class="grid2">
-          <label>Название комнаты:
-            <input type="text" name="room_name" value="{html.escape(cur_name, quote=True)}" placeholder="Например: Спальня" required>
+        <div class="room-desc-row">
+          <label>Название:
+            <input type="text" name="room_name" id="inp-room-name" value="{html.escape(cur_name, quote=True)}" data-manual="{"1" if cur_name else "0"}" oninput="this.dataset.manual='1';" placeholder="Спальня" required>
           </label>
-          <label>Алиас (идентификатор):
-            <input type="text" name="room_alias" value="{html.escape(cur_alias, quote=True)}" placeholder="bedroom">
+          <label>Алиас:
+            <input type="text" name="room_alias" id="inp-room-alias" value="{html.escape(cur_alias, quote=True)}" data-manual="{"1" if cur_alias else "0"}" oninput="this.dataset.manual='1';" placeholder="bedroom">
           </label>
-          <label>Область в Home Assistant (опционально):
-            <select name="ha_area_id" id="sel-room-ha-area">{"".join(area_opts_parts)}</select>
+          <label>Область HA:
+            <select name="ha_area_id" id="sel-room-ha-area" onchange="onRoomHaAreaChange();">{"".join(area_opts_parts)}</select>
           </label>
-          <div class="grid2" style="gap:8px;">
-            <label>Площадь (м²):
-              <input type="number" name="area_m2" step="0.1" min="0" value="{html.escape(cur_area_m2, quote=True)}" placeholder="—">
-            </label>
-            <label>Объём (м³):
-              <input type="number" name="volume_m3" step="0.1" min="0" value="{html.escape(cur_vol_m3, quote=True)}" placeholder="—">
-            </label>
-          </div>
+          <label>Площадь (м²):
+            <input type="number" name="area_m2" step="0.1" min="0" value="{html.escape(cur_area_m2, quote=True)}" placeholder="—">
+          </label>
+          <label>Высота (м):
+            <input type="number" name="height_m" step="0.05" min="0" value="{html.escape(cur_height_m, quote=True)}" placeholder="—">
+          </label>
         </div>
         <div class="inline-row" style="margin-top:12px;gap:10px;">
           <button type="submit" class="btn primary">Сохранить комнату</button>
@@ -1940,6 +1954,7 @@ def _render_rooms_tab(
     </div>
     {sensors_card_html}
     """
+
 
 def render_settings_page(
     store: StateStore,
@@ -2083,4 +2098,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/settings_ui.py | add Rooms tab, month season selectors, single temp_offset_c, pair room selector
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/settings_ui.py | rooms single-row layout, live sensor N/A column, inline toggle, delete icon, area filter

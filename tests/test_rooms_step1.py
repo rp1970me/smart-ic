@@ -1,7 +1,8 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
+import json
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -241,6 +242,181 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertIn("Калибровка (зима): +0.5°C", desc)
 
 
+
+    def test_v3_to_v4_migration_and_unique_ha_area_validation(self) -> None:
+        v3_db = Path(self._tmp.name) / "v3_rooms.db"
+        conn = sqlite3.connect(str(v3_db))
+        conn.executescript(
+            """
+            CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE ic_devices (device_id TEXT PRIMARY KEY, device_name TEXT NOT NULL, remote_alias TEXT NOT NULL DEFAULT '', ac_alias TEXT NOT NULL DEFAULT '', assumed_is_on INTEGER NOT NULL DEFAULT 0, season_mode TEXT NOT NULL DEFAULT 'winter', target_temp_c REAL NOT NULL DEFAULT 24.0, vacation_mode INTEGER NOT NULL DEFAULT 0, temperature_c REAL, humidity_pct REAL, last_command_at TEXT, updated_at TEXT NOT NULL, room_alias TEXT NOT NULL DEFAULT '');
+            CREATE TABLE ic_room_profiles (profile_id TEXT PRIMARY KEY, profile_name TEXT NOT NULL, params_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT NOT NULL DEFAULT '', profile_id TEXT NOT NULL DEFAULT 'custom', auto_enabled INTEGER NOT NULL DEFAULT 1, predictive_enabled INTEGER NOT NULL DEFAULT 1, hysteresis_c REAL NOT NULL DEFAULT 1.0, overshoot_margin_c REAL NOT NULL DEFAULT 2.0, temp_offset_c REAL NOT NULL DEFAULT 0.0, temp_offset_winter_c REAL NOT NULL DEFAULT 0.0, temp_offset_summer_c REAL NOT NULL DEFAULT 0.0, window_start TEXT NOT NULL DEFAULT '22:00', window_end TEXT NOT NULL DEFAULT '10:00', min_hold_minutes INTEGER NOT NULL DEFAULT 15, startup_delay_minutes INTEGER NOT NULL DEFAULT 5, max_on_minutes INTEGER NOT NULL DEFAULT 90, max_off_minutes INTEGER NOT NULL DEFAULT 0, plateau_check_minutes INTEGER NOT NULL DEFAULT 45, plateau_slope_c_h REAL NOT NULL DEFAULT 0.08, plateau_rest_minutes INTEGER NOT NULL DEFAULT 35, ols_window_minutes INTEGER NOT NULL DEFAULT 30, look_ahead_minutes INTEGER NOT NULL DEFAULT 15, min_r2 REAL NOT NULL DEFAULT 0.55, min_slope_c_h REAL NOT NULL DEFAULT 0.15, min_points INTEGER NOT NULL DEFAULT 5, smooth_points INTEGER NOT NULL DEFAULT 3, gradient_check_min_delta_c REAL NOT NULL DEFAULT 0.1, max_retry_count INTEGER NOT NULL DEFAULT 3, updated_at TEXT NOT NULL);
+            CREATE TABLE ic_control_state (device_id TEXT PRIMARY KEY, fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF', hold_until TEXT, hold_started_at TEXT, hold_start_temp_c REAL, retry_count INTEGER NOT NULL DEFAULT 0, command_mismatch INTEGER NOT NULL DEFAULT 0, window_reset_at TEXT, window_override_mode TEXT, window_override_until TEXT, last_slope_c_h REAL, last_r2 REAL, last_predicted_temp_c REAL, last_reason TEXT NOT NULL DEFAULT '', pending_window_off INTEGER NOT NULL DEFAULT 0, remote_unavailable_since TEXT, updated_at TEXT NOT NULL);
+            CREATE TABLE ic_telemetry_points (device_id TEXT NOT NULL, ts TEXT NOT NULL, device_name TEXT NOT NULL DEFAULT '', raw_temp_c REAL, temperature_c REAL, humidity_pct REAL, assumed_is_on INTEGER NOT NULL DEFAULT 0, fsm_state TEXT NOT NULL DEFAULT 'IDLE_OFF', season_mode TEXT NOT NULL DEFAULT 'winter', slope_c_h REAL, status TEXT NOT NULL DEFAULT 'ok', expires_at INTEGER NOT NULL, PRIMARY KEY (device_id, ts));
+            CREATE TABLE ic_remotes (remote_alias TEXT PRIMARY KEY, remote_name TEXT NOT NULL DEFAULT '', ha_device_id TEXT NOT NULL DEFAULT '', remote_entity TEXT NOT NULL DEFAULT '', sensor_ha_device_id TEXT NOT NULL DEFAULT '', sensor_ha_device_name TEXT NOT NULL DEFAULT '', temperature_sensor TEXT NOT NULL DEFAULT '', humidity_sensor TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_air_conditioners (ac_alias TEXT PRIMARY KEY, ac_name TEXT NOT NULL DEFAULT '', ir_vendor TEXT NOT NULL DEFAULT '', ir_pronto_winter TEXT NOT NULL DEFAULT '', ir_pronto_summer TEXT NOT NULL DEFAULT '', ir_pronto_off TEXT NOT NULL DEFAULT '', ir_b64_winter TEXT NOT NULL DEFAULT '', ir_b64_summer TEXT NOT NULL DEFAULT '', ir_b64_off TEXT NOT NULL DEFAULT '', ir_cmd_modes_json TEXT NOT NULL DEFAULT '{}', ir_tested_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_sensor_types (type_key TEXT PRIMARY KEY, label TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', value_kind TEXT NOT NULL DEFAULT 'float', ha_device_classes_json TEXT NOT NULL DEFAULT '[]', sort_order INTEGER NOT NULL DEFAULT 100);
+            CREATE TABLE ic_rooms (room_alias TEXT PRIMARY KEY, room_name TEXT NOT NULL, ha_area_id TEXT NOT NULL DEFAULT '', ha_area_name TEXT NOT NULL DEFAULT '', area_m2 REAL, volume_m3 REAL, meta_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+            CREATE TABLE ic_room_sensors (sensor_id TEXT PRIMARY KEY, room_alias TEXT NOT NULL, sensor_type TEXT NOT NULL, ha_device_id TEXT NOT NULL DEFAULT '', entity_id TEXT NOT NULL, ha_name TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
+            CREATE TABLE ic_room_sensor_telemetry (sensor_id TEXT NOT NULL, room_alias TEXT NOT NULL, sensor_type TEXT NOT NULL, ts TEXT NOT NULL, value_num REAL, value_text TEXT, status TEXT NOT NULL DEFAULT 'ok', expires_at INTEGER NOT NULL, PRIMARY KEY (sensor_id, ts));
+            INSERT INTO ic_rooms VALUES ('bedroom', 'Спальня', 'area_bed', 'Спальня', 18.0, 50.0, '{}', '2026-12-24T00:00:00Z');
+            PRAGMA user_version = 3;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = StateStore(str(v3_db))
+        try:
+            self.assertEqual(migrated.get_schema_version(), 4)
+            cols = {str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_rooms)").fetchall()}
+            self.assertIn("height_m", cols)
+            self.assertNotIn("volume_m3", cols)
+            r_bed = migrated.get_room("bedroom")
+            self.assertIsNotNone(r_bed)
+            self.assertEqual(r_bed["ha_area_id"], "area_bed")
+
+            # Unique ha_area_id constraint prevents assigning same HA area to another room
+            with self.assertRaises(ValueError):
+                migrated.upsert_room({"room_name": "Другая", "room_alias": "other", "ha_area_id": "area_bed"})
+        finally:
+            migrated.close()
+
+    def test_step2_room_sensors_poll_telemetry_ui_and_report(self) -> None:
+        from datetime import datetime, timezone
+        from automation import poll_room_sensors_cycle
+
+        self.gw.list_available_devices = lambda: {
+            "ir_remotes": [],
+            "climate_sensors": [],
+            "areas": [
+                {"area_id": "area_bed", "name": "Спальня"},
+                {"area_id": "area_liv", "name": "Гостиная"},
+            ],
+            "room_sensor_candidates": [
+                {
+                    "entity_id": "sensor.aq_bed_temp",
+                    "name": "AirQuality Bedroom Temp",
+                    "device_class": "temperature",
+                    "unit": "°C",
+                    "ha_device_id": "dev_aq_bed",
+                    "area_id": "area_bed",
+                    "area_name": "Спальня",
+                    "state": "21.4",
+                },
+                {
+                    "entity_id": "sensor.aq_bed_co2",
+                    "name": "AirQuality Bedroom CO2",
+                    "device_class": "carbon_dioxide",
+                    "unit": "ppm",
+                    "ha_device_id": "dev_aq_bed",
+                    "area_id": "area_bed",
+                    "area_name": "Спальня",
+                    "state": "unavailable",
+                },
+            ],
+            "sensor_states": {
+                "sensor.aq_bed_temp": "21.4",
+                "sensor.aq_bed_co2": "unavailable",
+            },
+        }
+        self.gw.get_states = lambda: [
+            {"entity_id": "sensor.aq_bed_temp", "state": "0.0"},
+            {"entity_id": "sensor.aq_bed_co2", "state": "unavailable"},
+        ]
+
+        # Non-existent HA area rejected on save_room
+        import urllib.parse
+        r_bad = self._req(
+            "POST",
+            "/settings",
+            body_text="action=save_room&room_name=Test&room_alias=test_r&ha_area_id=no_such_area",
+            query_params={"tab": "rooms"},
+        )
+        self.assertEqual(r_bad["statusCode"], 302)
+        self.assertIn("не найдена", urllib.parse.unquote_plus(r_bad["headers"]["Location"]))
+
+        # Valid room with height_m
+        self.store.upsert_room({
+            "room_name": "Спальня",
+            "room_alias": "bedroom",
+            "ha_area_id": "area_bed",
+            "ha_area_name": "Спальня",
+            "area_m2": 18.5,
+            "height_m": 2.75,
+        })
+        s1 = self.store.upsert_room_sensor({
+            "room_alias": "bedroom",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.aq_bed_temp",
+            "ha_name": "AirQuality Bedroom Temp",
+            "enabled": True,
+        })
+        s2 = self.store.upsert_room_sensor({
+            "room_alias": "bedroom",
+            "sensor_type": "co2",
+            "entity_id": "sensor.aq_bed_co2",
+            "ha_name": "AirQuality Bedroom CO2",
+            "enabled": True,
+        })
+        # Disabled sensor must NOT be polled
+        self.store.upsert_room_sensor({
+            "room_alias": "bedroom",
+            "sensor_type": "humidity",
+            "entity_id": "sensor.aq_bed_hum",
+            "ha_name": "AirQuality Bedroom Hum",
+            "enabled": False,
+        })
+
+        # Check UI: single-row desc, data-area-id, live value, red N/A, toggle-switch, delete icon
+        r_ui = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bedroom"})
+        self.assertEqual(r_ui["statusCode"], 200)
+        self.assertIn('class="room-desc-row"', r_ui["body"])
+        self.assertIn('data-area-id="area_bed"', r_ui["body"])
+        self.assertIn("21.4 °C", r_ui["body"])
+        self.assertIn('<span class="na-val">N/A</span>', r_ui["body"])
+        self.assertIn('class="toggle-switch"', r_ui["body"])
+
+        # Poll 2 ticks: 0.0 must be preserved as 0.0 (not None), unavailable as None
+        t1 = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 12, 24, 10, 5, tzinfo=timezone.utc)
+        res1 = poll_room_sensors_cycle(self.store, self.gw, now_utc=t1)
+        res2 = poll_room_sensors_cycle(self.store, self.gw, now_utc=t2)
+        self.assertTrue(res1["ok"])
+        self.assertEqual(res1["polled"], 2)
+        self.assertEqual(res1["written"], 2)
+        self.assertEqual(res2["written"], 2)
+
+        pts = self.store.query_room_sensor_telemetry_range(
+            datetime(2026, 12, 24, 0, 0, tzinfo=timezone.utc),
+            datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc),
+            room_alias="bedroom",
+        )
+        self.assertEqual(len(pts), 4)
+        temp_pts = [p for p in pts if p["sensor_id"] == s1["sensor_id"]]
+        co2_pts = [p for p in pts if p["sensor_id"] == s2["sensor_id"]]
+        self.assertEqual(len(temp_pts), 2)
+        self.assertEqual(temp_pts[0]["value_num"], 0.0)
+        self.assertEqual(temp_pts[0]["status"], "ok")
+        self.assertIsNone(co2_pts[0]["value_num"])
+        self.assertEqual(co2_pts[0]["status"], "unavailable")
+
+        # HTTP /api/v1/rooms/report for 2026-12-24
+        r_rep = self._req("GET", "/api/v1/rooms/report", query_params={"date": "2026-12-24", "download": "1"})
+        self.assertEqual(r_rep["statusCode"], 200)
+        self.assertIn("2026-12-24", r_rep["body"])
+        self.assertIn("18.5 м²", r_rep["body"])
+        self.assertIn("2.75 м", r_rep["body"])
+        self.assertIn("0.00 °C", r_rep["body"])
+        self.assertIn("N/A", r_rep["body"])
+        self.assertIn("### Замеры за сутки", r_rep["body"])
+
+        # HTTP /api/v1/rooms/poll
+        r_poll = self._req("POST", "/api/v1/rooms/poll")
+        self.assertEqual(r_poll["statusCode"], 200)
+        self.assertTrue(json.loads(r_poll["body"])["ok"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | tests/test_rooms_step1.py | add comprehensive tests for Step 1 (rooms, sensors, schema v3, month season, single calibration)
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | tests/test_rooms_step1.py | add Step 2 tests for v3->v4 migration, unique HA area, polling cycle, and rooms report

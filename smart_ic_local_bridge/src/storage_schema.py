@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _parse_json_dict, _utc_iso, _utc_now
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -168,10 +168,14 @@ class _SchemaMixin:
                 ha_area_id TEXT NOT NULL DEFAULT '',
                 ha_area_name TEXT NOT NULL DEFAULT '',
                 area_m2 REAL,
-                volume_m3 REAL,
+                height_m REAL,
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 updated_at TEXT NOT NULL
             )
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique
+                ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''
             """,
             """
             CREATE TABLE IF NOT EXISTS ic_room_sensors (
@@ -355,10 +359,14 @@ class _SchemaMixin:
                 ha_area_id TEXT NOT NULL DEFAULT '',
                 ha_area_name TEXT NOT NULL DEFAULT '',
                 area_m2 REAL,
-                volume_m3 REAL,
+                height_m REAL,
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 updated_at TEXT NOT NULL
             )
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique
+                ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''
             """,
             """
             CREATE TABLE IF NOT EXISTS ic_room_sensors (
@@ -391,6 +399,60 @@ class _SchemaMixin:
         ):
             self._conn.execute(ddl)
         self._seed_sensor_types_locked()
+
+
+    def _migrate_v3_to_v4_locked(self) -> None:
+        cols = {
+            str(r[1])
+            for r in self._conn.execute("PRAGMA table_info(ic_rooms)").fetchall()
+        }
+        if "height_m" not in cols:
+            self._conn.execute("DROP TABLE IF EXISTS ic_rooms_v4")
+            self._conn.execute(
+                """
+                CREATE TABLE ic_rooms_v4 (
+                    room_alias TEXT PRIMARY KEY,
+                    room_name TEXT NOT NULL,
+                    ha_area_id TEXT NOT NULL DEFAULT '',
+                    ha_area_name TEXT NOT NULL DEFAULT '',
+                    area_m2 REAL,
+                    height_m REAL,
+                    meta_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                INSERT INTO ic_rooms_v4 (
+                    room_alias, room_name, ha_area_id, ha_area_name,
+                    area_m2, height_m, meta_json, updated_at
+                )
+                SELECT
+                    room_alias, room_name, ha_area_id, ha_area_name,
+                    area_m2, NULL, meta_json, updated_at
+                FROM ic_rooms
+                """
+            )
+            self._conn.execute("DROP TABLE ic_rooms")
+            self._conn.execute("ALTER TABLE ic_rooms_v4 RENAME TO ic_rooms")
+        # Ensure unique ha_area_id before creating unique partial index
+        rows = self._conn.execute(
+            "SELECT room_alias, ha_area_id FROM ic_rooms WHERE ha_area_id <> '' ORDER BY updated_at DESC, room_alias"
+        ).fetchall()
+        seen_areas: set[str] = set()
+        for r in rows:
+            aid = str(r[1] or "")
+            if aid in seen_areas:
+                self._conn.execute(
+                    "UPDATE ic_rooms SET ha_area_id = '', ha_area_name = '' WHERE room_alias = ?",
+                    (str(r[0]),),
+                )
+            else:
+                seen_areas.add(aid)
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_rooms_ha_area_unique ON ic_rooms(ha_area_id) WHERE ha_area_id <> ''"
+        )
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -432,6 +494,7 @@ class _SchemaMixin:
                 1: self._migrate_v0_to_v1_locked,
                 2: self._migrate_v1_to_v2_locked,
                 3: self._migrate_v2_to_v3_locked,
+                4: self._migrate_v3_to_v4_locked,
             }
             for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
                 fn = migrations.get(target_ver)
@@ -521,4 +584,4 @@ class _SchemaMixin:
                 )
                 if not str(d.get("remote_alias") or "").strip():
                     self._conn.execute("UPDATE ic_devices SET remote_alias=? WHERE device_id=?", (rem_alias, did))
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_schema.py | schema v3 with ic_rooms, ic_sensor_types, ic_room_sensors, ic_room_sensor_telemetry, ic_devices.room_alias
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_schema.py | schema v4 with ic_rooms.height_m and unique ha_area_id index

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -1128,4 +1128,73 @@ def run_cron_cycle(
         results.append({"device_id": dev_id, **res})
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
-# BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/automation.py | use calendar season overlay for max_off weather check when configured
+
+
+def poll_room_sensors_cycle(
+    store: StateStore,
+    gateway: DeviceGateway,
+    *,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    utc_now = now_utc or datetime.now(timezone.utc)
+    ts_iso = _to_iso_or_none(utc_now)
+    active_sensors = [s for s in store.list_room_sensors() if s.get("enabled")]
+    if not active_sensors:
+        return {"ok": True, "ts": ts_iso, "polled": 0, "written": 0}
+
+    try:
+        raw_states = gateway.get_states()
+    except Exception as exc:
+        append_log("room_sensors_poll_error", {"error": str(exc)}, level="error")
+        return {"ok": False, "ts": ts_iso, "polled": len(active_sensors), "written": 0, "error": str(exc)}
+
+    states_by_id: dict[str, dict[str, Any]] = {}
+    for st in raw_states or []:
+        if isinstance(st, dict) and st.get("entity_id"):
+            states_by_id[str(st["entity_id"])] = st
+
+    types_by_key = {str(st.get("type_key") or ""): st for st in store.list_sensor_types()}
+    rows: list[dict[str, Any]] = []
+    for s in active_sensors:
+        eid = str(s.get("entity_id") or "").strip()
+        stype = str(s.get("sensor_type") or "").strip()
+        st_obj = states_by_id.get(eid)
+        raw_state = str((st_obj or {}).get("state") or "").strip()
+        low_state = raw_state.lower()
+        avail = isinstance(st_obj, dict) and low_state not in ("", "unavailable", "unknown", "none", "null", "nan")
+        val_num: float | None = None
+        val_text: str | None = None
+        status = "unavailable"
+        if avail:
+            status = "ok"
+            t_meta = types_by_key.get(stype) or {}
+            vkind = str(t_meta.get("value_kind") or "float").lower()
+            if vkind in ("float", "int"):
+                try:
+                    num = float(raw_state)
+                    if math.isfinite(num):
+                        val_num = num
+                    else:
+                        status = "unavailable"
+                except (TypeError, ValueError):
+                    val_text = raw_state
+            else:
+                val_text = raw_state
+
+        rows.append(
+            {
+                "sensor_id": s.get("sensor_id"),
+                "room_alias": s.get("room_alias"),
+                "sensor_type": stype,
+                "ts": ts_iso,
+                "value_num": val_num,
+                "value_text": val_text,
+                "status": status,
+            }
+        )
+
+    written = store.append_room_sensor_telemetry_batch(rows, now_utc=utc_now)
+    append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
+    return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
+
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/automation.py | add independent poll_room_sensors_cycle

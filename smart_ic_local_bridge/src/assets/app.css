@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
@@ -105,4 +105,18 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
 .season-rows{display:flex;flex-direction:column;gap:8px;}
 .season-row{display:grid;grid-template-columns:64px 1fr 1fr;gap:8px;align-items:center;}
 .season-lbl{font-size:13px;font-weight:600;color:#24292f;}
-/* BUILD_END: bld-20261223T1450Z-3c7e9a1b | smart_ic_local_bridge/src/assets/app.css | add compact .season-row layout styles */
+
+.room-desc-row{display:grid;grid-template-columns:1.3fr 1fr 1.2fr 0.7fr 0.7fr;gap:10px;align-items:end;}
+@media (max-width:768px){.room-desc-row{grid-template-columns:1fr 1fr;}}
+.na-val{color:#cf222e;font-weight:700;}
+.sensor-live-val{font-weight:600;color:#1f2328;}
+.toggle-switch{position:relative;display:inline-block;width:38px;height:22px;margin:0;flex-direction:row;}
+.toggle-switch input{opacity:0;width:0;height:0;position:absolute;}
+.toggle-slider{position:absolute;cursor:pointer;inset:0;background:#d0d7de;border-radius:999px;transition:.18s;}
+.toggle-slider:before{position:absolute;content:"";height:16px;width:16px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:.18s;box-shadow:0 1px 2px rgba(0,0,0,.2);}
+.toggle-switch input:checked + .toggle-slider{background:#1a7f37;}
+.toggle-switch input:checked + .toggle-slider:before{transform:translateX(16px);}
+.btn-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border-radius:6px;border:1px solid #d0d7de;background:#f6f8fa;cursor:pointer;font-size:14px;line-height:1;}
+.btn-icon.danger{background:#faecee;border-color:#e6c2c6;color:#8c2d35;}
+.btn-icon.danger:hover{background:#f5dce0;}
+/* BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.css | add rooms row, inline toggle switch, N/A and icon button styles */

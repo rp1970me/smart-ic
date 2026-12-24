@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from automation import apply_manual_command, run_cron_cycle
+from automation import apply_manual_command, poll_room_sensors_cycle, run_cron_cycle
 from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT
 from ha_client import DeviceGateway
 from local_auth import (
@@ -248,6 +248,9 @@ def dispatch_http_request(
                 cron_status["last_cron_at"] = res.get("ts")
                 cron_status["last_cron_ok"] = bool(res.get("ok"))
             return _json_response(res, status_code=200 if res.get("ok") else 500)
+        if clean_path == "/api/v1/rooms/poll" and m == "POST":
+            res = poll_room_sensors_cycle(store, gateway)
+            return _json_response(res, status_code=200 if res.get("ok") else 500)
         if clean_path == "/api/v1/rooms/report" and m == "GET":
             dl = str(q.get("download") or "").strip().lower()
             date_str = str(q.get("date") or "").strip()
@@ -415,8 +418,18 @@ def main(argv: list[str] | None = None) -> None:
                     append_log("cron_loop_error", {"error": str(exc)}, level="error")
             stop_event.wait(CRON_INTERVAL_SEC)
 
+    def _room_sensors_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                poll_room_sensors_cycle(store, gateway)
+            except Exception as exc:
+                append_log("room_sensors_loop_error", {"error": str(exc)}, level="error")
+            stop_event.wait(CRON_INTERVAL_SEC)
+
     cron_thread = threading.Thread(target=_cron_loop, name="smart-ic-cron", daemon=True)
     cron_thread.start()
+    room_sensors_thread = threading.Thread(target=_room_sensors_loop, name="smart-ic-room-sensors", daemon=True)
+    room_sensors_thread.start()
 
     handler_cls = make_http_handler(store, gateway, cron_status)
     server = ThreadingHTTPServer((LOCAL_HTTP_HOST, LOCAL_HTTP_PORT), handler_cls)
@@ -435,10 +448,11 @@ def main(argv: list[str] | None = None) -> None:
         stop_event.set()
         server.server_close()
         cron_thread.join(timeout=15.0)
+        room_sensors_thread.join(timeout=15.0)
         store.close()
         append_log("smart_ic_local_stopped", {})
 
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/runner.py | add /api/v1/rooms/report endpoint
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/runner.py | add independent room sensors polling thread and /api/v1/rooms/poll

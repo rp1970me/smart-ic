@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -889,7 +889,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         import sqlite3
         from local_storage import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 3)
+        self.assertEqual(SCHEMA_VERSION, 4)
         v1_db = Path(self.tmp.name) / "v1_db.db"
         conn = sqlite3.connect(str(v1_db))
         conn.executescript(
@@ -1853,4 +1853,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | tests/test_smoke.py | update smoke tests for schema v3, rooms tab, and month season selectors
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | tests/test_smoke.py | update migration test for SCHEMA_VERSION=4

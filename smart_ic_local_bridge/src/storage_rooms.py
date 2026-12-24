@@ -1,22 +1,28 @@
-# FILE_BUILD: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
+import re
+from datetime import datetime, timezone
 from typing import Any
 
-from storage_helpers import _parse_json_dict, _utc_iso, safe_float
-import re
-
+from config import TELEMETRY_TTL_DAYS
+from storage_helpers import _parse_json_dict, _utc_iso, _utc_now, parse_utc_dt, safe_float
 
 _CYR_MAP = {
-    'а':'a','б':'b','в':'v','г':'g','д':'d','е':'e','ё':'e','ж':'zh','з':'z','и':'i','й':'y',
-    'к':'k','л':'l','м':'m','н':'n','о':'o','п':'p','р':'r','с':'s','т':'t','у':'u','ф':'f',
-    'х':'h','ц':'ts','ч':'ch','ш':'sh','щ':'sch','ъ':'','ы':'y','ь':'','э':'e','ю':'yu','я':'ya',
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
 }
+
+
 def _norm_room_alias(raw: str) -> str:
-    s = ''.join(_CYR_MAP.get(ch, ch) for ch in str(raw or '').strip().lower())
-    s = re.sub(r'[^a-z0-9_]+', '_', s).strip('_')
+    s = "".join(_CYR_MAP.get(ch, ch) for ch in str(raw or "").strip().lower())
+    s = re.sub(r"[^a-z0-9_]+", "_", s).strip("_")
     return s
+
 
 def _opt_pos_float(val: Any) -> float | None:
     if val is None or isinstance(val, bool) or str(val).strip() == "":
@@ -84,13 +90,23 @@ class _RoomsMixin:
         ha_area_id = str(data.get("ha_area_id") or "").strip()
         ha_area_name = str(data.get("ha_area_name") or "").strip()
         area_m2 = _opt_pos_float(data.get("area_m2"))
-        volume_m3 = _opt_pos_float(data.get("volume_m3"))
+        height_m = _opt_pos_float(data.get("height_m"))
 
         meta_obj = data.get("meta") if isinstance(data.get("meta"), dict) else _parse_json_dict(data.get("meta_json"))
         meta_json = json.dumps(meta_obj, ensure_ascii=False)
         now_iso = _utc_iso()
 
         with self._lock, self._conn:
+            if ha_area_id:
+                dup_area = self._conn.execute(
+                    "SELECT room_alias, room_name FROM ic_rooms WHERE ha_area_id = ? AND room_alias NOT IN (?, ?)",
+                    (ha_area_id, room_alias, old_a or room_alias),
+                ).fetchone()
+                if dup_area is not None:
+                    raise ValueError(
+                        f"Область HA «{ha_area_id}» уже привязана к комнате «{dup_area['room_name']}» ({dup_area['room_alias']})."
+                    )
+
             if old_a and old_a != room_alias:
                 dup = self._conn.execute(
                     "SELECT 1 FROM ic_rooms WHERE room_alias = ?",
@@ -107,18 +123,18 @@ class _RoomsMixin:
                 """
                 INSERT INTO ic_rooms (
                     room_alias, room_name, ha_area_id, ha_area_name,
-                    area_m2, volume_m3, meta_json, updated_at
+                    area_m2, height_m, meta_json, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(room_alias) DO UPDATE SET
                     room_name=excluded.room_name,
                     ha_area_id=excluded.ha_area_id,
                     ha_area_name=excluded.ha_area_name,
                     area_m2=excluded.area_m2,
-                    volume_m3=excluded.volume_m3,
+                    height_m=excluded.height_m,
                     meta_json=excluded.meta_json,
                     updated_at=excluded.updated_at
                 """,
-                (room_alias, room_name, ha_area_id, ha_area_name, area_m2, volume_m3, meta_json, now_iso),
+                (room_alias, room_name, ha_area_id, ha_area_name, area_m2, height_m, meta_json, now_iso),
             )
         return self.get_room(room_alias) or {}
 
@@ -240,4 +256,81 @@ class _RoomsMixin:
             self._conn.execute("DELETE FROM ic_room_sensor_telemetry WHERE sensor_id = ?", (sid,))
             cur = self._conn.execute("DELETE FROM ic_room_sensors WHERE sensor_id = ?", (sid,))
             return int(cur.rowcount or 0) > 0
-# BUILD_END: bld-20261224T0950Z-4a8e2c1d | smart_ic_local_bridge/src/storage_rooms.py | add _RoomsMixin with rooms and independent room sensors CRUD
+
+    def append_room_sensor_telemetry_batch(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        now_utc: datetime | None = None,
+    ) -> int:
+        now_dt = now_utc or _utc_now()
+        exp_ts = int(now_dt.timestamp()) + max(1, TELEMETRY_TTL_DAYS) * 86400
+        written = 0
+        with self._lock, self._conn:
+            for item in rows:
+                sid = str(item.get("sensor_id") or "").strip()
+                r_alias = str(item.get("room_alias") or "").strip()
+                s_type = str(item.get("sensor_type") or "").strip()
+                if not sid or not r_alias or not s_type:
+                    continue
+                ts_dt = parse_utc_dt(item.get("ts")) or now_dt
+                ts_iso = _utc_iso(ts_dt)
+                raw_num = item.get("value_num")
+                val_num: float | None = None
+                if raw_num is not None and not isinstance(raw_num, bool):
+                    try:
+                        f_val = float(raw_num)
+                        if math.isfinite(f_val):
+                            val_num = f_val
+                    except (TypeError, ValueError):
+                        val_num = None
+                raw_txt = item.get("value_text")
+                val_text = str(raw_txt) if raw_txt is not None else None
+                st = str(item.get("status") or "ok").strip() or "ok"
+                self._conn.execute(
+                    """
+                    INSERT OR REPLACE INTO ic_room_sensor_telemetry (
+                        sensor_id, room_alias, sensor_type, ts,
+                        value_num, value_text, status, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (sid, r_alias, s_type, ts_iso, val_num, val_text, st, exp_ts),
+                )
+                written += 1
+            self._conn.execute(
+                "DELETE FROM ic_room_sensor_telemetry WHERE expires_at < ?",
+                (int(now_dt.timestamp()),),
+            )
+        return written
+
+    def query_room_sensor_telemetry_range(
+        self,
+        start_utc: datetime,
+        end_utc: datetime,
+        *,
+        room_alias: str = "",
+    ) -> list[dict[str, Any]]:
+        s_iso = start_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        e_iso = end_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        r_al = str(room_alias or "").strip()
+        with self._lock:
+            if r_al:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM ic_room_sensor_telemetry
+                    WHERE room_alias = ? AND ts >= ? AND ts < ?
+                    ORDER BY room_alias, sensor_type, sensor_id, ts
+                    """,
+                    (r_al, s_iso, e_iso),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM ic_room_sensor_telemetry
+                    WHERE ts >= ? AND ts < ?
+                    ORDER BY room_alias, sensor_type, sensor_id, ts
+                    """,
+                    (s_iso, e_iso),
+                ).fetchall()
+            return [dict(r) for r in rows]
+# BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/storage_rooms.py | add height_m, unique ha_area_id validation, and room sensor telemetry storage

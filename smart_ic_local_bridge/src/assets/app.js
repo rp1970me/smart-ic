@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261224T1135Z-7f9a3e2c | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -280,16 +280,38 @@ function applyRoomAndDeviceFilters() {
     }
   }
 }
+function onRoomHaAreaChange() {
+  const sel = document.getElementById('sel-room-ha-area');
+  const aliasInp = document.getElementById('inp-room-alias');
+  const nameInp = document.getElementById('inp-room-name');
+  if (sel) {
+    const aid = sel.value || '';
+    const opt = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    const aname = (opt && aid) ? (opt.getAttribute('data-name') || opt.textContent || '') : '';
+    if (aid && aliasInp && aliasInp.getAttribute('data-manual') !== '1') {
+      aliasInp.value = aid.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+    }
+    if (aid && nameInp && nameInp.getAttribute('data-manual') !== '1') {
+      nameInp.value = aname.trim();
+    }
+  }
+  filterRoomSensorEntities();
+}
 function filterRoomSensorEntities() {
   const typeSel = document.getElementById('sel-room-sensor-type');
   const entSel = document.getElementById('sel-room-sensor-entity');
+  const areaSel = document.getElementById('sel-room-ha-area');
   if (!typeSel || !entSel) return;
   const tOpt = typeSel.selectedIndex >= 0 ? typeSel.options[typeSel.selectedIndex] : null;
   const allowed = tOpt ? (tOpt.getAttribute('data-dclasses') || '').split(',').filter(Boolean) : [];
+  const areaId = areaSel ? (areaSel.value || '') : '';
   for (const opt of entSel.options) {
     if (!opt.value) { opt.hidden = false; continue; }
     const dc = opt.getAttribute('data-dclass') || '';
-    const ok = allowed.length === 0 || allowed.includes(dc);
+    const optArea = opt.getAttribute('data-area-id') || '';
+    const typeOk = allowed.length === 0 || allowed.includes(dc);
+    const areaOk = !areaId || optArea === areaId;
+    const ok = typeOk && areaOk;
     opt.hidden = !ok;
     if (!ok && opt.selected) entSel.value = '';
   }
@@ -745,4 +767,4 @@ function onRoomFormSubmit() {
   }
   return true;
 }
-// BUILD_END: bld-20261224T1135Z-7f9a3e2c | smart_ic_local_bridge/src/assets/app.js | fix missing closing brace in onRoomFormSubmit and remove stale mid-file BUILD_END
+// BUILD_END: bld-20261224T1150Z-9e3c4a7b | smart_ic_local_bridge/src/assets/app.js | auto-fill room alias from HA area and filter room sensor candidates by HA area and remove stale mid-file BUILD_END
