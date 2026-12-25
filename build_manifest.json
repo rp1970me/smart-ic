@@ -1,10 +1,10 @@
 {
-  "build_id": "bld-20261225T1125Z-7a9c4e2b",
-  "version": "2.0.39",
+  "build_id": "bld-20261225T1150Z-4d2e9b1a",
+  "version": "",
   "branch": "local",
-  "commit_message": "bld-20261225T1125Z-7a9c4e2b: cache pip and Playwright Chromium in CI gate",
+  "commit_message": "bld-20261225T1150Z-4d2e9b1a: clean error output in deploy_build.ps1 and infra manifest",
   "files": [
-    ".github/workflows/deploy.yml",
+    "deploy_build.ps1",
     "build_manifest.json"
   ],
   "post_deploy": ""
