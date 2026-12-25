@@ -1,10 +1,12 @@
 {
-  "build_id": "bld-20261225T1345Z-6e2b8c1d",
-  "version": "2.0.45",
+  "build_id": "bld-20261225T1402Z-3f8a5c2e",
+  "version": "2.0.46",
   "branch": "local",
-  "commit_message": "bld-20261225T1345Z-6e2b8c1d: align smart_ac summary cards with remote/ac selectors and move room selector below",
+  "commit_message": "bld-20261225T1402Z-3f8a5c2e: add human-readable FSM state labels and smart daily log health badge on control tab",
   "files": [
-    "smart_ic_local_bridge/src/ui_settings.py",
+    "smart_ic_local_bridge/src/local_storage.py",
+    "smart_ic_local_bridge/src/ui_control.py",
+    "smart_ic_local_bridge/src/assets/app.css",
     "smart_ic_local_bridge/config.yaml",
     "tests/test_smoke.py",
     "build_manifest.json"

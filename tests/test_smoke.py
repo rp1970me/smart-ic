@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1345Z-6e2b8c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1454,6 +1454,55 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn('data-active-tab="history"', r_hist["body"])
         self.assertIn('data-last-cron-at="2026-12-22T10:00:00Z"', r_hist["body"])
 
+
+    def test_v246_control_fsm_labels_and_smart_log_health_badge(self) -> None:
+        from local_storage import append_log
+
+        self.store.upsert_remote({
+            "remote_alias": "rem_c2",
+            "remote_name": "Пульт Кабинет",
+            "remote_entity": "remote.cab",
+            "temperature_sensor": "sensor.cab_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_c2", "ac_name": "Кабинет", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_c2",
+            "device_name": "Кабинет",
+            "remote_alias": "rem_c2",
+            "ac_alias": "ac_c2",
+            "season_mode": "winter",
+            "target_temp_c": 22.0,
+        })
+        self.store.upsert_control_state("ac_c2", {"fsm_state": "ACTIVE_HOLD_ON"})
+
+        # 1. Healthy state + human-readable FSM label + two-line layout
+        r1 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_c2"})
+        self.assertEqual(r1["statusCode"], 200)
+        self.assertIn("Статус контура:", r1["body"])
+        self.assertIn("Работает (охранная пауза после включения)", r1["body"])
+        self.assertIn("Телеметрия:", r1["body"])
+        self.assertIn("Лог: ОК", r1["body"])
+        self.assertNotIn("logHealthPop", r1["body"])
+
+        # 2. Warn event promotes daily status to warn + clickable popover
+        append_log("ic_command_no_reaction", {"device_id": "ac_c2", "delta": 0.01}, level="warn")
+        r2 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_c2"})
+        self.assertEqual(r2["statusCode"], 200)
+        self.assertIn("Лог: Предупреждения", r2["body"])
+        self.assertIn('id="logHealthPop"', r2["body"])
+        self.assertIn("ic_command_no_reaction", r2["body"])
+
+        # 3. Error event promotes daily status to error (max severity), subsequent warn does NOT downgrade it
+        append_log("room_sensors_poll_error", {"error": "timeout_504"}, level="error")
+        append_log("ic_room_sensor_divergence", {"diff": 2.1}, level="warn")
+        r3 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_c2"})
+        self.assertEqual(r3["statusCode"], 200)
+        self.assertIn("Лог: Ошибки", r3["body"])
+        self.assertIn('class="diff-pop err"', r3["body"])
+        self.assertIn("room_sensors_poll_error", r3["body"])
+        self.assertIn("timeout_504", r3["body"])
+        self.assertNotIn("ic_room_sensor_divergence", r3["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1345Z-6e2b8c1d | tests/test_smoke.py | update smart_ac summary layout assertions
+# BUILD_END: bld-20261225T1402Z-3f8a5c2e | tests/test_smoke.py | test human-readable FSM labels and smart daily log health badge

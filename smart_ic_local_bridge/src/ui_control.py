@@ -1,16 +1,58 @@
-# FILE_BUILD: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/ui_control.py
+# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/ui_control.py
 import html
+import json
 from datetime import datetime, timezone, tzinfo
 from typing import Any
 
 from local_storage import (
     StateStore,
     default_ic_regulation_rule,
+    get_daily_log_health,
     resolve_calendar_season,
     resolve_effective_window,
 )
 from ui_common import _fmt_local_ts, _render_device_selector
 from utils import normalize_hhmm, parse_utc_dt
+
+_FSM_STATE_LABELS: dict[str, str] = {
+    "IDLE_OFF": "Ожидание (выключен)",
+    "ACTIVE_ON": "Работает (включён)",
+    "ACTIVE_HOLD_ON": "Работает (охранная пауза после включения)",
+    "HOLD_OFF": "Пауза (охранная пауза после выключения)",
+    "CUTOFF_HOLD_OFF": "Аварийная отсечка (пауза после перелёта)",
+    "OUT_OF_WINDOW": "Вне расписания",
+    "VACATION": "Режим «Отпуск»",
+}
+
+
+def _render_log_health_badge(health: dict[str, Any], tz: tzinfo) -> tuple[str, str]:
+    status = str(health.get("status") or "healthy")
+    ev = health.get("event")
+    if status not in ("error", "warn") or not isinstance(ev, dict):
+        return '<span class="badge on">Лог: ОК</span>', ""
+    is_err = status == "error"
+    badge_cls = "err" if is_err else "warn"
+    badge_lbl = "Лог: Ошибки" if is_err else "Лог: Предупреждения"
+    pop_cls = "diff-pop err" if is_err else "diff-pop"
+    ev_name = str(ev.get("event") or "log")
+    ev_lvl = str(ev.get("level") or status).upper()
+    ev_ts = _fmt_local_ts(ev.get("ts"), tz)
+    ev_data = ev.get("data")
+    data_line = ""
+    if isinstance(ev_data, dict) and ev_data:
+        data_line = f'<div>Детали: <code>{html.escape(json.dumps(ev_data, ensure_ascii=False))}</code></div>'
+    badge_html = (
+        f'<button type="button" class="badge {badge_cls}" aria-expanded="false" '
+        'onclick="var p=document.getElementById(\'logHealthPop\');if(!p)return;var o=p.classList.toggle(\'open\');this.setAttribute(\'aria-expanded\',o?\'true\':\'false\');">'
+        f"{badge_lbl} &#9662;</button>"
+    )
+    pop_html = (
+        f'<div id="logHealthPop" class="{pop_cls}">'
+        f'<div><b>Последнее событие ({html.escape(ev_lvl)}):</b> <code>{html.escape(ev_name)}</code> · {html.escape(ev_ts)}</div>'
+        f"{data_line}"
+        "</div>"
+    )
+    return badge_html, pop_html
 
 
 def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_dev: dict[str, Any] | None, tz: tzinfo) -> str:
@@ -26,6 +68,7 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
     auto_enabled = bool(rule.get("auto_enabled", True))
     vac = bool(sel_dev.get("vacation_mode", False))
     fsm = str(ctrl.get("fsm_state") or "IDLE_OFF")
+    fsm_label = _FSM_STATE_LABELS.get(fsm, fsm)
     now_utc = datetime.now(timezone.utc)
     win_info = resolve_effective_window(
         now_utc.astimezone(tz), normalize_hhmm(rule.get("window_start")), normalize_hhmm(rule.get("window_end")), ctrl, now_utc=now_utc
@@ -50,6 +93,7 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
     t_str = f"{sel_dev['temperature_c']:.1f} °C" if sel_dev.get("temperature_c") is not None else "—"
     h_str = f"{sel_dev['humidity_pct']:.0f} %" if sel_dev.get("humidity_pct") is not None else "—"
     upd_str = _fmt_local_ts(sel_dev.get("updated_at"), tz)
+    log_badge_html, log_pop_html = _render_log_health_badge(get_daily_log_health(tz), tz)
 
     cycle_btn_html = ""
     if win_info.get("has_window"):
@@ -64,7 +108,14 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
                 </div>
                 <div class="metrics" style="font-size:15px;"><strong>{html.escape(t_str)}</strong> · {html.escape(h_str)}</div>
               </div>
-              <div class="muted">FSM: <code>{html.escape(fsm)}</code> · Телеметрия: <code>{html.escape(upd_str)}</code></div>
+              <div class="muted" style="display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                  <span>Статус контура: <strong title="{html.escape(fsm, quote=True)}">{html.escape(fsm_label)}</strong></span>
+                  {log_badge_html}
+                </div>
+                {log_pop_html}
+                <div>Телеметрия: <span>{html.escape(upd_str)}</span></div>
+              </div>
             </div>
 
             <div class="card">
@@ -109,4 +160,4 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
               </form>
             </div>
             """
-# BUILD_END: bld-20261224T1252Z-3e9c1a4d | smart_ic_local_bridge/src/ui_control.py | control tab renderer
+# BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/ui_control.py | human-readable FSM state labels and smart daily log health badge

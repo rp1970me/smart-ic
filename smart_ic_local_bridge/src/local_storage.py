@@ -1,13 +1,14 @@
-# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/local_storage.py
 import json
 import sqlite3
 import threading
-from datetime import tzinfo
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
 from config import DEBUG_MODE, LOCAL_DB_PATH, LOCAL_LOG_DIR, TZ_NAME, resolve_timezone
 from storage_devices import _DevicesMixin
+from utils import parse_utc_dt
 from storage_helpers import (
     _opt_double,
     _parse_json_dict,
@@ -43,6 +44,7 @@ __all__ = [
     "compute_window_status",
     "default_ic_regulation_rule",
     "device_row_to_ui_dict",
+    "get_daily_log_health",
     "diff_rule_from_profile",
     "is_rule_matching_profile",
     "load_builtin_ir_presets",
@@ -61,6 +63,82 @@ def _log_file_path() -> Path:
     return Path(LOCAL_LOG_DIR) / "smart_ic.jsonl"
 
 
+def _log_health_file_path() -> Path:
+    return Path(LOCAL_LOG_DIR) / "log_health.json"
+
+
+def _normalize_log_severity(level: Any) -> str | None:
+    lvl = str(level or "").strip().lower()
+    if lvl in ("error", "err", "critical"):
+        return "error"
+    if lvl in ("warn", "warning"):
+        return "warn"
+    return None
+
+
+def _read_log_health_unlocked() -> dict[str, Any]:
+    hp = _log_health_file_path()
+    if hp.exists():
+        try:
+            raw = json.loads(hp.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(raw, dict):
+                return raw
+        except (OSError, json.JSONDecodeError):
+            pass
+    fp = _log_file_path()
+    health: dict[str, Any] = {}
+    if fp.exists():
+        try:
+            lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+            for ln in lines[-2000:]:
+                s = ln.strip()
+                if not s:
+                    continue
+                try:
+                    obj = json.loads(s)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                sev = _normalize_log_severity(obj.get("level"))
+                if sev == "error":
+                    health["last_error"] = obj
+                elif sev == "warn":
+                    health["last_warn"] = obj
+        except OSError:
+            pass
+    return health
+
+
+def _write_log_health_unlocked(health: dict[str, Any]) -> None:
+    hp = _log_health_file_path()
+    try:
+        hp.parent.mkdir(parents=True, exist_ok=True)
+        hp.write_text(json.dumps(health, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def get_daily_log_health(tz: tzinfo) -> dict[str, Any]:
+    with _LOG_LOCK:
+        health = _read_log_health_unlocked()
+    today_date = datetime.now(timezone.utc).astimezone(tz).date()
+
+    def _is_today(item: Any) -> bool:
+        if not isinstance(item, dict):
+            return False
+        dt = parse_utc_dt(item.get("ts"))
+        return bool(dt and dt.astimezone(tz).date() == today_date)
+
+    last_err = health.get("last_error")
+    if _is_today(last_err):
+        return {"status": "error", "event": last_err}
+    last_warn = health.get("last_warn")
+    if _is_today(last_warn):
+        return {"status": "warn", "event": last_warn}
+    return {"status": "healthy", "event": None}
+
+
 def append_log(event: str, data: dict[str, Any] | None = None, level: str = "info") -> None:
     lvl = str(level or "info").lower()
     if lvl == "debug" and not DEBUG_MODE:
@@ -73,6 +151,7 @@ def append_log(event: str, data: dict[str, Any] | None = None, level: str = "inf
     }
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     fp = _log_file_path()
+    sev = _normalize_log_severity(lvl)
     with _LOG_LOCK:
         try:
             fp.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +162,10 @@ def append_log(event: str, data: dict[str, Any] | None = None, level: str = "inf
                 fp.replace(bak)
             with fp.open("a", encoding="utf-8") as f:
                 f.write(line)
+            if sev in ("error", "warn"):
+                health = _read_log_health_unlocked()
+                health["last_error" if sev == "error" else "last_warn"] = entry
+                _write_log_health_unlocked(health)
         except OSError:
             pass
 
@@ -390,4 +473,4 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             m = _norm_month(cfg.get(k))
             self.set_setting(s_key, str(m) if m is not None else "")
         return self.get_season_config()
-# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/local_storage.py | prevent SQLite connection leak across ThreadingHTTPServer threads
+# BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/local_storage.py | track daily warn/error log health in log_health.json

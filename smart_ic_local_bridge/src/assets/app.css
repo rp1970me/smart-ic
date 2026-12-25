@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
@@ -86,7 +86,9 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
   .badge.on{background:#dafbe1;color:#116329;}
   .badge.off{background:#eaeef2;color:#57606a;}
   .badge.warn{background:#fff8c5;color:#6f4f00;border:1px solid #d4a72c;cursor:pointer;}
+  .badge.err{background:#ffebe9;color:#a40e26;border:1px solid #ff8182;cursor:pointer;}
   .diff-pop{display:none;margin-top:6px;padding:8px 10px;border:1px solid #d4a72c;border-radius:8px;background:#fffdf2;font-size:12px;}
+  .diff-pop.err{border-color:#ff8182;background:#fff8f8;}
   .diff-pop.open{display:block;}
   .alert{padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:13px;}
   .alert.ok{background:#dafbe1;border:1px solid #4ac26b;color:#116329;}
@@ -129,4 +131,4 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
 .settings-menu-title{font-size:14px;font-weight:700;color:#0969da;margin-bottom:2px;}
 .settings-menu-desc{font-size:12.5px;color:#57606a;line-height:1.35;}
 .settings-menu-arrow{font-size:16px;font-weight:700;color:#57606a;flex-shrink:0;}
-/* BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/assets/app.css | add .hist-filter-row layout for extra sensors checkbox */
+/* BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/assets/app.css | add .badge.err and .diff-pop.err styles for daily log health badge */
