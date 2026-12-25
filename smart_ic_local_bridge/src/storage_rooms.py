@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
@@ -37,6 +37,47 @@ def _opt_pos_float(val: Any) -> float | None:
 def normalize_room_sensor_rules(raw: Any, *, sensor_type: str = "temperature") -> dict[str, Any]:
     stype = str(sensor_type or "").strip().lower()
     src = _parse_json_dict(raw) if isinstance(raw, str) else (dict(raw) if isinstance(raw, dict) else {})
+    if stype in ("co2", "humidity"):
+        rec_raw = src.get("record_telemetry", True)
+        if isinstance(rec_raw, str):
+            rec_tel = rec_raw.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            rec_tel = bool(rec_raw)
+
+        log_raw = src.get("log_unsafe", False)
+        if isinstance(log_raw, str):
+            log_unsafe = log_raw.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            log_unsafe = bool(log_raw)
+
+        def _parse_bound(key: str, default_val: float | None, lo: float, hi: float) -> float | None:
+            if key not in src:
+                return default_val
+            raw_b = src.get(key)
+            if raw_b is None or isinstance(raw_b, bool) or str(raw_b).strip() == "":
+                return None
+            num = safe_float(raw_b, float("nan"))
+            if not math.isfinite(num):
+                return default_val
+            num = max(lo, min(hi, num))
+            return round(num, 1)
+
+        if stype == "co2":
+            s_min = _parse_bound("safe_min", None, 0.0, 10000.0)
+            s_max = _parse_bound("safe_max", 1000.0, 0.0, 10000.0)
+        else:
+            s_min = _parse_bound("safe_min", 30.0, 0.0, 100.0)
+            s_max = _parse_bound("safe_max", 60.0, 0.0, 100.0)
+        if s_min is not None and s_max is not None and s_min > s_max:
+            s_min, s_max = s_max, s_min
+        return {
+            "mode": "monitor",
+            "record_telemetry": rec_tel,
+            "log_unsafe": log_unsafe,
+            "safe_min": s_min,
+            "safe_max": s_max,
+        }
+
     if stype != "temperature":
         return {
             "mode": "monitor",
@@ -465,4 +506,4 @@ class _RoomsMixin:
                     (s_iso, e_iso),
                 ).fetchall()
             return [dict(r) for r in rows]
-# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/storage_rooms.py | add smooth_samples (1..5) to room sensor rules
+# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/storage_rooms.py | add co2 and humidity rules (record_telemetry, log_unsafe, safe_min/safe_max)

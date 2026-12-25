@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -178,4 +178,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/settings_ui.py | apply custom breadcrumbs returned by rooms tab
+# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/settings_ui.py | unpack custom breadcrumbs from _render_rooms_tab

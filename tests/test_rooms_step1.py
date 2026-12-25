@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
 import json
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 os.environ.setdefault("SMART_IC_AUTH_MODE", "none")
@@ -599,7 +599,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertEqual(r_list["statusCode"], 200)
         self.assertIn(f"sensor_id={s1['sensor_id']}", r_list["body"])
         self.assertIn(f"sensor_id={s2['sensor_id']}", r_list["body"])
-        self.assertNotIn(f"sensor_id={s_co2['sensor_id']}", r_list["body"])
+        self.assertIn(f"sensor_id={s_co2['sensor_id']}", r_list["body"])
 
         # Open rules form for s1 and save as fallback
         r_form = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed", "sensor_id": s1["sensor_id"]})
@@ -794,6 +794,119 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertEqual(self.store.get_room_sensor(s1["sensor_id"])["rules"]["mode"], "monitor")
         self.assertEqual(self.store.get_room_sensor(s1["sensor_id"])["rules"]["smooth_samples"], 2)
 
+
+    def test_v242_co2_and_humidity_rules_telemetry_and_unsafe_logging(self) -> None:
+        self.store.upsert_room({"room_alias": "bed", "room_name": "Спальня"})
+        s_co2 = self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "co2",
+            "entity_id": "sensor.aq_bed_co2",
+            "ha_name": "AQ CO2",
+            "enabled": True,
+        })
+        s_hum = self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "humidity",
+            "entity_id": "sensor.aq_bed_hum",
+            "ha_name": "AQ Hum",
+            "enabled": True,
+        })
+
+        # Backward-compatible defaults for CO2 and humidity
+        self.assertTrue(s_co2["rules"]["record_telemetry"])
+        self.assertFalse(s_co2["rules"]["log_unsafe"])
+        self.assertIsNone(s_co2["rules"]["safe_min"])
+        self.assertEqual(s_co2["rules"]["safe_max"], 1000.0)
+
+        self.assertTrue(s_hum["rules"]["record_telemetry"])
+        self.assertFalse(s_hum["rules"]["log_unsafe"])
+        self.assertEqual(s_hum["rules"]["safe_min"], 30.0)
+        self.assertEqual(s_hum["rules"]["safe_max"], 60.0)
+
+        # Open rules UI for CO2 and humidity
+        r_co2 = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed", "sensor_id": s_co2["sensor_id"]})
+        self.assertEqual(r_co2["statusCode"], 200)
+        self.assertIn("Запись телеметрии", r_co2["body"])
+        self.assertIn("Логировать опасные значения", r_co2["body"])
+        self.assertNotIn("failsafe_mode", r_co2["body"])
+        self.assertIn('class="breadcrumbs"', r_co2["body"])
+
+        r_hum = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed", "sensor_id": s_hum["sensor_id"]})
+        self.assertEqual(r_hum["statusCode"], 200)
+        self.assertIn("Нижняя граница safe", r_hum["body"])
+
+        # Save rules: CO2 -> record_telemetry=False, log_unsafe=True, safe_max=900
+        res_p1 = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "rooms", "room_alias": "bed"},
+            body_text=f"action=save_room_sensor_rules&room_alias=bed&sensor_id={s_co2['sensor_id']}&log_unsafe=1&safe_min=&safe_max=900",
+        )
+        self.assertEqual(res_p1["statusCode"], 302)
+        co2_rules = self.store.get_room_sensor(s_co2["sensor_id"])["rules"]
+        self.assertFalse(co2_rules["record_telemetry"])
+        self.assertTrue(co2_rules["log_unsafe"])
+        self.assertIsNone(co2_rules["safe_min"])
+        self.assertEqual(co2_rules["safe_max"], 900.0)
+
+        # Save rules: Humidity -> record_telemetry=True, log_unsafe=True, 35..55
+        res_p2 = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "rooms", "room_alias": "bed"},
+            body_text=f"action=save_room_sensor_rules&room_alias=bed&sensor_id={s_hum['sensor_id']}&record_telemetry=1&log_unsafe=1&safe_min=35&safe_max=55",
+        )
+        self.assertEqual(res_p2["statusCode"], 302)
+        hum_rules = self.store.get_room_sensor(s_hum["sensor_id"])["rules"]
+        self.assertTrue(hum_rules["record_telemetry"])
+        self.assertTrue(hum_rules["log_unsafe"])
+        self.assertEqual(hum_rules["safe_min"], 35.0)
+        self.assertEqual(hum_rules["safe_max"], 55.0)
+
+        # Poll cycle: CO2=1200 (not recorded, unsafe logged) and Hum=25 (recorded, unsafe logged)
+        from unittest.mock import patch
+        from automation import poll_room_sensors_cycle
+        import local_storage
+        with patch.object(local_storage, "LOCAL_LOG_DIR", str(Path(self._tmp.name) / "logs")):
+            self.gw.get_states = lambda: [
+                {"entity_id": "sensor.aq_bed_co2", "state": "1200"},
+                {"entity_id": "sensor.aq_bed_hum", "state": "25"},
+            ]
+            now = datetime(2026, 12, 25, 12, 30, tzinfo=timezone.utc)
+            res_poll = poll_room_sensors_cycle(self.store, self.gw, now_utc=now)
+            self.assertTrue(res_poll["ok"])
+            self.assertEqual(res_poll["polled"], 2)
+            self.assertEqual(res_poll["written"], 1)  # only humidity written
+
+            co2_pts = self.store.query_room_sensor_telemetry_range(now - timedelta(minutes=10), now + timedelta(minutes=1), sensor_id=s_co2["sensor_id"])
+            hum_pts = self.store.query_room_sensor_telemetry_range(now - timedelta(minutes=10), now + timedelta(minutes=1), sensor_id=s_hum["sensor_id"])
+            self.assertEqual(len(co2_pts), 0)
+            self.assertEqual(len(hum_pts), 1)
+
+            events = local_storage.read_recent_logs(tail=50)
+            unsafe_ev = [e for e in events if e.get("event") == "ic_room_sensor_unsafe"]
+            breaches = {(e["data"]["sensor_type"], e["data"]["breach"]) for e in unsafe_ev}
+            self.assertIn(("co2", "above_max"), breaches)
+            self.assertIn(("humidity", "below_min"), breaches)
+
+            # Safe values do NOT emit new ic_room_sensor_unsafe
+            before_cnt = len(unsafe_ev)
+            self.gw.get_states = lambda: [
+                {"entity_id": "sensor.aq_bed_co2", "state": "700"},
+                {"entity_id": "sensor.aq_bed_hum", "state": "45"},
+            ]
+            poll_room_sensors_cycle(self.store, self.gw, now_utc=now + timedelta(minutes=5))
+            after_cnt = len([e for e in local_storage.read_recent_logs(tail=50) if e.get("event") == "ic_room_sensor_unsafe"])
+            self.assertEqual(after_cnt, before_cnt)
+
+        # Backward compatibility: legacy empty rules_json '{}'
+        from storage_rooms import normalize_room_sensor_rules
+        legacy_co2 = normalize_room_sensor_rules({}, sensor_type="co2")
+        self.assertTrue(legacy_co2["record_telemetry"])
+        self.assertFalse(legacy_co2["log_unsafe"])
+        self.assertIsNone(legacy_co2["safe_min"])
+        self.assertEqual(legacy_co2["safe_max"], 1000.0)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1222Z-9c4e1a7f | tests/test_rooms_step1.py | add tests for v2.0.41 failsafe UI, median smoothing, and divergence fallback
+# BUILD_END: bld-20261225T1232Z-7d4a2e8c | tests/test_rooms_step1.py | add tests for CO2/humidity rules, record_telemetry, and unsafe interval logging

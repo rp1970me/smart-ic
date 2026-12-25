@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
 import urllib.parse
@@ -220,6 +220,96 @@ def _render_room_sensor_rules_view(
     """
 
 
+def _render_env_sensor_rules_view(
+    store: StateStore,
+    room: dict[str, Any],
+    sensor: dict[str, Any],
+    t_meta: dict[str, Any],
+) -> str:
+    r_alias = str(room.get("room_alias") or "")
+    r_name = str(room.get("room_name") or r_alias)
+    r_alias_q = html.escape(r_alias, quote=True)
+    sid = str(sensor.get("sensor_id") or "")
+    sid_q = html.escape(sid, quote=True)
+    eid = str(sensor.get("entity_id") or "")
+    ha_nm = str(sensor.get("ha_name") or eid)
+    stype = str(sensor.get("sensor_type") or "")
+    t_lbl = str(t_meta.get("label") or stype)
+    t_unit = str(t_meta.get("unit") or "")
+    en = bool(sensor.get("enabled", True))
+    rules = sensor.get("rules") if isinstance(sensor.get("rules"), dict) else {}
+    rec_tel = bool(rules.get("record_telemetry", True))
+    log_unsafe = bool(rules.get("log_unsafe", False))
+    s_min = rules.get("safe_min")
+    s_max = rules.get("safe_max")
+
+    def _fmt_bound(v: Any) -> str:
+        if v is None or isinstance(v, bool):
+            return ""
+        try:
+            fv = float(v)
+            if not math.isfinite(fv):
+                return ""
+            return str(int(fv)) if fv == int(fv) else str(fv)
+        except (TypeError, ValueError):
+            return ""
+
+    min_val_q = html.escape(_fmt_bound(s_min), quote=True)
+    max_val_q = html.escape(_fmt_bound(s_max), quote=True)
+    max_lim = "10000" if stype == "co2" else "100"
+    u_sfx = f" ({html.escape(t_unit)})" if t_unit else ""
+
+    pause_warn = (
+        '<div class="alert warn">Датчик сейчас выключен в таблице комнаты — опрос и логирование находятся на паузе до его включения.</div>'
+        if not en
+        else ""
+    )
+
+    return f"""
+    <div class="card">
+      <div class="card-head" style="gap:10px;flex-wrap:wrap;">
+        <div>
+          <h3 style="margin:0;">Правила датчика ({html.escape(t_lbl)}): {html.escape(ha_nm)}</h3>
+          <div class="muted">Комната: <strong>{html.escape(r_name)}</strong> (<code>{r_alias_q}</code>) · Сущность: <code>{html.escape(eid)}</code></div>
+        </div>
+      </div>
+      {pause_warn}
+      <form method="post" action="/settings?tab=rooms&room_alias={r_alias_q}">
+        <input type="hidden" name="action" value="save_room_sensor_rules">
+        <input type="hidden" name="room_alias" value="{r_alias_q}">
+        <input type="hidden" name="sensor_id" value="{sid_q}">
+
+        <div class="section-box" style="margin-bottom:12px;">
+          <div class="section-title">Параметры обработки</div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+            <label class="chk" style="font-weight:400;cursor:pointer;">
+              <input type="checkbox" name="record_telemetry" value="1" {"checked" if rec_tel else ""} style="width:auto;">
+              <span><strong>Запись телеметрии</strong> — сохранять показания датчика в историю и на график</span>
+            </label>
+            <label class="chk" style="font-weight:400;cursor:pointer;">
+              <input type="checkbox" name="log_unsafe" value="1" {"checked" if log_unsafe else ""} style="width:auto;">
+              <span><strong>Логировать опасные значения</strong> — фиксировать в журнале выход за безопасный интервал</span>
+            </label>
+          </div>
+          <div class="grid2" style="gap:12px;">
+            <label>Нижняя граница safe{u_sfx}:
+              <input type="number" name="safe_min" step="any" min="0" max="{max_lim}" value="{min_val_q}" placeholder="Без нижней границы">
+            </label>
+            <label>Верхняя граница safe{u_sfx}:
+              <input type="number" name="safe_max" step="any" min="0" max="{max_lim}" value="{max_val_q}" placeholder="Без верхней границы">
+            </label>
+          </div>
+        </div>
+
+        <div class="inline-row" style="gap:10px;">
+          <button type="submit" class="btn primary">Сохранить правила</button>
+          <a class="btn" href="/settings?tab=rooms&room_alias={r_alias_q}">Отмена</a>
+        </div>
+      </form>
+    </div>
+    """
+
+
 def _render_rooms_tab(
     store: StateStore,
     ha_catalog: dict[str, Any] | None,
@@ -290,7 +380,8 @@ def _render_rooms_tab(
             (s for s in store.list_room_sensors(cur_alias) if str(s.get("sensor_id") or "") == selected_sensor_id),
             None,
         )
-        if sel_s_obj and str(sel_s_obj.get("sensor_type") or "") == "temperature":
+        sel_stype = str(sel_s_obj.get("sensor_type") or "") if sel_s_obj else ""
+        if sel_s_obj and sel_stype in ("temperature", "co2", "humidity"):
             r_label = str((sel_room or {}).get("room_name") or cur_alias)
             s_label = str(sel_s_obj.get("ha_name") or sel_s_obj.get("entity_id") or "")
             bc = [
@@ -298,7 +389,9 @@ def _render_rooms_tab(
                 (r_label, f"/settings?tab=rooms&room_alias={urllib.parse.quote(cur_alias, safe='')}"),
                 (f"Правила датчика: {s_label}", ""),
             ]
-            return _render_room_sensor_rules_view(store, sel_room or {"room_alias": cur_alias}, sel_s_obj, linked_pairs), bc
+            if sel_stype == "temperature":
+                return _render_room_sensor_rules_view(store, sel_room or {"room_alias": cur_alias}, sel_s_obj, linked_pairs), bc
+            return _render_env_sensor_rules_view(store, sel_room or {"room_alias": cur_alias}, sel_s_obj, types_by_key.get(sel_stype) or {}), bc
 
     if linked_pairs:
         pair_names = ", ".join(str(d.get("device_name") or d.get("device_id") or "") for d in linked_pairs)
@@ -352,7 +445,7 @@ def _render_rooms_tab(
                     mode_badge = f'<div class="muted" style="font-size:11px;">Режим: резерв (fallback){" — на паузе" if not en else ""}</div>'
             rules_btn_html = (
                 f'<a class="btn-icon" title="Правила датчика" aria-label="Правила датчика" href="/settings?tab=rooms&room_alias={cur_alias_q}&sensor_id={sid_q}">&#9881;</a>'
-                if stype == "temperature"
+                if stype in ("temperature", "co2", "humidity")
                 else ""
             )
             rows_html.append(
@@ -504,4 +597,4 @@ def _render_rooms_tab(
     </div>
     {sensors_card_html}
     """, None
-# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/ui_rooms.py | monitor/failsafe radio with checkboxes and sensor smoothing block
+# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/ui_rooms.py | add co2/humidity sensor rules UI and gear link

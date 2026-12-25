@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -1513,20 +1513,46 @@ def poll_room_sensors_cycle(
             else:
                 val_text = raw_state
 
-        rows.append(
-            {
-                "sensor_id": s.get("sensor_id"),
-                "room_alias": s.get("room_alias"),
-                "sensor_type": stype,
-                "ts": ts_iso,
-                "value_num": val_num,
-                "value_text": val_text,
-                "status": status,
-            }
-        )
+        s_rules = s.get("rules") if isinstance(s.get("rules"), dict) else {}
+        record_tel = True
+        if stype in ("co2", "humidity"):
+            record_tel = bool(s_rules.get("record_telemetry", True))
+            if bool(s_rules.get("log_unsafe", False)) and val_num is not None:
+                s_min = s_rules.get("safe_min")
+                s_max = s_rules.get("safe_max")
+                below = (s_min is not None and math.isfinite(float(s_min)) and val_num < float(s_min))
+                above = (s_max is not None and math.isfinite(float(s_max)) and val_num > float(s_max))
+                if below or above:
+                    append_log(
+                        "ic_room_sensor_unsafe",
+                        {
+                            "room_alias": s.get("room_alias"),
+                            "sensor_id": s.get("sensor_id"),
+                            "entity_id": eid,
+                            "sensor_type": stype,
+                            "value": val_num,
+                            "safe_min": s_min,
+                            "safe_max": s_max,
+                            "breach": "below_min" if below else "above_max",
+                        },
+                        level="warn",
+                    )
+
+        if record_tel:
+            rows.append(
+                {
+                    "sensor_id": s.get("sensor_id"),
+                    "room_alias": s.get("room_alias"),
+                    "sensor_type": stype,
+                    "ts": ts_iso,
+                    "value_num": val_num,
+                    "value_text": val_text,
+                    "status": status,
+                }
+            )
 
     written = store.append_room_sensor_telemetry_batch(rows, now_utc=utc_now)
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/automation.py | median smooth_samples and fallback trigger on confirmed primary divergence
+# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/automation.py | support record_telemetry and log_unsafe safe interval in poll_room_sensors_cycle
