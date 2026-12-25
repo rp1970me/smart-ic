@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261225T1210Z-6b3e8d2a | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -605,6 +605,11 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         r_form = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed", "sensor_id": s1["sensor_id"]})
         self.assertEqual(r_form["statusCode"], 200)
         self.assertIn("Правила датчика температуры", r_form["body"])
+        self.assertNotIn("Назад к комнате", r_form["body"])
+        self.assertIn('class="breadcrumbs"', r_form["body"])
+        self.assertIn("/settings?tab=rooms&amp;room_alias=bed", r_form["body"])
+        self.assertIn('class="radio-row"', r_form["body"])
+        self.assertIn('class="chk"', r_form["body"])
 
         r_save1 = self._req(
             "POST",
@@ -727,4 +732,4 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | tests/test_rooms_step1.py | add tests for rooms UI fixes, sensor rules, single fallback, and guard/fallback automation
+# BUILD_END: bld-20261225T1210Z-6b3e8d2a | tests/test_rooms_step1.py | verify sensor rules breadcrumbs, layout classes, and removed back button

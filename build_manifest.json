@@ -1,10 +1,14 @@
 {
-  "build_id": "bld-20261225T1150Z-4d2e9b1a",
-  "version": "",
+  "build_id": "bld-20261225T1210Z-6b3e8d2a",
+  "version": "2.0.40",
   "branch": "local",
-  "commit_message": "bld-20261225T1150Z-4d2e9b1a: clean error output in deploy_build.ps1 and infra manifest",
+  "commit_message": "bld-20261225T1210Z-6b3e8d2a: fix sensor rules layout, restore breadcrumbs, remove back button (v2.0.40)",
   "files": [
-    "deploy_build.ps1",
+    "smart_ic_local_bridge/src/assets/app.css",
+    "smart_ic_local_bridge/src/ui_rooms.py",
+    "smart_ic_local_bridge/src/settings_ui.py",
+    "smart_ic_local_bridge/config.yaml",
+    "tests/test_rooms_step1.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

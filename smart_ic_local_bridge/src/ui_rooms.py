@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
+import urllib.parse
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
@@ -139,7 +140,6 @@ def _render_room_sensor_rules_view(
           <h3 style="margin:0;">Правила датчика температуры: {html.escape(ha_nm)}</h3>
           <div class="muted">Комната: <strong>{html.escape(r_name)}</strong> (<code>{r_alias_q}</code>) · Сущность: <code>{html.escape(eid)}</code></div>
         </div>
-        <a class="btn" href="/settings?tab=rooms&room_alias={r_alias_q}">&larr; Назад к комнате</a>
       </div>
       {pairs_info}
       {pause_warn}
@@ -150,32 +150,34 @@ def _render_room_sensor_rules_view(
         <div class="section-box" style="margin-bottom:12px;">
           <div class="section-title">Режим участия в контуре</div>
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;">
+            <label class="radio-row">
               <input type="radio" name="mode" value="monitor" {"checked" if mode == "monitor" else ""} style="width:auto;margin-top:3px;">
               <span><strong>Только мониторинг</strong> — сбор телеметрии, график и отчёт без влияния на автоматику (по умолчанию).</span>
             </label>
-            <label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;">
+            <label class="radio-row">
               <input type="radio" name="mode" value="guard" {"checked" if mode == "guard" else ""} style="width:auto;margin-top:3px;">
               <span><strong>Контроль расхождений (guard)</strong> — фиксация существенного расхождения с основным датчиком и опциональная аварийная отсечка перелёта.</span>
             </label>
-            <label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;">
+            <label class="radio-row">
               <input type="radio" name="mode" value="fallback" {"checked" if mode == "fallback" else ""} style="width:auto;margin-top:3px;">
               <span><strong>Резервный термостат + контроль (fallback)</strong> — подхват простого термостата без предиктора при потере основного датчика. В комнате может быть только один активный резервный датчик (прежний автоматически переключится в guard).</span>
             </label>
           </div>
         </div>
 
-        <div class="grid2" style="gap:12px;margin-bottom:12px;">
-          <label>Порог расхождения с основным датчиком (°C):
+        <div class="grid3" style="gap:12px;margin-bottom:12px;">
+          <label>Порог расхождения (°C):
             <input type="number" name="diff_threshold_c" step="0.1" min="0.5" max="10.0" value="{html.escape(str(diff_thr), quote=True)}">
           </label>
-          <label>Время подтверждения расхождения (мин):
+          <label>Подтверждение (мин):
             <input type="number" name="confirm_minutes" step="1" min="5" max="180" value="{html.escape(str(conf_min), quote=True)}">
           </label>
-          <label>Антидребезг (число подряд замеров для резерва / отсечки):
+          <label>Антидребезг (замеров подряд):
             <input type="number" name="confirm_samples" step="1" min="1" max="12" value="{html.escape(str(conf_samples), quote=True)}">
           </label>
-          <label style="display:flex;align-items:center;gap:8px;padding-top:22px;">
+        </div>
+        <div style="margin-bottom:14px;">
+          <label class="chk" style="font-weight:400;cursor:pointer;">
             <input type="checkbox" name="emergency_cutoff" value="1" {"checked" if em_cut else ""} style="width:auto;">
             <span>Аварийная отсечка OFF при уходе за потолок перелёта</span>
           </label>
@@ -198,7 +200,7 @@ def _render_rooms_tab(
     selected_sensor_id: str = "",
     tz: tzinfo = timezone.utc,
     base_path: str = "",
-) -> str:
+) -> tuple[str, list[tuple[str, str]] | None]:
     rooms = store.list_rooms()
     sensor_types = store.list_sensor_types()
     types_by_key = {str(st.get("type_key") or ""): st for st in sensor_types}
@@ -261,7 +263,14 @@ def _render_rooms_tab(
             None,
         )
         if sel_s_obj and str(sel_s_obj.get("sensor_type") or "") == "temperature":
-            return _render_room_sensor_rules_view(store, sel_room or {"room_alias": cur_alias}, sel_s_obj, linked_pairs)
+            r_label = str((sel_room or {}).get("room_name") or cur_alias)
+            s_label = str(sel_s_obj.get("ha_name") or sel_s_obj.get("entity_id") or "")
+            bc = [
+                ("Комнаты", "/settings?tab=rooms"),
+                (r_label, f"/settings?tab=rooms&room_alias={urllib.parse.quote(cur_alias, safe='')}"),
+                (f"Правила датчика: {s_label}", ""),
+            ]
+            return _render_room_sensor_rules_view(store, sel_room or {"room_alias": cur_alias}, sel_s_obj, linked_pairs), bc
 
     if linked_pairs:
         pair_names = ", ".join(str(d.get("device_name") or d.get("device_id") or "") for d in linked_pairs)
@@ -466,5 +475,5 @@ def _render_rooms_tab(
       </form>
     </div>
     {sensors_card_html}
-    """
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/ui_rooms.py | add linked-pairs delete warning, used-sensor filter, and temperature sensor rules UI
+    """, None
+# BUILD_END: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/ui_rooms.py | fix sensor rules layout, remove back button, return breadcrumbs

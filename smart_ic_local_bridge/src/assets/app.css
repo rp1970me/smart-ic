@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
@@ -27,6 +27,7 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
   .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}
   label{font-size:12px;font-weight:600;color:#24292f;display:flex;flex-direction:column;gap:4px;min-width:0;}
   label.chk{flex-direction:row;align-items:center;gap:6px;}
+  label.radio-row{flex-direction:row;align-items:flex-start;gap:8px;font-weight:400;cursor:pointer;}
   .inline-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
   .inline-lbl{font-size:13px;font-weight:600;color:#24292f;}
   input[type=text],input[type=number],input[type=time],select,textarea{width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:7px 9px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;background:#fff;}
@@ -122,4 +123,4 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
 .hist-filter-row{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;}
 .hist-extra-chk{height:36px;white-space:nowrap;}
 @media (max-width:600px){.hist-filter-row{grid-template-columns:1fr;}}
-/* BUILD_END: bld-20261224T1220Z-5d8f2a1c | smart_ic_local_bridge/src/assets/app.css | add .hist-filter-row layout for extra sensors checkbox */
+/* BUILD_END: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/assets/app.css | add label.radio-row horizontal flex layout */
