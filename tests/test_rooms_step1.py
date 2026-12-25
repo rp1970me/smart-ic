@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1210Z-6b3e8d2a | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -610,6 +610,10 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertIn("/settings?tab=rooms&amp;room_alias=bed", r_form["body"])
         self.assertIn('class="radio-row"', r_form["body"])
         self.assertIn('class="chk"', r_form["body"])
+        self.assertIn('name="failsafe_mode"', r_form["body"])
+        self.assertIn('name="fallback_enabled"', r_form["body"])
+        self.assertIn('name="smooth_samples"', r_form["body"])
+        self.assertIn('data-role="sensor-failsafe-box"', r_form["body"])
 
         r_save1 = self._req(
             "POST",
@@ -730,6 +734,66 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertEqual(res_fb.get("reason"), "room_fallback_on")
         self.assertTrue(res_fb.get("assumed_is_on"))
 
+    def test_v241_failsafe_ui_median_smoothing_and_divergence_fallback(self) -> None:
+        from automation import evaluate_and_apply_ic_control
+        self.store.upsert_room({"room_alias": "bed", "room_name": "Спальня"})
+        s1 = self.store.upsert_room_sensor({
+            "room_alias": "bed", "sensor_type": "temperature", "entity_id": "sensor.aq_t1", "ha_name": "AQ T1", "enabled": True,
+        })
+        # Save via new UI fields: failsafe_mode=failsafe + fallback_enabled=1 + smooth_samples=3
+        r_fs = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "rooms", "room_alias": "bed"},
+            body_text=f"action=save_room_sensor_rules&room_alias=bed&sensor_id={s1['sensor_id']}&failsafe_mode=failsafe&fallback_enabled=1&diff_threshold_c=2.0&confirm_minutes=15&confirm_samples=2&smooth_samples=3&emergency_cutoff=1",
+        )
+        self.assertEqual(r_fs["statusCode"], 302)
+        r_obj = self.store.get_room_sensor(s1["sensor_id"])["rules"]
+        self.assertEqual(r_obj["mode"], "fallback")
+        self.assertEqual(r_obj["smooth_samples"], 3)
+
+        # Pair linked to bed (off, winter, target 20.0, hyst 1.0 -> need_on <= 19.0)
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт", "remote_entity": "remote.bed", "temperature_sensor": "sensor.bed_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_bed", "ac_name": "Конд Спальня", "ir_b64_winter": "b64:AAAA", "ir_b64_off": "b64:BBBB"})
+        self.store.upsert_device({"device_id": "ac_bed", "device_name": "Конд Спальня", "remote_alias": "rem_bed", "ac_alias": "ac_bed", "room_alias": "bed", "season_mode": "winter", "target_temp_c": 20.0, "assumed_is_on": False})
+        dev = self.store.get_device_state("ac_bed")
+        rule = self.store.upsert_regulation_rule({"device_id": "ac_bed", "auto_enabled": True, "hysteresis_c": 1.0, "overshoot_margin_c": 2.0, "window_start": "00:00", "window_end": "00:00"})
+
+        # Primary frozen at 20.5, aux sensor smoothly dropping [18.3, 18.2, 18.1, 18.0] over 20 min -> diff >= 2.0 confirmed -> triggers fallback ON!
+        now = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+        self.store.append_room_sensor_telemetry_batch([
+            {"sensor_id": s1["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T11:40:00Z", "value_num": 18.3, "status": "ok"},
+            {"sensor_id": s1["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T11:45:00Z", "value_num": 18.2, "status": "ok"},
+            {"sensor_id": s1["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T11:50:00Z", "value_num": 18.1, "status": "ok"},
+            {"sensor_id": s1["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T11:55:00Z", "value_num": 18.0, "status": "ok"},
+        ], now_utc=now)
+        res_div = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=dev,
+            rule=rule,
+            ctrl=self.store.get_control_state("ac_bed"),
+            raw_temp_c=20.5,
+            now_utc=now,
+            in_window=True,
+            remote_entity="remote.bed",
+            remote_available=True,
+            states_by_id={"sensor.aq_t1": {"entity_id": "sensor.aq_t1", "state": "18.0"}},
+        )
+        self.assertEqual(res_div.get("reason"), "room_fallback_on")
+        self.assertTrue(res_div.get("assumed_is_on"))
+
+        # Switch back to monitor via UI form
+        r_mon = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "rooms", "room_alias": "bed"},
+            body_text=f"action=save_room_sensor_rules&room_alias=bed&sensor_id={s1['sensor_id']}&failsafe_mode=monitor&smooth_samples=2",
+        )
+        self.assertEqual(r_mon["statusCode"], 302)
+        self.assertEqual(self.store.get_room_sensor(s1["sensor_id"])["rules"]["mode"], "monitor")
+        self.assertEqual(self.store.get_room_sensor(s1["sensor_id"])["rules"]["smooth_samples"], 2)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1210Z-6b3e8d2a | tests/test_rooms_step1.py | verify sensor rules breadcrumbs, layout classes, and removed back button
+# BUILD_END: bld-20261225T1222Z-9c4e1a7f | tests/test_rooms_step1.py | add tests for v2.0.41 failsafe UI, median smoothing, and divergence fallback

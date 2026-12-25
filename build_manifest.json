@@ -1,12 +1,14 @@
 {
-  "build_id": "bld-20261225T1210Z-6b3e8d2a",
-  "version": "2.0.40",
+  "build_id": "bld-20261225T1222Z-9c4e1a7f",
+  "version": "2.0.41",
   "branch": "local",
-  "commit_message": "bld-20261225T1210Z-6b3e8d2a: fix sensor rules layout, restore breadcrumbs, remove back button (v2.0.40)",
+  "commit_message": "bld-20261225T1222Z-9c4e1a7f: v2.0.41 monitor/failsafe UI, median smoothing, and divergence fallback",
   "files": [
-    "smart_ic_local_bridge/src/assets/app.css",
+    "smart_ic_local_bridge/src/storage_rooms.py",
+    "smart_ic_local_bridge/src/automation.py",
+    "smart_ic_local_bridge/src/web_ui.py",
     "smart_ic_local_bridge/src/ui_rooms.py",
-    "smart_ic_local_bridge/src/settings_ui.py",
+    "smart_ic_local_bridge/src/assets/app.js",
     "smart_ic_local_bridge/config.yaml",
     "tests/test_rooms_step1.py",
     "build_manifest.json"

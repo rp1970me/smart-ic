@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -831,9 +831,29 @@ def _read_room_sensor_series(
     return cur_val, series
 
 
+def _smooth_median_series(
+    series: list[tuple[datetime, float]],
+    smooth_samples: int,
+) -> list[tuple[datetime, float]]:
+    n = max(1, min(5, int(smooth_samples)))
+    if n <= 1 or not series:
+        return list(series)
+    out: list[tuple[datetime, float]] = []
+    for idx, (dt, _) in enumerate(series):
+        win = sorted(v for _, v in series[max(0, idx - n + 1) : idx + 1])
+        mid = len(win) // 2
+        if len(win) % 2 == 1:
+            med = win[mid]
+        else:
+            med = (win[mid - 1] + win[mid]) / 2.0
+        out.append((dt, round(float(med), 3)))
+    return out
+
+
 def _evaluate_room_sensors_guard(
     run: _ControlRun,
     hold_active: bool,
+    prev_reason: str = "",
 ) -> dict[str, Any] | None:
     ctx = run.ctx
     room_alias = str(ctx["dev"].get("room_alias") or "").strip()
@@ -853,6 +873,7 @@ def _evaluate_room_sensors_guard(
         if is_summer
         else round(ctx["target_temp"] + ctx["hyst"] + ctx["margin"], 2)
     )
+    diverged_fallback_sensor: dict[str, Any] | None = None
 
     for s in sensors:
         rules = s.get("rules") if isinstance(s.get("rules"), dict) else {}
@@ -862,15 +883,18 @@ def _evaluate_room_sensors_guard(
         diff_thr = _safe_float(rules.get("diff_threshold_c"), 2.5)
         conf_min = max(5, _safe_int(rules.get("confirm_minutes"), 30))
         conf_samples = max(1, _safe_int(rules.get("confirm_samples"), 3))
+        smooth_samples = max(1, min(5, _safe_int(rules.get("smooth_samples"), 3)))
         em_cutoff = bool(rules.get("emergency_cutoff", False))
 
-        aux_val, series = _read_room_sensor_series(
-            run.store, s, run.states_by_id, run.now_utc, max(conf_min + 10, conf_samples * 10, 30),
+        aux_raw, raw_series = _read_room_sensor_series(
+            run.store, s, run.states_by_id, run.now_utc, max(conf_min + 10, (conf_samples + smooth_samples) * 10, 30),
         )
-        if aux_val is None:
+        if aux_raw is None or not raw_series:
             continue
+        series = _smooth_median_series(raw_series, smooth_samples)
+        aux_val = series[-1][1]
 
-        # 1. Divergence check (primary vs room sensor)
+        # 1. Divergence check (primary vs smoothed room sensor)
         diff_now = abs(float(t_eff) - float(aux_val))
         if diff_now >= diff_thr:
             win_start = run.now_utc - timedelta(minutes=conf_min)
@@ -898,8 +922,10 @@ def _evaluate_room_sensors_guard(
                     },
                     level="warn",
                 )
+                if mode == "fallback" and diverged_fallback_sensor is None:
+                    diverged_fallback_sensor = s
 
-        # 2. Optional emergency cutoff if auxiliary sensor persistently breaches ceiling
+        # 2. Optional emergency cutoff if smoothed auxiliary sensor persistently breaches ceiling
         if em_cutoff and (ctx["assumed_is_on"] or (not hold_active)):
             recent = [v for _, v in series[-conf_samples:]]
             if len(recent) >= conf_samples:
@@ -928,6 +954,15 @@ def _evaluate_room_sensors_guard(
                     )
                     res["cutoff"] = True
                     return res
+
+    if diverged_fallback_sensor is not None:
+        return _evaluate_room_sensor_fallback(
+            run,
+            hold_active,
+            prev_reason,
+            fb_sensor_override=diverged_fallback_sensor,
+            divergence_active=True,
+        )
     return None
 
 
@@ -935,37 +970,40 @@ def _evaluate_room_sensor_fallback(
     run: _ControlRun,
     hold_active: bool,
     prev_reason: str,
+    *,
+    fb_sensor_override: dict[str, Any] | None = None,
+    divergence_active: bool = False,
 ) -> dict[str, Any] | None:
     ctx, after = run.ctx, run.after
     room_alias = str(ctx["dev"].get("room_alias") or "").strip()
-    if not room_alias or ctx["t_eff"] is not None:
+    if not room_alias:
         return None
-    sensors = [
-        s for s in run.store.list_room_sensors(room_alias)
-        if s.get("enabled") and str(s.get("sensor_type") or "") == "temperature"
-    ]
-    fb_sensor = next(
-        (s for s in sensors if str((s.get("rules") or {}).get("mode") or "") == "fallback"),
-        None,
-    )
+    if not divergence_active and ctx["t_eff"] is not None:
+        return None
+    if fb_sensor_override is not None:
+        fb_sensor = fb_sensor_override
+    else:
+        sensors = [
+            s for s in run.store.list_room_sensors(room_alias)
+            if s.get("enabled") and str(s.get("sensor_type") or "") == "temperature"
+        ]
+        fb_sensor = next(
+            (s for s in sensors if str((s.get("rules") or {}).get("mode") or "") == "fallback"),
+            None,
+        )
     if fb_sensor is None:
         return None
 
     rules = fb_sensor.get("rules") if isinstance(fb_sensor.get("rules"), dict) else {}
-    conf_samples = max(1, _safe_int(rules.get("confirm_samples"), 3))
-    aux_val, series = _read_room_sensor_series(
-        run.store, fb_sensor, run.states_by_id, run.now_utc, max(30, conf_samples * 10),
+    smooth_samples = max(1, min(5, _safe_int(rules.get("smooth_samples"), 3)))
+    aux_raw, raw_series = _read_room_sensor_series(
+        run.store, fb_sensor, run.states_by_id, run.now_utc, max(30, smooth_samples * 10),
     )
-    if aux_val is None:
+    if aux_raw is None or not raw_series:
         return None
 
-    recent = [v for _, v in series[-conf_samples:]]
-    if len(recent) < conf_samples:
-        return None
-    if not all(abs(v - recent[-1]) <= 1e-6 for v in recent):
-        # Wait for stable confirmed reading on quantized sensors
-        return None
-    fb_temp = float(recent[-1])
+    sm_series = _smooth_median_series(raw_series, smooth_samples)
+    fb_temp = float(sm_series[-1][1])
 
     is_summer = ctx["season_mode"] == "summer"
     low_thr = round(ctx["target_temp"] - ctx["hyst"], 2)
@@ -1156,7 +1194,7 @@ def evaluate_and_apply_ic_control(
         if fb_res is not None:
             return fb_res
     else:
-        guard_res = _evaluate_room_sensors_guard(run, hold_active)
+        guard_res = _evaluate_room_sensors_guard(run, hold_active, prev_reason)
         if guard_res is not None:
             return guard_res
 
@@ -1491,4 +1529,4 @@ def poll_room_sensors_cycle(
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/automation.py | integrate room sensor guard divergence/cutoff and fallback thermostat
+# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/automation.py | median smooth_samples and fallback trigger on confirmed primary divergence

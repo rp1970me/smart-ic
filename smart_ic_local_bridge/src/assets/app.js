@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -838,4 +838,9 @@ document.addEventListener('click', (e) => {
     }
   }, okLabel);
 });
-// BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/assets/app.js | add delegated data-confirm-msg handler with optional action override
+function toggleSensorFailsafeBox() {
+  const box = document.querySelector('[data-role="sensor-failsafe-box"]');
+  const fsRadio = document.querySelector('input[name="failsafe_mode"][value="failsafe"]');
+  if (box && fsRadio) box.style.display = fsRadio.checked ? 'block' : 'none';
+}
+// BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/assets/app.js | add toggleSensorFailsafeBox for room sensor rules

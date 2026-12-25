@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -1173,14 +1173,23 @@ def _post_save_room_sensor_rules(ctx: _PostCtx) -> None:
     ctx.tab = "rooms"
     ctx.room_alias = str(ctx.form.get("room_alias") or "").strip()
     sid = str(ctx.form.get("sensor_id") or "").strip()
+    fs_mode = str(ctx.form.get("failsafe_mode") or "").strip().lower()
+    if fs_mode in ("monitor", "failsafe"):
+        if fs_mode == "monitor":
+            eff_mode = "monitor"
+        else:
+            eff_mode = "fallback" if ctx.form.get("fallback_enabled") == "1" else "guard"
+    else:
+        eff_mode = str(ctx.form.get("mode") or "monitor").strip().lower()
     try:
         updated = ctx.store.update_room_sensor_rules(
             sid,
             {
-                "mode": ctx.form.get("mode") or "monitor",
+                "mode": eff_mode,
                 "diff_threshold_c": ctx.form.get("diff_threshold_c"),
                 "confirm_minutes": ctx.form.get("confirm_minutes"),
                 "confirm_samples": ctx.form.get("confirm_samples"),
+                "smooth_samples": ctx.form.get("smooth_samples"),
                 "emergency_cutoff": ctx.form.get("emergency_cutoff") == "1",
             },
         )
@@ -1340,4 +1349,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/web_ui.py | handle save_room_sensor_rules and sensor_id query param
+# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/web_ui.py | support failsafe_mode, fallback_enabled, and smooth_samples in save_room_sensor_rules

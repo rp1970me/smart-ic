@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
 import urllib.parse
@@ -121,9 +121,12 @@ def _render_room_sensor_rules_view(
     conf_min = rules.get("confirm_minutes", 30)
     em_cut = bool(rules.get("emergency_cutoff", False))
     conf_samples = rules.get("confirm_samples", 3)
+    smooth_samples = rules.get("smooth_samples", 3)
+    is_failsafe = mode in ("guard", "fallback")
+    is_fallback = mode == "fallback"
 
     pause_warn = (
-        '<div class="alert warn">Датчик сейчас выключен в таблице комнаты — защитные правила (guard / fallback) находятся на паузе до его включения.</div>'
+        '<div class="alert warn">Датчик сейчас выключен в таблице комнаты — защитные правила (Failsafe) находятся на паузе до его включения.</div>'
         if not en
         else ""
     )
@@ -151,36 +154,61 @@ def _render_room_sensor_rules_view(
           <div class="section-title">Режим участия в контуре</div>
           <div style="display:flex;flex-direction:column;gap:8px;">
             <label class="radio-row">
-              <input type="radio" name="mode" value="monitor" {"checked" if mode == "monitor" else ""} style="width:auto;margin-top:3px;">
-              <span><strong>Только мониторинг</strong> — сбор телеметрии, график и отчёт без влияния на автоматику (по умолчанию).</span>
+              <input type="radio" name="failsafe_mode" value="monitor" {"checked" if not is_failsafe else ""} onchange="toggleSensorFailsafeBox();" style="width:auto;margin-top:3px;">
+              <span><strong>Мониторинг (по умолчанию)</strong> — сбор телеметрии, график и отчёт без влияния на автоматику.</span>
             </label>
             <label class="radio-row">
-              <input type="radio" name="mode" value="guard" {"checked" if mode == "guard" else ""} style="width:auto;margin-top:3px;">
-              <span><strong>Контроль расхождений (guard)</strong> — фиксация существенного расхождения с основным датчиком и опциональная аварийная отсечка перелёта.</span>
-            </label>
-            <label class="radio-row">
-              <input type="radio" name="mode" value="fallback" {"checked" if mode == "fallback" else ""} style="width:auto;margin-top:3px;">
-              <span><strong>Резервный термостат + контроль (fallback)</strong> — подхват простого термостата без предиктора при потере основного датчика. В комнате может быть только один активный резервный датчик (прежний автоматически переключится в guard).</span>
+              <input type="radio" name="failsafe_mode" value="failsafe" {"checked" if is_failsafe else ""} onchange="toggleSensorFailsafeBox();" style="width:auto;margin-top:3px;">
+              <span><strong>Failsafe (защита контура)</strong> — контроль расхождений с основным датчиком, аварийная отсечка и/или резервный термостат.</span>
             </label>
           </div>
         </div>
 
-        <div class="grid3" style="gap:12px;margin-bottom:12px;">
-          <label>Порог расхождения (°C):
-            <input type="number" name="diff_threshold_c" step="0.1" min="0.5" max="10.0" value="{html.escape(str(diff_thr), quote=True)}">
-          </label>
-          <label>Подтверждение (мин):
-            <input type="number" name="confirm_minutes" step="1" min="5" max="180" value="{html.escape(str(conf_min), quote=True)}">
-          </label>
-          <label>Антидребезг (замеров подряд):
-            <input type="number" name="confirm_samples" step="1" min="1" max="12" value="{html.escape(str(conf_samples), quote=True)}">
-          </label>
+        <div class="section-box" data-role="sensor-failsafe-box" style="display:{"block" if is_failsafe else "none"};margin-bottom:12px;">
+          <div class="section-title">Параметры Failsafe и критерии невалидности основного датчика</div>
+          <div style="margin-bottom:12px;">
+            <label class="chk" style="margin-bottom:8px;">
+              <input type="checkbox" checked disabled style="width:auto;">
+              <span><strong>Контроль расхождений и логирование</strong> — всегда включён в режиме Failsafe.</span>
+            </label>
+            <div class="grid2" style="gap:12px;padding-left:22px;">
+              <label>Порог расхождения с основным датчиком (°C):
+                <input type="number" name="diff_threshold_c" step="0.1" min="0.5" max="10.0" value="{html.escape(str(diff_thr), quote=True)}">
+              </label>
+              <label>Время подтверждения расхождения (мин):
+                <input type="number" name="confirm_minutes" step="1" min="5" max="180" value="{html.escape(str(conf_min), quote=True)}">
+              </label>
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;padding-top:10px;border-top:1px solid #d0d7de;">
+            <label class="chk" style="font-weight:400;cursor:pointer;margin-bottom:8px;">
+              <input type="checkbox" name="emergency_cutoff" value="1" {"checked" if em_cut else ""} style="width:auto;">
+              <span><strong>Аварийная отсечка OFF</strong> — принудительное выключение при уходе за потолок перелёта.</span>
+            </label>
+            <div style="padding-left:22px;max-width:260px;">
+              <label>Подтверждение отсечки (замеров подряд):
+                <input type="number" name="confirm_samples" step="1" min="1" max="12" value="{html.escape(str(conf_samples), quote=True)}">
+              </label>
+            </div>
+          </div>
+
+          <div style="padding-top:10px;border-top:1px solid #d0d7de;">
+            <label class="chk" style="font-weight:400;cursor:pointer;">
+              <input type="checkbox" name="fallback_enabled" value="1" {"checked" if is_fallback else ""} style="width:auto;">
+              <span><strong>Резервный термостат</strong> — простой термостат без предиктора при потере основного датчика или подтверждённом устойчивом расхождении. В комнате активен только один резервный датчик (прежний переключится в контроль).</span>
+            </label>
+          </div>
         </div>
-        <div style="margin-bottom:14px;">
-          <label class="chk" style="font-weight:400;cursor:pointer;">
-            <input type="checkbox" name="emergency_cutoff" value="1" {"checked" if em_cut else ""} style="width:auto;">
-            <span>Аварийная отсечка OFF при уходе за потолок перелёта</span>
-          </label>
+
+        <div class="section-box" style="margin-bottom:14px;">
+          <div class="section-title">Свойства датчика (сглаживание показаний)</div>
+          <div style="max-width:300px;">
+            <label>Медиана по N последним замерам (1–5):
+              <input type="number" name="smooth_samples" step="1" min="1" max="5" value="{html.escape(str(smooth_samples), quote=True)}">
+            </label>
+          </div>
+          <div class="muted" style="margin-top:6px;">Убирает одиночные выбросы перед проверками отсечки и резервного термостата (1 — без сглаживания).</div>
         </div>
 
         <div class="inline-row" style="gap:10px;">
@@ -476,4 +504,4 @@ def _render_rooms_tab(
     </div>
     {sensors_card_html}
     """, None
-# BUILD_END: bld-20261225T1210Z-6b3e8d2a | smart_ic_local_bridge/src/ui_rooms.py | fix sensor rules layout, remove back button, return breadcrumbs
+# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/ui_rooms.py | monitor/failsafe radio with checkboxes and sensor smoothing block

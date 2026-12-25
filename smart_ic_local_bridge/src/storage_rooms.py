@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
@@ -44,6 +44,7 @@ def normalize_room_sensor_rules(raw: Any, *, sensor_type: str = "temperature") -
             "confirm_minutes": 30,
             "emergency_cutoff": False,
             "confirm_samples": 3,
+            "smooth_samples": 3,
         }
     mode = str(src.get("mode") or "monitor").strip().lower()
     if mode not in ("monitor", "guard", "fallback"):
@@ -65,6 +66,12 @@ def normalize_room_sensor_rules(raw: Any, *, sensor_type: str = "temperature") -
         conf_samples = 3
     conf_samples = max(1, min(12, conf_samples))
 
+    try:
+        smooth_samples = int(float(src.get("smooth_samples", 3)))
+    except (TypeError, ValueError):
+        smooth_samples = 3
+    smooth_samples = max(1, min(5, smooth_samples))
+
     em_raw = src.get("emergency_cutoff", False)
     if isinstance(em_raw, str):
         em_cut = em_raw.strip().lower() in ("1", "true", "yes", "on")
@@ -77,6 +84,7 @@ def normalize_room_sensor_rules(raw: Any, *, sensor_type: str = "temperature") -
         "confirm_minutes": conf_min,
         "emergency_cutoff": em_cut,
         "confirm_samples": conf_samples,
+        "smooth_samples": smooth_samples,
     }
 
 
@@ -457,4 +465,4 @@ class _RoomsMixin:
                     (s_iso, e_iso),
                 ).fetchall()
             return [dict(r) for r in rows]
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_rooms.py | add room sensor rules_json normalization, single-fallback enforcement, and update_room_sensor_rules
+# BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/storage_rooms.py | add smooth_samples (1..5) to room sensor rules
