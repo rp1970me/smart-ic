@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261225T1345Z-6e2b8c1d | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -485,31 +485,17 @@ def _render_pair_form(
         <input type="hidden" name="orig_device_id" value="{did_q}">
         <input type="hidden" name="device_id" value="{did_q}">
 
-        <div class="grid3" style="margin-bottom:14px;">
-          <label>Комната:
-            <select name="room_alias" id="sel-smart-ac-room">{room_opts}</select>
-          </label>
-          <div>
-            <label>Пульт:</label>
-            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
-              <select name="selected_remote_alias" id="sel-smart-ac-remote" onchange="onSmartAcRemoteChange();" style="flex:1;">{rem_sel_opts}</select>
-              <span id="smart-ac-rem-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="{html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
-            </div>
-          </div>
-          <div>
-            <label>Кондиционер:</label>
-            <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
-              <select name="selected_ac_alias" id="sel-smart-ac-ac" onchange="onSmartAcAcChange();" style="flex:1;">{ac_sel_opts}</select>
-              <span id="smart-ac-ac-dot" class="rem-status-dot st-{html.escape(cur_ac_state_cls)}" title="{html.escape(cur_ac_state_lbl)}" aria-label="Статус кондиционера: {html.escape(cur_ac_state_lbl)}"></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="section-box" id="smart-ac-summary" style="margin-bottom:14px;">
-          <div class="section-title">Текущий состав пары (только просмотр)</div>
-          <div class="grid2" style="gap:14px;">
+        <div class="grid2" id="smart-ac-summary" style="align-items:stretch;gap:14px;margin-bottom:14px;">
+          <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
             <div>
-              <div style="font-weight:600;margin-bottom:4px;">Пульт управления</div>
+              <label>Пульт:</label>
+              <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
+                <select name="selected_remote_alias" id="sel-smart-ac-remote" onchange="onSmartAcRemoteChange();" style="flex:1;">{rem_sel_opts}</select>
+                <span id="smart-ac-rem-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="{html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
+              </div>
+            </div>
+            <div class="section-box" style="flex:1;margin:0;box-sizing:border-box;">
+              <div class="section-title" style="margin-bottom:6px;">Пульт управления</div>
               <div class="muted" style="line-height:1.6;">
                 <div>Объект: <strong id="sum-rem-name">{html.escape(sum_rem_name)}</strong></div>
                 <div>Сущность: <code id="sum-rem-entity">{html.escape(sum_rem_ent)}</code></div>
@@ -518,8 +504,17 @@ def _render_pair_form(
                 <div>Статус HA: <span id="sum-rem-status">{html.escape(sum_rem_status)}</span></div>
               </div>
             </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
             <div>
-              <div style="font-weight:600;margin-bottom:4px;">Кондиционер</div>
+              <label>Кондиционер:</label>
+              <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
+                <select name="selected_ac_alias" id="sel-smart-ac-ac" onchange="onSmartAcAcChange();" style="flex:1;">{ac_sel_opts}</select>
+                <span id="smart-ac-ac-dot" class="rem-status-dot st-{html.escape(cur_ac_state_cls)}" title="{html.escape(cur_ac_state_lbl)}" aria-label="Статус кондиционера: {html.escape(cur_ac_state_lbl)}"></span>
+              </div>
+            </div>
+            <div class="section-box" style="flex:1;margin:0;box-sizing:border-box;">
+              <div class="section-title" style="margin-bottom:6px;">Кондиционер</div>
               <div class="muted" style="line-height:1.6;">
                 <div>Объект: <strong id="sum-ac-name">{html.escape(sum_ac_name)}</strong></div>
                 <div>Вендор: <strong id="sum-ac-vendor">{html.escape(sum_ac_vendor)}</strong></div>
@@ -527,6 +522,12 @@ def _render_pair_form(
               </div>
             </div>
           </div>
+        </div>
+
+        <div style="margin-bottom:14px;max-width:360px;">
+          <label>Комната:
+            <select name="room_alias" id="sel-smart-ac-room">{room_opts}</select>
+          </label>
         </div>
 
         <div class="inline-row" style="gap:10px;">
@@ -1093,4 +1094,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/ui_settings.py | simplify smart_ac form to room/remote/ac pairing with read-only dynamic summary
+# BUILD_END: bld-20261225T1345Z-6e2b8c1d | smart_ic_local_bridge/src/ui_settings.py | align smart_ac summary cards with remote/ac controls and move room selector below

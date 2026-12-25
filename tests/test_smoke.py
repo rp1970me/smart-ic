@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | tests/test_smoke.py
+# FILE_BUILD: bld-20261225T1345Z-6e2b8c1d | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -208,7 +208,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Выгрузить все настройки", r_clean["body"])
 
         r_new = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "__new__"})
-        self.assertIn("Текущий состав пары (только просмотр)", r_new["body"])
+        self.assertNotIn("Текущий состав пары", r_new["body"])
+        self.assertIn('id="smart-ac-summary"', r_new["body"])
         self.assertIn("Пульт управления", r_new["body"])
         self.assertIn("Кондиционер", r_new["body"])
         self.assertNotIn("remote-obj-box", r_new["body"])
@@ -410,7 +411,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # Check read-only summary on smart_ac form (no nested remote/ac edit boxes)
         r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_guest"})
         self.assertEqual(r_edit["statusCode"], 200)
-        self.assertIn("только просмотр", r_edit["body"])
+        self.assertIn('id="smart-ac-summary"', r_edit["body"])
+        self.assertIn("Пульт управления", r_edit["body"])
         self.assertNotIn("remote-obj-box", r_edit["body"])
         self.assertNotIn("ac-obj-box", r_edit["body"])
         self.assertIn('class="breadcrumbs"', r_edit["body"])
@@ -1454,4 +1456,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1331Z-4a9c7e2b | tests/test_smoke.py | update smart_ac pairing and standalone remotes/acs contract assertions
+# BUILD_END: bld-20261225T1345Z-6e2b8c1d | tests/test_smoke.py | update smart_ac summary layout assertions
