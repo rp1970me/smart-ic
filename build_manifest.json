@@ -1,14 +1,9 @@
 {
-  "build_id": "bld-20261225T1331Z-4a9c7e2b",
+  "build_id": "bld-20261225T1336Z-9b3e1f4d",
   "version": "2.0.44",
   "branch": "local",
-  "commit_message": "bld-20261225T1331Z-4a9c7e2b: simplify smart-ac form to read-only summary and fix build_manifest.json",
+  "commit_message": "bld-20261225T1336Z-9b3e1f4d: fix Playwright AC edit link selector in tests/ui_e2e.py",
   "files": [
-    "smart_ic_local_bridge/src/ui_settings.py",
-    "smart_ic_local_bridge/src/web_ui.py",
-    "smart_ic_local_bridge/src/assets/app.js",
-    "smart_ic_local_bridge/config.yaml",
-    "tests/test_smoke.py",
     "tests/ui_e2e.py",
     "build_manifest.json"
   ],

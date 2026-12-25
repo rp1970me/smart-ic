@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | tests/ui_e2e.py
+# FILE_BUILD: bld-20261225T1336Z-9b3e1f4d | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ def run_e2e() -> None:
                     page.wait_for_load_state("networkidle")
                     page.locator("a[href*='section=acs']").first.click()
                     page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='ac_alias=ac_living']").first.click()
+                    page.locator("a[href*='ac_alias=ac_living']:not([href*='view=ir'])").first.click()
                     page.wait_for_load_state("networkidle")
                     page.locator("#btn-ac-detail").click()
                     page.wait_for_load_state("networkidle")
@@ -136,4 +136,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261225T1331Z-4a9c7e2b | tests/ui_e2e.py | verify smart_ac summary and navigate to IR codes via acs section
+# BUILD_END: bld-20261225T1336Z-9b3e1f4d | tests/ui_e2e.py | click AC edit link (exclude view=ir) before #btn-ac-detail
