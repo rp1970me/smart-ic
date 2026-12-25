@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | tests/test_smoke.py
+# FILE_BUILD: bld-20261225T1115Z-9a2d4e1f | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -54,6 +54,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store = StateStore(self.db_path)
         self.gw = _FakeGateway()
 
+    def _auth_headers(self, extra: dict | None = None) -> dict:
+        from config import SETTINGS_COOKIE_NAME
+        from local_auth import create_session_token
+        hdrs = {"Cookie": f"{SETTINGS_COOKIE_NAME}={create_session_token()}"}
+        if extra:
+            hdrs.update(extra)
+        return hdrs
+
+    def _req(self, method: str, path: str, **kwargs) -> dict:
+        kwargs["headers"] = self._auth_headers(kwargs.get("headers"))
+        return dispatch_http_request(self.store, self.gw, method, path, **kwargs)
+
     def tearDown(self) -> None:
         self._log_patcher.stop()
         self.store.close()
@@ -67,10 +79,12 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         *,
         expect_redirect: bool = True,
     ) -> dict:
-        res = dispatch_http_request(
-            self.store, self.gw, "POST", "/settings",
+        hdrs = self._auth_headers(headers)
+        res = self._req(
+            "POST",
+            "/settings",
             query_params=query_params or {},
-            headers=headers or {},
+            headers=hdrs,
             body_text=body_text,
         )
         if not expect_redirect:
@@ -81,7 +95,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         parsed = urllib.parse.urlparse(loc)
         q_raw = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         q_params = {k: v[0] if v else "" for k, v in q_raw.items()}
-        return dispatch_http_request(self.store, self.gw, "GET", parsed.path, query_params=q_params, headers=headers or {})
+        return self._req("GET", parsed.path, query_params=q_params, headers=hdrs)
 
     def test_pronto_to_b64_on_the_fly(self) -> None:
         pronto = (
@@ -176,25 +190,24 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(len(self.gw.calls), 1)
 
     def test_validator_and_http_onboarding(self) -> None:
-        r_health = dispatch_http_request(self.store, self.gw, "GET", "/health")
+        r_health = self._req("GET", "/health")
         self.assertEqual(r_health["statusCode"], 200)
-        r_empty = dispatch_http_request(self.store, self.gw, "GET", "/settings")
+        r_empty = self._req("GET", "/settings")
         self.assertIn('<div class="modal-backdrop">', r_empty["body"])
         self.assertIn("Быстрый старт", r_empty["body"])
         self.assertTrue((Path(__file__).resolve().parent.parent / "smart_ic_local_bridge" / "src" / "assets" / "onboarding.html").exists())
         self.assertIn("ОК", r_empty["body"])
         self.assertNotIn("уставк", r_empty["body"].lower())
 
-        r_dismiss = dispatch_http_request(
-            self.store, self.gw, "POST", "/settings", query_params={"tab": "settings"}, body_text="action=dismiss_onboarding"
+        r_dismiss = self._req("POST", "/settings", query_params={"tab": "settings"}, body_text="action=dismiss_onboarding"
         )
         self.assertEqual(r_dismiss["statusCode"], 302)
-        r_clean = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings"})
+        r_clean = self._req("GET", "/settings", query_params={"tab": "settings"})
         self.assertNotIn('<div class="modal-backdrop">', r_clean["body"])
         self.assertIn("+ Добавить пару", r_clean["body"])
         self.assertIn('class="btn primary">Сохранить', r_clean["body"])
 
-        r_new = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "__new__"})
+        r_new = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "__new__"})
         self.assertIn("Пульт и датчики", r_new["body"])
         self.assertIn("Кондиционер", r_new["body"])
         self.assertIn("Авто / пульт", r_new["body"])
@@ -240,14 +253,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(len(profs), 2)
         self.assertTrue(any("(" in p["profile_name"] and ")" in p["profile_name"] and p["profile_id"] in p["profile_name"] for p in profs))
 
-        backup_res = dispatch_http_request(self.store, self.gw, "GET", "/api/v1/profiles/backup", query_params={"download": "1"})
+        backup_res = self._req("GET", "/api/v1/profiles/backup", query_params={"download": "1"})
         self.assertEqual(backup_res["statusCode"], 200)
         self.assertIn("bed_winter", backup_res["body"])
 
         self.store.upsert_device({"device_id": "cab", "device_name": "Кабинет", "ir_device_name": "lg_cab", "ir_vendor": "LG"})
         self.store.upsert_device({"device_id": "bed", "device_name": "Спальня", "ir_device_name": "lg_bed", "ir_vendor": "LG"})
 
-        r_ir = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "cab"})
+        r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "cab"})
         self.assertEqual(r_ir["statusCode"], 200)
         self.assertIn("on_winter", r_ir["body"])
         self.assertIn("on_summer", r_ir["body"])
@@ -267,7 +280,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertTrue(self.store.clone_ir_button("bed", "on_winter", "cab", "on_winter"))
         self.assertFalse(self.store.clone_ir_button("bed", "off", "cab", "off"))
 
-        r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cab"})
+        r_prof = self._req("GET", "/settings", query_params={"tab": "profiles", "device_id": "cab"})
         self.assertEqual(r_prof["statusCode"], 200)
         self.assertIn("Сохранить все профили в файл", r_prof["body"])
         self.assertIn("Восстановить все профили из файла", r_prof["body"])
@@ -319,15 +332,13 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIsNone(self.store.get_device_state("lg_cab"))
         self.assertIsNotNone(self.store.get_device_state("lg_cabinet"))
 
-        r_ir = dispatch_http_request(
-            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "lg_cabinet"}
+        r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "device_id": "lg_cabinet"}
         )
         self.assertEqual(r_ir["statusCode"], 200)
         self.assertIn("Команда: Обогрев (зима) (on_winter)", r_ir["body"])
         self.assertIn("Клонировать", r_ir["body"])
 
-        r_pair_open = dispatch_http_request(
-            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_cabinet"}
+        r_pair_open = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_cabinet"}
         )
         self.assertEqual(r_pair_open["statusCode"], 200)
         self.assertIn("pair-selectors", r_pair_open["body"])
@@ -337,7 +348,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("id=\"remote-obj-box\" style=\"display:block;", r_pair_open["body"])
         self.assertIn("id=\"ac-obj-box\" style=\"display:block;", r_pair_open["body"])
         import base64 as _b64
-        r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        r_js = self._req("GET", "/assets/app.js")
         js_txt = _b64.b64decode(r_js["body"]).decode("utf-8") if r_js.get("isBase64Encoded") else str(r_js["body"])
         self.assertIn("ir-preset-", js_txt)
         self.assertIn("ir-existing-", js_txt)
@@ -357,10 +368,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_rem["statusCode"], 200)
         self.assertIsNotNone(self.store.get_remote("smartir_guest"))
 
-        r_val = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
+        r_val = self._req("POST",
             "/settings",
             query_params={"tab": "settings"},
             body_text="action=validate_remote&orig_device_id=__new__&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
@@ -400,14 +408,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertFalse(ok_a)
 
         # Check readonly remote_alias on pair form
-        r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_guest"})
+        r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_guest"})
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertIn("readonly", r_edit["body"])
         self.assertIn('class="breadcrumbs"', r_edit["body"])
         self.assertIn("<h3>Пара: Пульт Гостевая — Гостевая</h3>", r_edit["body"])
         self.assertNotIn("К списку пар", r_edit["body"])
 
-        r_ir_bc = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest", "pair_id": "lg_guest"})
+        r_ir_bc = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest", "pair_id": "lg_guest"})
         self.assertEqual(r_ir_bc["statusCode"], 200)
         self.assertIn('class="breadcrumbs"', r_ir_bc["body"])
         self.assertIn("ИК-коды:", r_ir_bc["body"])
@@ -427,8 +435,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 
     def test_audit_fixes_pin_disabled_overwrite_guard_rename_and_cleanup(self) -> None:
-        from local_auth import is_pin_enabled
-        self.assertFalse(is_pin_enabled())
+        from local_auth import is_request_authenticated
+        self.assertTrue(is_request_authenticated(self._auth_headers()))
 
         # Empty device_id guards on manual_control / control_params / control_apply_profile
         for act in ("manual_control", "control_params", "control_apply_profile"):
@@ -441,8 +449,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         # Create remote & AC, then try to overwrite via "new" (empty orig_*_alias)
         self.store.upsert_remote({"remote_alias": "rem_a", "remote_name": "Original Remote", "remote_entity": "remote.a"})
-        r_dup_rem = dispatch_http_request(
-            self.store, self.gw, "POST", "/settings",
+        r_dup_rem = self._req("POST", "/settings",
             query_params={"tab": "settings"},
             body_text="action=save_remote&orig_remote_alias=&remote_alias=rem_a&remote_ha_device_name=Hacked&remote_entity=remote.a",
         )
@@ -451,8 +458,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(self.store.get_remote("rem_a")["remote_name"], "Original Remote")
 
         self.store.upsert_air_conditioner({"ac_alias": "ac_a", "ac_name": "Original AC", "ir_vendor": "LG"})
-        r_dup_ac = dispatch_http_request(
-            self.store, self.gw, "POST", "/settings",
+        r_dup_ac = self._req("POST", "/settings",
             query_params={"tab": "settings"},
             body_text="action=save_ac&orig_ac_alias=&ir_device_name=ac_a&device_name=Hacked+AC&ir_vendor=Samsung",
         )
@@ -507,13 +513,13 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         )
 
         # 1. tab=params redirects/renders profiles, no params tab in nav
-        r_par = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "params", "device_id": "lg_living"})
+        r_par = self._req("GET", "/settings", query_params={"tab": "params", "device_id": "lg_living"})
         self.assertEqual(r_par["statusCode"], 200)
         self.assertNotIn("tab=params", r_par["body"])
         self.assertIn("Профили", r_par["body"])
 
         # 2. Control tab PWA layout & control_modes
-        r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_living"})
+        r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "lg_living"})
         self.assertEqual(r_ctrl["statusCode"], 200)
         self.assertIn("btn-grid", r_ctrl["body"])
         self.assertIn("Режим:", r_ctrl["body"])
@@ -539,14 +545,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual((self.store.get_control_state("lg_living") or {}).get("window_override_mode"), "force_out")
 
         # 3. History tab cloud-style chart & stats
-        r_hist = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "history", "device_id": "lg_living"})
+        r_hist = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "lg_living"})
         self.assertEqual(r_hist["statusCode"], 200)
         self.assertIn("hist-chart-wrap", r_hist["body"])
         self.assertIn("hist-stats", r_hist["body"])
         self.assertIn("Интервал (окно):", r_hist["body"])
 
         # 4. IR file-pick-btn
-        r_ir = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_living"})
+        r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_living"})
         self.assertEqual(r_ir["statusCode"], 200)
         self.assertIn("file-pick-btn", r_ir["body"])
         self.assertNotIn("max-width:200px", r_ir["body"])
@@ -554,7 +560,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         # 5. History report link includes device_id & report filters by device_id
         self.assertIn("device_id=lg_living", r_hist["body"])
-        r_rep = dispatch_http_request(self.store, self.gw, "GET", "/api/v1/report", query_params={"device_id": "lg_living"})
+        r_rep = self._req("GET", "/api/v1/report", query_params={"device_id": "lg_living"})
         self.assertEqual(r_rep["statusCode"], 200)
         self.assertIn("lg_living", r_rep["body"])
 
@@ -611,18 +617,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         })
 
         # 1. Narrow wrap on control & history, standard wrap on profiles & settings
-        r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
+        r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
         self.assertEqual(r_ctrl["statusCode"], 200)
         self.assertIn("wrap wrap-narrow", r_ctrl["body"])
         self.assertIn("grid2-ctrl", r_ctrl["body"])
         self.assertIn(">Пульт Спальня — Спальня</option>", r_ctrl["body"])
         self.assertNotIn("Пульт Спальня (rem_bed) — Спальня (lg_bed)", r_ctrl["body"])
 
-        r_hist = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "history", "device_id": "lg_bed"})
+        r_hist = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "lg_bed"})
         self.assertEqual(r_hist["statusCode"], 200)
         self.assertIn("wrap wrap-narrow", r_hist["body"])
 
-        r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
+        r_prof = self._req("GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
         self.assertEqual(r_prof["statusCode"], 200)
         self.assertNotIn("wrap wrap-narrow", r_prof["body"])
         self.assertIn(">Пульт Спальня — Спальня</option>", r_prof["body"])
@@ -667,7 +673,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(cat["sensor_states"].get("sensor.bed_t"), "20.1")
 
         # 5. Pair editor renders ac-status-dot
-        r_pair = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
+        r_pair = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
         self.assertEqual(r_pair["statusCode"], 200)
         self.assertIn("ac-status-dot", r_pair["body"])
         self.assertIn("rem-status-dot", r_pair["body"])
@@ -680,14 +686,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.upsert_device({"device_id": "lg_bed", "device_name": "Спальня", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
 
         # 1. Control tab: aligned 1fr 1fr grid, tab order, scroll-restore, zoom fix
-        r_ctrl = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
+        r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "lg_bed"})
         self.assertEqual(r_ctrl["statusCode"], 200)
         b_ctrl = r_ctrl["body"]
         import base64 as _b64_css
-        r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
+        r_css = self._req("GET", "/assets/app.css")
         css_txt = _b64_css.b64decode(r_css["body"]).decode("utf-8") if r_css.get("isBase64Encoded") else str(r_css["body"])
         self.assertIn("grid-template-columns:1fr 1fr", css_txt)
-        r_js2 = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        r_js2 = self._req("GET", "/assets/app.js")
         js_txt2 = _b64_css.b64decode(r_js2["body"]).decode("utf-8") if r_js2.get("isBase64Encoded") else str(r_js2["body"])
         self.assertIn("smart_ic_scroll_post", js_txt2)
         self.assertIn("applyZoomLayout", js_txt2)
@@ -700,7 +706,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         # 2. Profiles tab: edit description icon & POST action
         self.store.upsert_room_profile("prof1", "Ночь", {"target_temp_c": 20.0, "description": "Старое"})
-        r_prof = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
+        r_prof = self._req("GET", "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"})
         self.assertIn("prof-desc-view", r_prof["body"])
         self.assertIn("prof-desc-plate", r_prof["body"])
         self.assertIn("prof-desc-edit-box", r_prof["body"])
@@ -709,10 +715,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn('<textarea id="inp-prof-desc"', r_prof["body"])
         self.assertIn("width:34px;height:34px", r_prof["body"])
         self.assertIn("align-items:flex-start", r_prof["body"])
-        r_desc = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
+        r_desc = self._req("POST",
             "/settings", query_params={"tab": "profiles", "device_id": "lg_bed"},
             body_text="action=profile_update_desc&profile_id=prof1&new_profile_description=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5+%D0%BE%D0%BF%D0%B8%D1%81%D0%B0%D0%BD%D0%B8%D0%B5",
         )
@@ -720,7 +723,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(self.store.get_room_profile("prof1")["params"]["description"], "Новое описание")
 
         # 3. IR editor: dirty-guard modal & Save/Discard buttons
-        r_ir = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_bed", "pair_id": "lg_bed"})
+        r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_bed", "pair_id": "lg_bed"})
         self.assertEqual(r_ir["statusCode"], 200)
         self.assertIn("irDirtyModal", r_ir["body"])
         self.assertIn("irDirtySaveBtn", r_ir["body"])
@@ -733,7 +736,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             self.store._conn.commit()
         self.store.upsert_control_state("orphan_dev", {"assumed_is_on": False, "fsm_state": "IDLE_OFF"})
 
-        r_bkp = dispatch_http_request(self.store, self.gw, "GET", "/api/v1/settings/backup", query_params={"download": "1"})
+        r_bkp = self._req("GET", "/api/v1/settings/backup", query_params={"download": "1"})
         self.assertEqual(r_bkp["statusCode"], 200)
         bkp_json = json.loads(r_bkp["body"])
         self.assertEqual(bkp_json["schema"], "smart-ic-settings-v1")
@@ -741,10 +744,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # Add extra profile after backup, then restore backup -> extra profile must be gone, orphan telemetry cleaned
         self.store.upsert_room_profile("extra_prof", "Лишний", {"target_temp_c": 25.0})
         from urllib.parse import urlencode
-        r_rest = dispatch_http_request(
-            self.store,
-            self.gw,
-            "POST",
+        r_rest = self._req("POST",
             "/settings", query_params={"tab": "settings"},
             body_text=urlencode({"action": "restore_all_settings", "settings_backup_text": r_bkp["body"]}),
         )
@@ -855,7 +855,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.store.upsert_air_conditioner({"ac_alias": "lg_bed", "ac_name": "Спальня", "ir_vendor": "LG"})
         self.store.upsert_device({"device_id": "lg_bed", "device_name": "Спальня", "remote_alias": "rem_bed", "ac_alias": "lg_bed", "remote_entity": "remote.bed_ir", "temperature_sensor": "sensor.bed_t", "season_mode": "winter", "target_temp_c": 20.0})
 
-        r_pair = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
+        r_pair = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
         self.assertEqual(r_pair["statusCode"], 200)
         import base64 as _b64
         body = r_pair["body"]
@@ -867,9 +867,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("/* BUILD_END:", css_txt)
 
         self.assertIn(f'/assets/app.js?v={ADDON_VERSION}', body)
-        r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
+        r_css = self._req("GET", "/assets/app.css")
         self.assertEqual(r_css["statusCode"], 200)
-        r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
+        r_js = self._req("GET", "/assets/app.js")
         self.assertEqual(r_js["statusCode"], 200)
         js_body = _b64.b64decode(r_js["body"]).decode("utf-8") if r_js.get("isBase64Encoded") else str(r_js["body"])
         fn_rem = js_body.split("function onPairRemoteSelectChange()", 1)[1].split("function onPairAcSelectChange()", 1)[0]
@@ -1163,8 +1163,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertTrue(v.startswith("h-"), f"Unexpected fallback version: {v}")
         self.assertNotEqual(v, "dev")
 
-        r_js = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.js")
-        r_css = dispatch_http_request(self.store, self.gw, "GET", "/assets/app.css")
+        r_js = self._req("GET", "/assets/app.js")
+        r_css = self._req("GET", "/assets/app.css")
         self.assertEqual(r_js["statusCode"], 200)
         self.assertEqual(r_css["statusCode"], 200)
         self.assertEqual(r_js["headers"].get("Cache-Control"), "no-cache")
@@ -1200,14 +1200,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         pages: dict[str, str] = {}
         for tab in ("control", "history", "rooms", "weather", "profiles", "settings"):
-            pages[tab] = dispatch_http_request(
-                self.store, self.gw, "GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
+            pages[tab] = self._req("GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
             )["body"]
-        pages["pair"] = dispatch_http_request(
-            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "dev_c"}
+        pages["pair"] = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "dev_c"}
         )["body"]
-        pages["ir"] = dispatch_http_request(
-            self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_c", "pair_id": "dev_c"}
+        pages["ir"] = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_c", "pair_id": "dev_c"}
         )["body"]
 
         src_dir = Path(__file__).resolve().parents[1] / "smart_ic_local_bridge" / "src"
@@ -1279,8 +1276,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual((self.store.get_remote("rem_bed") or {}).get("remote_entity"), "remote.bedroom_smartir")
 
         # 2) IR view has at most 1 selected option per builtin_preset_select, save_ir_button in preset mode applies code, bulk apply works
-        r_ir = dispatch_http_request(
-            self.store, self.gw, "GET", "/settings",
+        r_ir = self._req("GET", "/settings",
             query_params={"tab": "settings", "view": "ir", "ac_alias": "AC_Bed", "pair_id": "AC_Bed"},
         )
         self.assertEqual(r_ir["statusCode"], 200)
@@ -1367,7 +1363,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "remote_alias": "infrared.bed_smartir",
             "ac_alias": "AC_Bed2",
         })
-        r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Bed2"})
+        r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Bed2"})
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertIn("не поддерживается — выберите remote.*", r_edit["body"])
         self.assertIn('id="wrap-remote-ent" style="display:flex;"', r_edit["body"])
@@ -1405,7 +1401,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         })
 
         # 1) Pair list renders cards without aliases, edit/delete buttons, and pair form has no delete_pair button
-        r_list = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings"})
+        r_list = self._req("GET", "/settings", query_params={"tab": "settings"})
         self.assertEqual(r_list["statusCode"], 200)
         self.assertIn('class="pair-item"', r_list["body"])
         self.assertIn("Пульт Кабинет — Кондиционер Кабинет", r_list["body"])
@@ -1413,7 +1409,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Редактировать", r_list["body"])
         self.assertIn("confirmDeletePair(", r_list["body"])
 
-        r_edit = dispatch_http_request(self.store, self.gw, "GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Cab"})
+        r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Cab"})
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertNotIn("value=\'delete_pair\'", r_edit["body"])
         self.assertNotIn("Удалить эту пару?", r_edit["body"])
@@ -1440,8 +1436,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         ivs = _build_available_intervals(datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc), datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc), "09:00", "22:00", self.store.get_active_tz())
         self.assertEqual(ivs[0]["key"], "last24h")
         self.assertTrue(ivs[0]["is_rolling"])
-        r_hist = dispatch_http_request(
-            self.store, self.gw, "GET", "/settings",
+        r_hist = self._req("GET", "/settings",
             query_params={"tab": "history", "device_id": "AC_Cab", "interval": "last24h"},
             cron_status={"last_cron_at": "2026-12-22T10:00:00Z", "last_cron_ok": True},
         )
@@ -1452,4 +1447,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | tests/test_smoke.py | update expected SCHEMA_VERSION to 6
+# BUILD_END: bld-20261225T1115Z-9a2d4e1f | tests/test_smoke.py | use session cookie auth helpers and remove obsolete is_pin_enabled import

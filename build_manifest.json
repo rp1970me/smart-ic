@@ -1,0 +1,12 @@
+{
+  "build_id": "bld-20261225T1120Z-3f8b2c4e",
+  "version": "2.0.39",
+  "branch": "local",
+  "commit_message": "bld-20261225T1120Z-3f8b2c4e: fix test_smoke.py OAuth session headers and ASCII-safe deploy_build.ps1",
+  "files": [
+    "tests/test_smoke.py",
+    "deploy_build.ps1",
+    "build_manifest.json"
+  ],
+  "post_deploy": ""
+}
