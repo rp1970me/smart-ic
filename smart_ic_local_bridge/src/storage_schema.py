@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _parse_json_dict, _utc_iso, _utc_now
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -200,6 +200,7 @@ class _SchemaMixin:
                 entity_id TEXT NOT NULL,
                 ha_name TEXT NOT NULL DEFAULT '',
                 enabled INTEGER NOT NULL DEFAULT 1,
+                rules_json TEXT NOT NULL DEFAULT '{}',
                 updated_at TEXT NOT NULL
             )
             """,
@@ -579,6 +580,12 @@ class _SchemaMixin:
             "CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_expires ON ic_room_sensor_telemetry(expires_at)"
         )
 
+    def _migrate_v5_to_v6_locked(self) -> None:
+        self._create_base_tables_locked()
+        cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(ic_room_sensors)").fetchall()}
+        if "rules_json" not in cols:
+            self._conn.execute("ALTER TABLE ic_room_sensors ADD COLUMN rules_json TEXT NOT NULL DEFAULT '{}'")
+
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -622,6 +629,7 @@ class _SchemaMixin:
                 3: self._migrate_v2_to_v3_locked,
                 4: self._migrate_v3_to_v4_locked,
                 5: self._migrate_v4_to_v5_locked,
+                6: self._migrate_v5_to_v6_locked,
             }
             self._conn.execute("PRAGMA foreign_keys=OFF;")
             try:
@@ -716,4 +724,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_schema.py | schema v5 with foreign keys and drop legacy seasonal offset columns
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 6 and add rules_json to ic_room_sensors

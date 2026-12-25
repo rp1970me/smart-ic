@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
@@ -31,6 +31,53 @@ def _opt_pos_float(val: Any) -> float | None:
     if not math.isfinite(num) or num < 0:
         return None
     return round(num, 2)
+
+
+
+def normalize_room_sensor_rules(raw: Any, *, sensor_type: str = "temperature") -> dict[str, Any]:
+    stype = str(sensor_type or "").strip().lower()
+    src = _parse_json_dict(raw) if isinstance(raw, str) else (dict(raw) if isinstance(raw, dict) else {})
+    if stype != "temperature":
+        return {
+            "mode": "monitor",
+            "diff_threshold_c": 2.5,
+            "confirm_minutes": 30,
+            "emergency_cutoff": False,
+            "confirm_samples": 3,
+        }
+    mode = str(src.get("mode") or "monitor").strip().lower()
+    if mode not in ("monitor", "guard", "fallback"):
+        mode = "monitor"
+    diff_raw = safe_float(src.get("diff_threshold_c"), 2.5)
+    if not math.isfinite(diff_raw):
+        diff_raw = 2.5
+    diff_thr = round(max(0.5, min(10.0, diff_raw)), 1)
+
+    try:
+        conf_min = int(float(src.get("confirm_minutes", 30)))
+    except (TypeError, ValueError):
+        conf_min = 30
+    conf_min = max(5, min(180, conf_min))
+
+    try:
+        conf_samples = int(float(src.get("confirm_samples", 3)))
+    except (TypeError, ValueError):
+        conf_samples = 3
+    conf_samples = max(1, min(12, conf_samples))
+
+    em_raw = src.get("emergency_cutoff", False)
+    if isinstance(em_raw, str):
+        em_cut = em_raw.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        em_cut = bool(em_raw)
+
+    return {
+        "mode": mode,
+        "diff_threshold_c": diff_thr,
+        "confirm_minutes": conf_min,
+        "emergency_cutoff": em_cut,
+        "confirm_samples": conf_samples,
+    }
 
 
 class _RoomsMixin:
@@ -160,6 +207,10 @@ class _RoomsMixin:
             for r in rows:
                 d = dict(r)
                 d["enabled"] = bool(d.get("enabled", 1))
+                d["rules"] = normalize_room_sensor_rules(
+                    _parse_json_dict(d.get("rules_json")),
+                    sensor_type=str(d.get("sensor_type") or ""),
+                )
                 out.append(d)
             return out
 
@@ -176,6 +227,10 @@ class _RoomsMixin:
                 return None
             d = dict(row)
             d["enabled"] = bool(d.get("enabled", 1))
+            d["rules"] = normalize_room_sensor_rules(
+                _parse_json_dict(d.get("rules_json")),
+                sensor_type=str(d.get("sensor_type") or ""),
+            )
             return d
 
     def upsert_room_sensor(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -212,22 +267,85 @@ class _RoomsMixin:
             if dup is not None:
                 raise ValueError(f"Сущность «{entity_id}» уже добавлена в эту комнату.")
 
+            has_rules = "rules" in data or "rules_json" in data
+            if has_rules:
+                raw_r = data.get("rules") if "rules" in data else _parse_json_dict(data.get("rules_json"))
+                norm_r = normalize_room_sensor_rules(raw_r, sensor_type=sensor_type)
+                rules_str = json.dumps(norm_r, ensure_ascii=False)
+                if norm_r["mode"] == "fallback":
+                    self._demote_other_fallback_sensors_locked(room_alias, sid, now_iso)
+                self._conn.execute(
+                    """
+                    INSERT INTO ic_room_sensors (
+                        sensor_id, room_alias, sensor_type, ha_device_id,
+                        entity_id, ha_name, enabled, rules_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(sensor_id) DO UPDATE SET
+                        room_alias=excluded.room_alias,
+                        sensor_type=excluded.sensor_type,
+                        ha_device_id=excluded.ha_device_id,
+                        entity_id=excluded.entity_id,
+                        ha_name=excluded.ha_name,
+                        enabled=excluded.enabled,
+                        rules_json=excluded.rules_json,
+                        updated_at=excluded.updated_at
+                    """,
+                    (sid, room_alias, sensor_type, ha_device_id, entity_id, ha_name, 1 if enabled else 0, rules_str, now_iso),
+                )
+            else:
+                self._conn.execute(
+                    """
+                    INSERT INTO ic_room_sensors (
+                        sensor_id, room_alias, sensor_type, ha_device_id,
+                        entity_id, ha_name, enabled, rules_json, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', ?)
+                    ON CONFLICT(sensor_id) DO UPDATE SET
+                        room_alias=excluded.room_alias,
+                        sensor_type=excluded.sensor_type,
+                        ha_device_id=excluded.ha_device_id,
+                        entity_id=excluded.entity_id,
+                        ha_name=excluded.ha_name,
+                        enabled=excluded.enabled,
+                        updated_at=excluded.updated_at
+                    """,
+                    (sid, room_alias, sensor_type, ha_device_id, entity_id, ha_name, 1 if enabled else 0, now_iso),
+                )
+        return self.get_room_sensor(sid) or {}
+
+    def _demote_other_fallback_sensors_locked(self, room_alias: str, keep_sensor_id: str, now_iso: str) -> None:
+        rows = self._conn.execute(
+            "SELECT sensor_id, rules_json FROM ic_room_sensors WHERE room_alias = ? AND sensor_type = 'temperature' AND sensor_id != ?",
+            (room_alias, keep_sensor_id),
+        ).fetchall()
+        for r in rows:
+            r_dict = normalize_room_sensor_rules(_parse_json_dict(r["rules_json"]), sensor_type="temperature")
+            if r_dict.get("mode") == "fallback":
+                r_dict["mode"] = "guard"
+                self._conn.execute(
+                    "UPDATE ic_room_sensors SET rules_json = ?, updated_at = ? WHERE sensor_id = ?",
+                    (json.dumps(r_dict, ensure_ascii=False), now_iso, str(r["sensor_id"])),
+                )
+
+    def update_room_sensor_rules(self, sensor_id: str, rules: dict[str, Any]) -> dict[str, Any]:
+        sid = str(sensor_id or "").strip()
+        if not sid:
+            raise ValueError("sensor_id is required")
+        now_iso = _utc_iso()
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT sensor_id, room_alias, sensor_type FROM ic_room_sensors WHERE sensor_id = ?",
+                (sid,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Датчик «{sid}» не найден.")
+            stype = str(row["sensor_type"] or "")
+            r_alias = str(row["room_alias"] or "")
+            norm_r = normalize_room_sensor_rules(rules, sensor_type=stype)
+            if norm_r["mode"] == "fallback":
+                self._demote_other_fallback_sensors_locked(r_alias, sid, now_iso)
             self._conn.execute(
-                """
-                INSERT INTO ic_room_sensors (
-                    sensor_id, room_alias, sensor_type, ha_device_id,
-                    entity_id, ha_name, enabled, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(sensor_id) DO UPDATE SET
-                    room_alias=excluded.room_alias,
-                    sensor_type=excluded.sensor_type,
-                    ha_device_id=excluded.ha_device_id,
-                    entity_id=excluded.entity_id,
-                    ha_name=excluded.ha_name,
-                    enabled=excluded.enabled,
-                    updated_at=excluded.updated_at
-                """,
-                (sid, room_alias, sensor_type, ha_device_id, entity_id, ha_name, 1 if enabled else 0, now_iso),
+                "UPDATE ic_room_sensors SET rules_json = ?, updated_at = ? WHERE sensor_id = ?",
+                (json.dumps(norm_r, ensure_ascii=False), now_iso, sid),
             )
         return self.get_room_sensor(sid) or {}
 
@@ -339,4 +457,4 @@ class _RoomsMixin:
                     (s_iso, e_iso),
                 ).fetchall()
             return [dict(r) for r in rows]
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_rooms.py | FK-aware room rename and cascade delete
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_rooms.py | add room sensor rules_json normalization, single-fallback enforcement, and update_room_sensor_rules

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -38,6 +38,7 @@ def render_settings_page(
     tab: str = "control",
     selected_device_id: str = "",
     room_alias: str = "",
+    sensor_id: str = "",
     pair_id: str = "",
     view: str = "",
     interval: str = "",
@@ -98,7 +99,7 @@ def render_settings_page(
     elif active_tab == "history":
         body_html = _render_history_tab(store, devices, sel_dev, interval, tz, extra_sensors=extra_sensors)
     elif active_tab == "rooms":
-        body_html = _render_rooms_tab(store, ha_catalog, selected_room_alias=room_alias, tz=tz, base_path=base_path)
+        body_html = _render_rooms_tab(store, ha_catalog, selected_room_alias=room_alias, selected_sensor_id=sensor_id, tz=tz, base_path=base_path)
     elif active_tab == "weather":
         body_html = _render_weather_tab(store, ha_catalog, base_path=base_path)
     else:
@@ -175,4 +176,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/settings_ui.py | modular UI facade delegating to ui_*.py
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/settings_ui.py | forward selected sensor_id to rooms tab

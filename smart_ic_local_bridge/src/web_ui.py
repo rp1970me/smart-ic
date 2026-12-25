@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -136,6 +136,7 @@ def handle_settings_get(
     interval = str(q.get("interval") or "").strip()
     dev_id = str(q.get("device_id") or "").strip()
     room_alias = str(q.get("room_alias") or "").strip()
+    sensor_id = str(q.get("sensor_id") or "").strip()
     pair_id = str(q.get("pair_id") or "").strip()
     view = str(q.get("view") or "").strip()
     ac_alias = str(q.get("ac_alias") or "").strip()
@@ -161,6 +162,7 @@ def handle_settings_get(
         tab=tab,
         selected_device_id=dev_id,
         room_alias=room_alias,
+        sensor_id=sensor_id,
         pair_id=pair_id,
         view=view,
         ac_alias=ac_alias,
@@ -1165,6 +1167,36 @@ def _post_delete_room_sensor(ctx: _PostCtx) -> None:
         ctx.msg = "Датчик не найден."
         ctx.lvl = "err"
 
+
+
+def _post_save_room_sensor_rules(ctx: _PostCtx) -> None:
+    ctx.tab = "rooms"
+    ctx.room_alias = str(ctx.form.get("room_alias") or "").strip()
+    sid = str(ctx.form.get("sensor_id") or "").strip()
+    try:
+        updated = ctx.store.update_room_sensor_rules(
+            sid,
+            {
+                "mode": ctx.form.get("mode") or "monitor",
+                "diff_threshold_c": ctx.form.get("diff_threshold_c"),
+                "confirm_minutes": ctx.form.get("confirm_minutes"),
+                "confirm_samples": ctx.form.get("confirm_samples"),
+                "emergency_cutoff": ctx.form.get("emergency_cutoff") == "1",
+            },
+        )
+        append_log(
+            "room_sensor_rules_updated",
+            {
+                "room_alias": ctx.room_alias,
+                "sensor_id": sid,
+                "rules": updated.get("rules") or {},
+            },
+        )
+        ctx.msg = "Правила датчика сохранены."
+    except ValueError as exc:
+        ctx.msg = str(exc)
+        ctx.lvl = "err"
+
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "manual_control": _post_manual_control,
     "control_modes": _post_control_modes,
@@ -1197,6 +1229,7 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "add_room_sensor": _post_add_room_sensor,
     "toggle_room_sensor": _post_toggle_room_sensor,
     "delete_room_sensor": _post_delete_room_sensor,
+    "save_room_sensor_rules": _post_save_room_sensor_rules,
 }
 
 
@@ -1307,4 +1340,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/web_ui.py | strict HA area verification on save_room and catalog cache invalidation on POST
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/web_ui.py | handle save_room_sensor_rules and sensor_id query param

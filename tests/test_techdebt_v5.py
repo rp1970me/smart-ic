@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | tests/test_techdebt_v5.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | tests/test_techdebt_v5.py
 import json
 import os
 import tempfile
@@ -48,7 +48,7 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
 
     def test_schema_v5_fk_and_legacy_offset_drop(self) -> None:
         self.assertEqual(self.store.get_schema_version(), SCHEMA_VERSION)
-        self.assertEqual(SCHEMA_VERSION, 5)
+        self.assertEqual(SCHEMA_VERSION, 6)
         fk_on = int(self.store._conn.execute("PRAGMA foreign_keys").fetchone()[0])
         self.assertEqual(fk_on, 1)
         rule_cols = {
@@ -145,4 +145,4 @@ class SmartIcTechDebtV5Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1322Z-5c1e8a3b | tests/test_techdebt_v5.py | add thread-local SQLite cleanup test and session auth header
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | tests/test_techdebt_v5.py | update expected SCHEMA_VERSION to 6

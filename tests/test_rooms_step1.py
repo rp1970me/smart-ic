@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -74,11 +74,37 @@ class _FakeGateway:
                     "area_name": "Спальня",
                     "state": "780",
                 },
+                {
+                    "entity_id": "sensor.aq_bed_temp_spare",
+                    "name": "Spare Bedroom Temp",
+                    "device_class": "temperature",
+                    "unit": "°C",
+                    "ha_device_id": "aq_bed_spare",
+                    "area_id": "area_bed",
+                    "area_name": "Спальня",
+                    "state": "20.1",
+                },
+                {
+                    "entity_id": "sensor.bed_t",
+                    "name": "Pair Primary T",
+                    "device_class": "temperature",
+                    "unit": "°C",
+                    "ha_device_id": "sens_dev_1",
+                    "area_id": "area_bed",
+                    "area_name": "Спальня",
+                    "state": "19.3",
+                },
             ],
             "areas": areas,
             "remote_states": {"remote.bed": "on"},
             "sensor_states": {"sensor.bed_t": "19.3"},
         }
+
+    def send_ir_command(self, *args, **kwargs):
+        return {"ok": True, "status": 200}
+
+    def get_states(self):
+        return []
 
     def resolve_pair_entities(self, rem_ha, sens_ha, entity_mapping=None):
         return entity_mapping or {}
@@ -269,7 +295,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
 
         migrated = StateStore(str(v3_db))
         try:
-            self.assertEqual(migrated.get_schema_version(), 5)
+            self.assertEqual(migrated.get_schema_version(), SCHEMA_VERSION)
             cols = {str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_rooms)").fetchall()}
             self.assertIn("height_m", cols)
             self.assertNotIn("volume_m3", cols)
@@ -314,6 +340,16 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
                     "area_id": "area_bed",
                     "area_name": "Спальня",
                     "state": "unavailable",
+                },
+                {
+                    "entity_id": "sensor.aq_bed_hum_spare",
+                    "name": "Spare Bedroom Hum",
+                    "device_class": "humidity",
+                    "unit": "%",
+                    "ha_device_id": "dev_aq_bed_spare",
+                    "area_id": "area_bed",
+                    "area_name": "Спальня",
+                    "state": "45",
                 },
             ],
             "sensor_states": {
@@ -495,6 +531,200 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertIn("AirQuality Bedroom Temperature", body_on)
         self.assertLess(body_on.index('stroke="#8250df"'), body_on.index('stroke="#1f6feb"'))
 
+
+    def test_rooms_ui_linked_pair_warning_and_used_sensor_filter(self) -> None:
+        self.store.upsert_room({"room_alias": "bed", "room_name": "Спальня", "ha_area_id": "area_bed", "ha_area_name": "Спальня"})
+        self.store.upsert_remote({
+            "remote_alias": "rem_bed",
+            "remote_name": "Пульт Спальня",
+            "remote_entity": "remote.bed",
+            "temperature_sensor": "sensor.bed_t",
+            "humidity_sensor": "sensor.bed_h",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_bed", "ac_name": "Конд Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_bed",
+            "device_name": "Конд Спальня",
+            "remote_alias": "rem_bed",
+            "ac_alias": "ac_bed",
+            "room_alias": "bed",
+            "season_mode": "winter",
+            "target_temp_c": 20.0,
+        })
+        self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.aq_bed_temp",
+            "ha_name": "AirQuality Bedroom Temp",
+        })
+
+
+
+        res = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed"})
+        self.assertEqual(res["statusCode"], 200)
+        body = res["body"]
+        self.assertIn("К комнате привязаны пары: Конд Спальня", body)
+        self.assertNotIn('value="sensor.bed_t"', body)
+        self.assertNotIn('value="sensor.aq_bed_temp"', body)
+        self.assertIn('value="sensor.aq_bed_co2"', body)
+
+    def test_room_sensor_rules_ui_single_fallback_and_automation_guard_fallback(self) -> None:
+        from automation import evaluate_and_apply_ic_control
+
+        self.store.upsert_room({"room_alias": "bed", "room_name": "Спальня", "ha_area_id": "area_bed", "ha_area_name": "Спальня"})
+        s1 = self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.aq_bed_temp",
+            "ha_name": "AQ Temp 1",
+            "enabled": True,
+        })
+        s2 = self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.aq_bed_temp2",
+            "ha_name": "AQ Temp 2",
+            "enabled": True,
+        })
+        s_co2 = self.store.upsert_room_sensor({
+            "room_alias": "bed",
+            "sensor_type": "co2",
+            "entity_id": "sensor.aq_bed_co2",
+            "ha_name": "AQ CO2",
+            "enabled": True,
+        })
+
+        # Gear icon appears only for temperature sensors
+        r_list = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed"})
+        self.assertEqual(r_list["statusCode"], 200)
+        self.assertIn(f"sensor_id={s1['sensor_id']}", r_list["body"])
+        self.assertIn(f"sensor_id={s2['sensor_id']}", r_list["body"])
+        self.assertNotIn(f"sensor_id={s_co2['sensor_id']}", r_list["body"])
+
+        # Open rules form for s1 and save as fallback
+        r_form = self._req("GET", "/settings", query_params={"tab": "rooms", "room_alias": "bed", "sensor_id": s1["sensor_id"]})
+        self.assertEqual(r_form["statusCode"], 200)
+        self.assertIn("Правила датчика температуры", r_form["body"])
+
+        r_save1 = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "rooms", "room_alias": "bed"},
+            body_text=f"action=save_room_sensor_rules&room_alias=bed&sensor_id={s1['sensor_id']}&mode=fallback&diff_threshold_c=2.5&confirm_minutes=15&confirm_samples=3&emergency_cutoff=1",
+        )
+        self.assertEqual(r_save1["statusCode"], 302)
+        self.assertEqual(self.store.get_room_sensor(s1["sensor_id"])["rules"]["mode"], "fallback")
+
+        # Setting s2 to fallback automatically demotes s1 to guard
+        r_save2 = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "rooms", "room_alias": "bed"},
+            body_text=f"action=save_room_sensor_rules&room_alias=bed&sensor_id={s2['sensor_id']}&mode=fallback&diff_threshold_c=2.0&confirm_minutes=20&confirm_samples=2&emergency_cutoff=1",
+        )
+        self.assertEqual(r_save2["statusCode"], 302)
+        self.assertEqual(self.store.get_room_sensor(s2["sensor_id"])["rules"]["mode"], "fallback")
+        self.assertEqual(self.store.get_room_sensor(s1["sensor_id"])["rules"]["mode"], "guard")
+
+        # Pair linked to bed
+        self.store.upsert_remote({
+            "remote_alias": "rem_bed",
+            "remote_name": "Пульт",
+            "remote_entity": "remote.bed",
+            "temperature_sensor": "sensor.bed_t",
+        })
+        self.store.upsert_air_conditioner({
+            "ac_alias": "ac_bed",
+            "ac_name": "Конд Спальня",
+            "ir_b64_winter": "b64:AAAA",
+            "ir_b64_off": "b64:BBBB",
+        })
+        self.store.upsert_device({
+            "device_id": "ac_bed",
+            "device_name": "Конд Спальня",
+            "remote_alias": "rem_bed",
+            "ac_alias": "ac_bed",
+            "room_alias": "bed",
+            "season_mode": "winter",
+            "target_temp_c": 20.0,
+            "assumed_is_on": True,
+        })
+        dev = self.store.get_device_state("ac_bed")
+        rule = self.store.upsert_regulation_rule({
+            "device_id": "ac_bed",
+            "auto_enabled": True,
+            "hysteresis_c": 1.0,
+            "overshoot_margin_c": 2.0,
+            "window_start": "00:00",
+            "window_end": "00:00",
+        })
+
+        # 1) Guard emergency cutoff: primary says 19.0 (frozen), s2 (fallback+guard) says 23.5 (>= 20+1+2=23.0) for 2 samples
+        now = datetime(2026, 12, 25, 10, 0, tzinfo=timezone.utc)
+        self.store.append_room_sensor_telemetry_batch([
+            {"sensor_id": s2["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T09:50:00Z", "value_num": 23.5, "status": "ok"},
+            {"sensor_id": s2["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T09:55:00Z", "value_num": 23.5, "status": "ok"},
+        ], now_utc=now)
+        res_cut = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=dev,
+            rule=rule,
+            ctrl=self.store.get_control_state("ac_bed"),
+            raw_temp_c=19.0,
+            now_utc=now,
+            in_window=True,
+            remote_entity="remote.bed",
+            remote_available=True,
+            states_by_id={"sensor.aq_bed_temp2": {"entity_id": "sensor.aq_bed_temp2", "state": "23.5"}},
+        )
+        self.assertTrue(res_cut.get("cutoff"))
+        self.assertEqual(res_cut.get("reason"), "room_sensor_emergency_cutoff")
+        self.assertFalse(res_cut.get("assumed_is_on"))
+
+        # 2) Disabled sensor must be paused (fallback does NOT fire when s2 is disabled)
+        self.store.set_room_sensor_enabled(s2["sensor_id"], False)
+        self.store.upsert_device({"device_id": "ac_bed", "assumed_is_on": False})
+        dev2 = self.store.get_device_state("ac_bed")
+        self.store.upsert_control_state("ac_bed", {"fsm_state": "IDLE_OFF", "hold_until": None})
+        now2 = datetime(2026, 12, 25, 11, 0, tzinfo=timezone.utc)
+        self.store.append_room_sensor_telemetry_batch([
+            {"sensor_id": s2["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T10:50:00Z", "value_num": 18.0, "status": "ok"},
+            {"sensor_id": s2["sensor_id"], "room_alias": "bed", "sensor_type": "temperature", "ts": "2026-12-25T10:55:00Z", "value_num": 18.0, "status": "ok"},
+        ], now_utc=now2)
+        res_paused = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=dev2,
+            rule=rule,
+            ctrl=self.store.get_control_state("ac_bed"),
+            raw_temp_c=None,
+            now_utc=now2,
+            in_window=True,
+            remote_entity="remote.bed",
+            remote_available=True,
+            states_by_id={"sensor.aq_bed_temp2": {"entity_id": "sensor.aq_bed_temp2", "state": "18.0"}},
+        )
+        self.assertEqual(res_paused.get("reason"), "no_temp_reading")
+
+        # 3) Enable s2 -> fallback thermostat turns ON at 18.0 <= 20.0 - 1.0
+        self.store.set_room_sensor_enabled(s2["sensor_id"], True)
+        res_fb = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=dev2,
+            rule=rule,
+            ctrl=self.store.get_control_state("ac_bed"),
+            raw_temp_c=None,
+            now_utc=now2,
+            in_window=True,
+            remote_entity="remote.bed",
+            remote_available=True,
+            states_by_id={"sensor.aq_bed_temp2": {"entity_id": "sensor.aq_bed_temp2", "state": "18.0"}},
+        )
+        self.assertEqual(res_fb.get("reason"), "room_fallback_on")
+        self.assertTrue(res_fb.get("assumed_is_on"))
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | tests/test_rooms_step1.py | update schema v5 assertions
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | tests/test_rooms_step1.py | add tests for rooms UI fixes, sensor rules, single fallback, and guard/fallback automation

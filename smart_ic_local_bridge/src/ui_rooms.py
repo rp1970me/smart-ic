@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -97,11 +97,105 @@ def render_room_sensor_day_svg(
 
 
 
+
+def _render_room_sensor_rules_view(
+    store: StateStore,
+    room: dict[str, Any],
+    sensor: dict[str, Any],
+    linked_pairs: list[dict[str, Any]],
+) -> str:
+    r_alias = str(room.get("room_alias") or "")
+    r_name = str(room.get("room_name") or r_alias)
+    r_alias_q = html.escape(r_alias, quote=True)
+    sid = str(sensor.get("sensor_id") or "")
+    sid_q = html.escape(sid, quote=True)
+    eid = str(sensor.get("entity_id") or "")
+    ha_nm = str(sensor.get("ha_name") or eid)
+    en = bool(sensor.get("enabled", True))
+    rules = sensor.get("rules") if isinstance(sensor.get("rules"), dict) else {}
+    mode = str(rules.get("mode") or "monitor").strip().lower()
+    if mode not in ("monitor", "guard", "fallback"):
+        mode = "monitor"
+    diff_thr = rules.get("diff_threshold_c", 2.5)
+    conf_min = rules.get("confirm_minutes", 30)
+    em_cut = bool(rules.get("emergency_cutoff", False))
+    conf_samples = rules.get("confirm_samples", 3)
+
+    pause_warn = (
+        '<div class="alert warn">Датчик сейчас выключен в таблице комнаты — защитные правила (guard / fallback) находятся на паузе до его включения.</div>'
+        if not en
+        else ""
+    )
+    if linked_pairs:
+        p_labels = ", ".join(html.escape(str(d.get("device_name") or d.get("device_id") or "")) for d in linked_pairs)
+        pairs_info = f'<p class="muted" style="margin:6px 0 12px;">Привязанные к комнате пары: <strong>{p_labels}</strong></p>'
+    else:
+        pairs_info = '<p class="muted" style="margin:6px 0 12px;">К этой комнате пока не привязана ни одна пара «пульт + кондиционер».</p>'
+
+    return f"""
+    <div class="card">
+      <div class="card-head" style="gap:10px;flex-wrap:wrap;">
+        <div>
+          <h3 style="margin:0;">Правила датчика температуры: {html.escape(ha_nm)}</h3>
+          <div class="muted">Комната: <strong>{html.escape(r_name)}</strong> (<code>{r_alias_q}</code>) · Сущность: <code>{html.escape(eid)}</code></div>
+        </div>
+        <a class="btn" href="/settings?tab=rooms&room_alias={r_alias_q}">&larr; Назад к комнате</a>
+      </div>
+      {pairs_info}
+      {pause_warn}
+      <form method="post" action="/settings?tab=rooms&room_alias={r_alias_q}">
+        <input type="hidden" name="action" value="save_room_sensor_rules">
+        <input type="hidden" name="room_alias" value="{r_alias_q}">
+        <input type="hidden" name="sensor_id" value="{sid_q}">
+        <div class="section-box" style="margin-bottom:12px;">
+          <div class="section-title">Режим участия в контуре</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;">
+              <input type="radio" name="mode" value="monitor" {"checked" if mode == "monitor" else ""} style="width:auto;margin-top:3px;">
+              <span><strong>Только мониторинг</strong> — сбор телеметрии, график и отчёт без влияния на автоматику (по умолчанию).</span>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;">
+              <input type="radio" name="mode" value="guard" {"checked" if mode == "guard" else ""} style="width:auto;margin-top:3px;">
+              <span><strong>Контроль расхождений (guard)</strong> — фиксация существенного расхождения с основным датчиком и опциональная аварийная отсечка перелёта.</span>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-weight:normal;">
+              <input type="radio" name="mode" value="fallback" {"checked" if mode == "fallback" else ""} style="width:auto;margin-top:3px;">
+              <span><strong>Резервный термостат + контроль (fallback)</strong> — подхват простого термостата без предиктора при потере основного датчика. В комнате может быть только один активный резервный датчик (прежний автоматически переключится в guard).</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid2" style="gap:12px;margin-bottom:12px;">
+          <label>Порог расхождения с основным датчиком (°C):
+            <input type="number" name="diff_threshold_c" step="0.1" min="0.5" max="10.0" value="{html.escape(str(diff_thr), quote=True)}">
+          </label>
+          <label>Время подтверждения расхождения (мин):
+            <input type="number" name="confirm_minutes" step="1" min="5" max="180" value="{html.escape(str(conf_min), quote=True)}">
+          </label>
+          <label>Антидребезг (число подряд замеров для резерва / отсечки):
+            <input type="number" name="confirm_samples" step="1" min="1" max="12" value="{html.escape(str(conf_samples), quote=True)}">
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;padding-top:22px;">
+            <input type="checkbox" name="emergency_cutoff" value="1" {"checked" if em_cut else ""} style="width:auto;">
+            <span>Аварийная отсечка OFF при уходе за потолок перелёта</span>
+          </label>
+        </div>
+
+        <div class="inline-row" style="gap:10px;">
+          <button type="submit" class="btn primary">Сохранить правила</button>
+          <a class="btn" href="/settings?tab=rooms&room_alias={r_alias_q}">Отмена</a>
+        </div>
+      </form>
+    </div>
+    """
+
+
 def _render_rooms_tab(
     store: StateStore,
     ha_catalog: dict[str, Any] | None,
     *,
     selected_room_alias: str = "",
+    selected_sensor_id: str = "",
     tz: tzinfo = timezone.utc,
     base_path: str = "",
 ) -> str:
@@ -156,8 +250,31 @@ def _render_rooms_tab(
             f'<option value="{html.escape(cur_ha_aid, quote=True)}" data-name="{html.escape(cur_ha_aname, quote=True)}" selected>{html.escape(cur_ha_aname or cur_ha_aid)}</option>'
         )
 
+    linked_pairs = (
+        [d for d in store.list_device_states() if str(d.get("room_alias") or "").strip() == cur_alias]
+        if (not is_new and cur_alias)
+        else []
+    )
+    if (not is_new and cur_alias) and selected_sensor_id:
+        sel_s_obj = next(
+            (s for s in store.list_room_sensors(cur_alias) if str(s.get("sensor_id") or "") == selected_sensor_id),
+            None,
+        )
+        if sel_s_obj and str(sel_s_obj.get("sensor_type") or "") == "temperature":
+            return _render_room_sensor_rules_view(store, sel_room or {"room_alias": cur_alias}, sel_s_obj, linked_pairs)
+
+    if linked_pairs:
+        pair_names = ", ".join(str(d.get("device_name") or d.get("device_id") or "") for d in linked_pairs)
+        del_room_msg = (
+            f"Удалить комнату и все её независимые датчики? "
+            f"К комнате привязаны пары: {pair_names}. "
+            f"Привязка пар к комнате будет сброшена, сами пары останутся в системе."
+        )
+    else:
+        del_room_msg = "Удалить комнату и все её независимые датчики? Привязанные пары останутся в системе."
+
     del_room_btn = (
-        '<button type="button" class="btn danger" data-confirm-msg="Удалить комнату и все её независимые датчики? Привязанные пары останутся в системе." data-confirm-form="room-delete-form" data-confirm-label="Удалить">Удалить комнату</button>'
+        f'<button type="button" class="btn danger" data-confirm-msg="{html.escape(del_room_msg, quote=True)}" data-confirm-form="room-delete-form" data-confirm-label="Удалить">Удалить комнату</button>'
         if (not is_new and cur_alias)
         else ""
     )
@@ -188,9 +305,22 @@ def _render_rooms_tab(
                 val_disp = f"{raw_st} {t_unit}".strip()
                 cur_data_html = f'<span class="sensor-live-val">{html.escape(val_disp)}</span>'
 
+            s_rules = s.get("rules") if isinstance(s.get("rules"), dict) else {}
+            s_mode = str(s_rules.get("mode") or "monitor").strip().lower()
+            mode_badge = ""
+            if stype == "temperature":
+                if s_mode == "guard":
+                    mode_badge = f'<div class="muted" style="font-size:11px;">Режим: контроль (guard){" — на паузе" if not en else ""}</div>'
+                elif s_mode == "fallback":
+                    mode_badge = f'<div class="muted" style="font-size:11px;">Режим: резерв (fallback){" — на паузе" if not en else ""}</div>'
+            rules_btn_html = (
+                f'<a class="btn-icon" title="Правила датчика" aria-label="Правила датчика" href="/settings?tab=rooms&room_alias={cur_alias_q}&sensor_id={sid_q}">&#9881;</a>'
+                if stype == "temperature"
+                else ""
+            )
             rows_html.append(
                 f'<tr>'
-                f'<td>{html.escape(type_disp)}</td>'
+                f'<td>{html.escape(type_disp)}{mode_badge}</td>'
                 f'<td><div>{html.escape(ha_nm)}</div><div class="muted"><code>{html.escape(eid)}</code></div></td>'
                 f'<td>{cur_data_html}</td>'
                 f'<td>'
@@ -206,6 +336,7 @@ def _render_rooms_tab(
                 f'</form>'
                 f'</td>'
                 f'<td class="inline-row" style="gap:6px;flex-wrap:nowrap;">'
+                f'{rules_btn_html}'
                 f'<button type="button" class="btn-icon" title="График за текущие сутки" aria-label="График за текущие сутки" onclick="openRoomSensorChart(&#39;{sid_q}&#39;);">&#128200;</button>'
                 f'<form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" style="margin:0;" id="del-rs-{sid_q}">'
                 f'<input type="hidden" name="action" value="delete_room_sensor">'
@@ -234,9 +365,26 @@ def _render_rooms_tab(
             f'{html.escape(str(st.get("label") or st["type_key"]))} ({html.escape(str(st.get("unit") or ""))})</option>'
             for st in sensor_types
         )
+        used_entities: set[str] = {str(s.get("entity_id") or "").strip() for s in r_sensors if s.get("entity_id")}
+        for lp in linked_pairs:
+            em = lp.get("entity_mapping") if isinstance(lp.get("entity_mapping"), dict) else {}
+            for k_ent in ("temperature_sensor", "humidity_sensor"):
+                e_val = str(em.get(k_ent) or "").strip()
+                if e_val:
+                    used_entities.add(e_val)
+            rem_alias = str(lp.get("remote_alias") or "").strip()
+            if rem_alias:
+                rem_obj = store.get_remote(rem_alias) or {}
+                for k_ent in ("temperature_sensor", "humidity_sensor"):
+                    e_val = str(rem_obj.get(k_ent) or "").strip()
+                    if e_val:
+                        used_entities.add(e_val)
+
         cand_opts_parts = ['<option value="">— выберите сущность HA —</option>']
         for c in candidates:
             c_eid = str(c.get("entity_id") or "")
+            if c_eid in used_entities:
+                continue
             c_nm = str(c.get("name") or c_eid)
             c_dc = str(c.get("device_class") or "")
             c_unit = str(c.get("unit") or "")
@@ -319,4 +467,4 @@ def _render_rooms_tab(
     </div>
     {sensors_card_html}
     """
-# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_rooms.py | use data-confirm-msg for room deletion button
+# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/ui_rooms.py | add linked-pairs delete warning, used-sensor filter, and temperature sensor rules UI
