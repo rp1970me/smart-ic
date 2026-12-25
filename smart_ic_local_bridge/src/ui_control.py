@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/ui_control.py
+# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/ui_control.py
 import html
 import json
 from datetime import datetime, timezone, tzinfo
@@ -29,7 +29,7 @@ def _render_log_health_badge(health: dict[str, Any], tz: tzinfo) -> tuple[str, s
     status = str(health.get("status") or "healthy")
     ev = health.get("event")
     if status not in ("error", "warn") or not isinstance(ev, dict):
-        return '<span class="badge on">Лог: ОК</span>', ""
+        return '<span class="badge on">ОК</span>', ""
     is_err = status == "error"
     badge_cls = "err" if is_err else "warn"
     badge_lbl = "Лог: Ошибки" if is_err else "Лог: Предупреждения"
@@ -89,7 +89,7 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
         season_badge = '<span class="badge off">Сезон: не задан</span>'
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge off">ВЫКЛ</span>'
     auto_badge = '<span class="badge on">Авто: ВКЛ</span>' if auto_enabled else '<span class="badge warn">Авто: ВЫКЛ</span>'
-    vac_badge = '<span class="badge warn">Отпуск: ВКЛ</span>' if vac else '<span class="badge off">Отпуск: ВЫКЛ</span>'
+    vac_badge = '<span class="badge warn">Отпуск: ВКЛ</span>' if vac else '<span class="badge off">Отпуск</span>'
     t_str = f"{sel_dev['temperature_c']:.1f} °C" if sel_dev.get("temperature_c") is not None else "—"
     h_str = f"{sel_dev['humidity_pct']:.0f} %" if sel_dev.get("humidity_pct") is not None else "—"
     upd_str = _fmt_local_ts(sel_dev.get("updated_at"), tz)
@@ -160,4 +160,4 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
               </form>
             </div>
             """
-# BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/ui_control.py | human-readable FSM state labels and smart daily log health badge
+# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/ui_control.py | simplify healthy log badge (ОК) and off vacation badge (Отпуск)

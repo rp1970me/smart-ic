@@ -1,8 +1,8 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
-from config import ADDON_VERSION, CRON_INTERVAL_SEC
+from config import ADDON_VERSION, CRON_INTERVAL_SEC, SANDBOX_MODE
 from local_storage import StateStore, device_row_to_ui_dict
 from ui_common import (
     _VALID_TABS,
@@ -134,11 +134,12 @@ def render_settings_page(
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}" data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
-      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge</div>
+      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{" <span class=\"badge warn\">Песочница</span>" if SANDBOX_MODE else ""}</div>
       <nav class="tabs">{nav_html}</nav>
     </header>
     <div id="pwaInstallWrap" class="pwa-bar" data-pwa-hide="1"><span>Установить Smart-IC как приложение</span><button type="button" id="pwaInstallBtn" class="btn sm primary">Установить</button></div>
     <div id="pwaIosHint" class="pwa-bar" data-pwa-hide="1"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>
+    {("<div class=\"alert warn sandbox-banner\"><strong>Режим песочницы:</strong> отправка команд исполнителям (пультам) отключена.</div>") if SANDBOX_MODE else ""}
     {breadcrumbs_html}
     {flash_html}
     {onboarding_modal_html}
@@ -175,4 +176,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/settings_ui.py | consolidate top nav to 3 tabs and route settings sections
+# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/settings_ui.py | display sandbox badge and banner in UI when SANDBOX_MODE is active

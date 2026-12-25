@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
-version: "2.0.46"
+version: "2.0.47"
 slug: "smart_ic_local_bridge"
 description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
 arch:
@@ -20,10 +20,12 @@ options:
   ha_public_url: "https://murkonet-gw.ddns.net"
   tz_name: "Europe/Podgorica"
   cron_interval_sec: 300
+  sandbox_mode: false
   debug: false
 schema:
   ha_public_url: str?
   tz_name: str
   cron_interval_sec: int(30,3600)
+  sandbox_mode: bool
   debug: bool
-# BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/config.yaml | bump add-on version to 2.0.46 (FSM labels and smart log health badge)
+# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/config.yaml | bump version to 2.0.47 and add sandbox_mode option

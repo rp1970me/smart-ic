@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | tests/test_smoke.py
+# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1481,7 +1481,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Статус контура:", r1["body"])
         self.assertIn("Работает (охранная пауза после включения)", r1["body"])
         self.assertIn("Телеметрия:", r1["body"])
-        self.assertIn("Лог: ОК", r1["body"])
+        self.assertIn('<span class="badge on">ОК</span>', r1["body"])
+        self.assertIn('<span class="badge off">Отпуск</span>', r1["body"])
         self.assertNotIn("logHealthPop", r1["body"])
 
         # 2. Warn event promotes daily status to warn + clickable popover
@@ -1503,6 +1504,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("timeout_504", r3["body"])
         self.assertNotIn("ic_room_sensor_divergence", r3["body"])
 
+
+    def test_sandbox_gateway_and_radio_row_css(self) -> None:
+        from ha_client import DeviceGateway
+        gw = DeviceGateway(ha_url="http://localhost:9", ha_token="", sandbox=True)
+        ok, meta = gw.call_service("remote", "send_command", {"entity_id": "remote.rm4", "command": "test"})
+        self.assertTrue(ok)
+        self.assertTrue(meta.get("sandbox"))
+        css_path = Path(__file__).resolve().parent.parent / "smart_ic_local_bridge" / "src" / "assets" / "app.css"
+        css_txt = css_path.read_text(encoding="utf-8")
+        self.assertIn("label.radio-row", css_txt)
+        self.assertIn("flex-direction:row", css_txt)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1402Z-3f8a5c2e | tests/test_smoke.py | test human-readable FSM labels and smart daily log health badge
+# BUILD_END: bld-20261225T1652Z-8c4a2e1f | tests/test_smoke.py | update badge assertions and add sandbox call_service + radio-row CSS checks

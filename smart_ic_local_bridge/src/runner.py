@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from automation import apply_manual_command, poll_room_sensors_cycle, run_cron_cycle
-from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT
+from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT, SANDBOX_MODE
 from ha_client import DeviceGateway
 from local_auth import (
     build_app_origin,
@@ -117,6 +117,7 @@ def dispatch_http_request(
                 "ok": bool(db_ok),
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
+                "sandbox": bool(getattr(gateway, "sandbox", SANDBOX_MODE)),
                 "rooms": rooms_cnt,
                 "last_cron_at": cs.get("last_cron_at"),
                 "last_cron_ok": cs.get("last_cron_ok"),
@@ -498,4 +499,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/runner.py | close thread-local SQLite connection after each HTTP request
+# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/runner.py | expose sandbox flag in /health endpoint

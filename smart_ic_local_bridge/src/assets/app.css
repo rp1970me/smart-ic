@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
@@ -27,6 +27,8 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
   .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}
   label{font-size:12px;font-weight:600;color:#24292f;display:flex;flex-direction:column;gap:4px;min-width:0;}
   label.chk{flex-direction:row;align-items:center;gap:6px;}
+  label.radio-row{flex-direction:row;align-items:flex-start;gap:8px;font-weight:400;font-size:13px;cursor:pointer;}
+  .sandbox-banner{margin-bottom:12px;}
   .inline-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
   .inline-lbl{font-size:13px;font-weight:600;color:#24292f;}
   input[type=text],input[type=number],input[type=time],select,textarea{width:100%;max-width:100%;min-width:0;box-sizing:border-box;padding:7px 9px;border:1px solid #d0d7de;border-radius:6px;font-size:13px;background:#fff;}
@@ -131,4 +133,4 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
 .settings-menu-title{font-size:14px;font-weight:700;color:#0969da;margin-bottom:2px;}
 .settings-menu-desc{font-size:12.5px;color:#57606a;line-height:1.35;}
 .settings-menu-arrow{font-size:16px;font-weight:700;color:#57606a;flex-shrink:0;}
-/* BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/assets/app.css | add .badge.err and .diff-pop.err styles for daily log health badge */
+/* BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/assets/app.css | fix .radio-row horizontal flex layout and add .sandbox-banner */

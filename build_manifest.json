@@ -1,14 +1,18 @@
 {
-  "build_id": "bld-20261225T1402Z-3f8a5c2e",
-  "version": "2.0.46",
+  "build_id": "bld-20261225T1652Z-8c4a2e1f",
+  "version": "2.0.47",
   "branch": "local",
-  "commit_message": "bld-20261225T1402Z-3f8a5c2e: add human-readable FSM state labels and smart daily log health badge on control tab",
+  "commit_message": "bld-20261225T1652Z-8c4a2e1f: fix .radio-row layout, simplify status badges, add SANDBOX_MODE, update README for 2.0.47",
   "files": [
-    "smart_ic_local_bridge/src/local_storage.py",
+    "smart_ic_local_bridge/config.yaml",
+    "smart_ic_local_bridge/src/config.py",
+    "smart_ic_local_bridge/src/ha_client.py",
+    "smart_ic_local_bridge/src/runner.py",
+    "smart_ic_local_bridge/src/settings_ui.py",
     "smart_ic_local_bridge/src/ui_control.py",
     "smart_ic_local_bridge/src/assets/app.css",
-    "smart_ic_local_bridge/config.yaml",
     "tests/test_smoke.py",
+    "README.md",
     "build_manifest.json"
   ],
   "post_deploy": ""

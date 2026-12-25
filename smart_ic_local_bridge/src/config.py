@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -33,6 +33,29 @@ def _read_ha_public_url() -> str:
 
 
 HA_PUBLIC_URL = _read_ha_public_url()
+
+
+def _read_sandbox_mode() -> bool:
+    env_val = os.environ.get("SANDBOX_MODE", "").strip().lower()
+    if env_val in ("true", "1", "yes", "on"):
+        return True
+    if env_val in ("false", "0", "no", "off"):
+        return False
+    opts_path = Path("/data/options.json")
+    if opts_path.is_file():
+        try:
+            opts = json.loads(opts_path.read_text(encoding="utf-8"))
+            if isinstance(opts, dict) and "sandbox_mode" in opts:
+                val = opts.get("sandbox_mode")
+                if isinstance(val, bool):
+                    return val
+                return str(val).strip().lower() in ("true", "1", "yes", "on")
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    return False
+
+
+SANDBOX_MODE = _read_sandbox_mode()
 
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
 TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
@@ -102,4 +125,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | smart_ic_local_bridge/src/config.py | replace SETTINGS_PIN with HA_PUBLIC_URL option
+# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/config.py | add SANDBOX_MODE config option
