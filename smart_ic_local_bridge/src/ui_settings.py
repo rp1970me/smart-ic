@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -299,6 +299,39 @@ def _compute_ac_dot_status(ac_obj: dict[str, Any] | None, *, is_new: bool = Fals
     return "on", "Все ИК-команды (обогрев, охлаждение, выкл) готовы"
 
 
+def _build_ac_ir_summary(ac_obj: dict[str, Any] | None) -> str:
+    if not ac_obj:
+        return "Кондиционер не выбран"
+    try:
+        modes = json.loads(str(ac_obj.get("ir_cmd_modes_json") or "{}"))
+        if not isinstance(modes, dict):
+            modes = {}
+    except Exception:
+        modes = {}
+    parts: list[str] = []
+    for cmd_k, label, pf, bf in (
+        ("on_winter", "Обогрев", "ir_pronto_winter", "ir_b64_winter"),
+        ("on_summer", "Охлаждение", "ir_pronto_summer", "ir_b64_summer"),
+        ("off", "Выкл", "ir_pronto_off", "ir_b64_off"),
+    ):
+        pronto = str(ac_obj.get(pf) or "").strip()
+        b64 = str(ac_obj.get(bf) or "").strip()
+        m = str(modes.get(cmd_k) or "").strip().lower()
+        if not m:
+            m = "manual" if (pronto or b64) else "existing"
+        if m == "existing":
+            parts.append(f"{label}: из HA")
+        elif not pronto and not b64:
+            parts.append(f"{label}: не задан")
+        else:
+            try:
+                ok_ir = bool(resolve_ir_b64(pronto_hex=pronto, b64_code=b64))
+                parts.append(f"{label}: {'готов' if ok_ir else 'ошибка'}")
+            except Exception:
+                parts.append(f"{label}: ошибка")
+    return " · ".join(parts)
+
+
 def _render_pair_form(
     cat: dict[str, Any],
     editing_dev: dict[str, Any] | None,
@@ -323,50 +356,31 @@ def _render_pair_form(
     cur_rem_alias = selected_remote_alias or (str(editing_dev.get("remote_alias") or "").strip() if editing_dev else "")
     cur_ac_alias = selected_ac_alias or (str(editing_dev.get("ac_alias") or editing_dev.get("ir_device_name") or "").strip() if editing_dev else "")
 
-    if not cur_rem_alias and is_new:
-        cur_rem_alias = "__new__" if not saved_remotes else str(saved_remotes[0].get("remote_alias") or "__new__")
-    if not cur_ac_alias and is_new:
-        cur_ac_alias = "__new__" if not saved_acs else str(saved_acs[0].get("ac_alias") or "__new__")
+    if not cur_rem_alias and is_new and saved_remotes:
+        cur_rem_alias = str(saved_remotes[0].get("remote_alias") or "")
+    if not cur_ac_alias and is_new and saved_acs:
+        cur_ac_alias = str(saved_acs[0].get("ac_alias") or "")
 
     rem_obj = next((r for r in saved_remotes if str(r.get("remote_alias") or "") == cur_rem_alias), None)
     ac_obj = next((a for a in saved_acs if str(a.get("ac_alias") or "") == cur_ac_alias), None)
 
-    is_rem_new = cur_rem_alias == "__new__" or rem_obj is None
-    is_ac_new = cur_ac_alias == "__new__" or ac_obj is None
+    if saved_remotes:
+        rem_sel_opts = "".join(
+            f'<option value="{html.escape(str(r["remote_alias"]), quote=True)}" {"selected" if str(r["remote_alias"]) == cur_rem_alias else ""}>'
+            f'{html.escape(str(r.get("remote_name") or r["remote_alias"]))} ({html.escape(str(r["remote_alias"]))})</option>'
+            for r in saved_remotes
+        )
+    else:
+        rem_sel_opts = '<option value="">— нет сохранённых пультов —</option>'
 
-    show_rem_box = is_rem_new or open_remote_box
-    show_ac_box = is_ac_new or open_ac_box
-
-    # Remote object fields
-    cur_rem_dev = str(rem_obj.get("ha_device_id") or "") if rem_obj else ""
-    cur_rem_name = str(rem_obj.get("remote_name") or "") if rem_obj else ""
-    cur_rem_alias_val = str(rem_obj.get("remote_alias") or "") if rem_obj else ""
-    cur_rem_eid = str(rem_obj.get("remote_entity") or "") if rem_obj else ""
-    cur_sens_dev = str(rem_obj.get("sensor_ha_device_id") or "") if rem_obj else ""
-    cur_temp_eid = str(rem_obj.get("temperature_sensor") or "") if rem_obj else ""
-    cur_hum_eid = str(rem_obj.get("humidity_sensor") or "") if rem_obj else ""
-
-    # AC object fields
-    cur_ac_name = str(ac_obj.get("ac_name") or "") if ac_obj else ""
-    cur_ac_alias_val = str(ac_obj.get("ac_alias") or "") if ac_obj else ""
-    cur_ac_vendor = str(ac_obj.get("ir_vendor") or "") if ac_obj else ""
-
-    # Dropdown options for saved remotes + "Новый"
-    rem_sel_opts = "".join(
-        f'<option value="{html.escape(str(r["remote_alias"]), quote=True)}" {"selected" if str(r["remote_alias"]) == cur_rem_alias else ""}>'
-        f'{html.escape(str(r.get("remote_name") or r["remote_alias"]))} ({html.escape(str(r["remote_alias"]))})</option>'
-        for r in saved_remotes
-    ) + f'<option value="__new__" {"selected" if is_rem_new else ""}>Новый</option>'
-
-    # Dropdown options for saved ACs + "Новый"
-    ac_sel_opts = "".join(
-        f'<option value="{html.escape(str(a["ac_alias"]), quote=True)}" {"selected" if str(a["ac_alias"]) == cur_ac_alias else ""}>'
-        f'{html.escape(str(a.get("ac_name") or a["ac_alias"]))} ({html.escape(str(a["ac_alias"]))})</option>'
-        for a in saved_acs
-    ) + f'<option value="__new__" {"selected" if is_ac_new else ""}>Новый</option>'
-
-    remotes_map = {str(r["remote_alias"]): r for r in saved_remotes}
-    acs_map = {str(a["ac_alias"]): a for a in saved_acs}
+    if saved_acs:
+        ac_sel_opts = "".join(
+            f'<option value="{html.escape(str(a["ac_alias"]), quote=True)}" {"selected" if str(a["ac_alias"]) == cur_ac_alias else ""}>'
+            f'{html.escape(str(a.get("ac_name") or a["ac_alias"]))} ({html.escape(str(a["ac_alias"]))})</option>'
+            for a in saved_acs
+        )
+    else:
+        ac_sel_opts = '<option value="">— нет сохранённых кондиционеров —</option>'
 
     room_opts_parts = ['<option value="">— не выбрана —</option>']
     seen_rooms: set[str] = set()
@@ -376,226 +390,152 @@ def _render_pair_form(
             continue
         seen_rooms.add(r_al)
         r_nm = str(rm.get("room_name") or r_al).strip()
-        ha_aid = str(rm.get("ha_area_id") or "").strip()
-        ha_anm = str(rm.get("ha_area_name") or "").strip()
         sel_rm = "selected" if r_al == cur_room_alias else ""
         room_opts_parts.append(
-            f'<option value="{html.escape(r_al, quote=True)}" data-ha-area-id="{html.escape(ha_aid, quote=True)}" data-ha-area-name="{html.escape(ha_anm, quote=True)}" {sel_rm}>{html.escape(r_nm)}</option>'
+            f'<option value="{html.escape(r_al, quote=True)}" {sel_rm}>{html.escape(r_nm)}</option>'
         )
     if cur_room_alias and cur_room_alias not in seen_rooms:
         room_opts_parts.append(f'<option value="{html.escape(cur_room_alias, quote=True)}" selected>{html.escape(cur_room_alias)}</option>')
     room_opts = "".join(room_opts_parts)
 
-    rem_opts_parts = ['<option value="">— не выбран —</option>']
-    cur_rem_multi = False
-    for r in remotes:
-        r_did = str(r.get("ha_device_id") or "")
-        r_area = str(r.get("area_name") or "")
-        r_area_id = str(r.get("area_id") or "")
-        r_label = f"{r['name']} [{r_area}]" if r_area else str(r["name"])
-        sel = "selected" if r_did == cur_rem_dev else ""
-        if sel and len(r.get("remote_entities") or []) > 1:
-            cur_rem_multi = True
-        rem_opts_parts.append(
-            f'<option value="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" data-area-id="{html.escape(r_area_id, quote=True)}" {sel}>{html.escape(r_label)}</option>'
-        )
-    rem_opts = "".join(rem_opts_parts)
-
-    sens_opts_parts = ['<option value="">Авто / пульт</option>']
-    for s in sensors:
-        s_did = str(s.get("ha_device_id") or "")
-        s_area = str(s.get("area_name") or "")
-        s_area_id = str(s.get("area_id") or "")
-        s_label = f"{s['name']} [{s_area}]" if s_area else str(s["name"])
-        sel = "selected" if (not is_rem_new and s_did == cur_sens_dev) else ""
-        sens_opts_parts.append(
-            f'<option value="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {sel}>{html.escape(s_label)}</option>'
-        )
-    sens_opts = "".join(sens_opts_parts)
-
-    rem_ent_parts = ['<option value="">Авто / пульт</option>']
-    seen_rem: set[str] = set()
-    for r in remotes:
-        r_did = str(r.get("ha_device_id") or "")
-        r_area = str(r.get("area_name") or "")
-        for e in r.get("remote_entities") or []:
-            seen_rem.add(e)
-            rem_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" {"selected" if e == cur_rem_eid else ""}>{html.escape(e)}</option>'
-            )
-    cur_rem_unsupported = bool(cur_rem_eid and not cur_rem_eid.startswith("remote."))
-    if cur_rem_eid and cur_rem_eid not in seen_rem:
-        rem_lbl = f"{cur_rem_eid} (не поддерживается — выберите remote.*)" if cur_rem_unsupported else cur_rem_eid
-        rem_ent_parts.append(f'<option value="{html.escape(cur_rem_eid, quote=True)}" selected>{html.escape(rem_lbl)}</option>')
-
-    temp_ent_parts = ['<option value="">Авто / пульт</option>']
-    hum_ent_parts = ['<option value="">Авто / пульт</option>']
-    seen_temp: set[str] = set()
-    seen_hum: set[str] = set()
-    for s in sensors:
-        s_did = str(s.get("ha_device_id") or "")
-        s_area = str(s.get("area_name") or "")
-        s_area_id = str(s.get("area_id") or "")
-        for e in s.get("temperature_entities") or []:
-            seen_temp.add(e)
-            temp_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {"selected" if (not is_rem_new and e == cur_temp_eid) else ""}>{html.escape(e)}</option>'
-            )
-        for e in s.get("humidity_entities") or []:
-            seen_hum.add(e)
-            hum_ent_parts.append(
-                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {"selected" if (not is_rem_new and e == cur_hum_eid) else ""}>{html.escape(e)}</option>'
-            )
-    if not is_rem_new and cur_temp_eid and cur_temp_eid not in seen_temp:
-        temp_ent_parts.append(f'<option value="{html.escape(cur_temp_eid, quote=True)}" selected>{html.escape(cur_temp_eid)}</option>')
-    if not is_rem_new and cur_hum_eid and cur_hum_eid not in seen_hum:
-        hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
-
     remote_states_map = cat.get("remote_states") or {}
     sensor_states_map = cat.get("sensor_states") or {}
     ha_loaded = bool(remote_states_map or sensor_states_map or remotes or sensors)
-    for r_item in remotes_map.values():
+
+    remotes_map: dict[str, dict[str, Any]] = {}
+    for r in saved_remotes:
+        ra_k = str(r.get("remote_alias") or "")
         d_cls, d_lbl = _compute_remote_dot_status(
-            str(r_item.get("remote_entity") or ""),
-            str(r_item.get("temperature_sensor") or ""),
+            str(r.get("remote_entity") or ""),
+            str(r.get("temperature_sensor") or ""),
             remote_states_map,
             sensor_states_map,
             ha_loaded,
             is_new=False,
         )
-        r_item["_dot_cls"] = d_cls
-        r_item["_dot_title"] = d_lbl
-    for a_item in acs_map.values():
-        a_cls, a_lbl = _compute_ac_dot_status(a_item, is_new=False)
-        a_item["_dot_cls"] = a_cls
-        a_item["_dot_title"] = a_lbl
-    cur_rem_state_cls, cur_rem_state_lbl = _compute_remote_dot_status(
-        cur_rem_eid, cur_temp_eid, remote_states_map, sensor_states_map, ha_loaded, is_new=is_rem_new
-    )
-    cur_ac_state_cls, cur_ac_state_lbl = _compute_ac_dot_status(ac_obj, is_new=is_ac_new)
+        remotes_map[ra_k] = {
+            "remote_alias": ra_k,
+            "remote_name": str(r.get("remote_name") or ra_k),
+            "remote_entity": str(r.get("remote_entity") or ""),
+            "temperature_sensor": str(r.get("temperature_sensor") or ""),
+            "humidity_sensor": str(r.get("humidity_sensor") or ""),
+            "_dot_cls": d_cls,
+            "_dot_title": d_lbl,
+        }
+
+    acs_map: dict[str, dict[str, Any]] = {}
+    for a in saved_acs:
+        aa_k = str(a.get("ac_alias") or "")
+        a_cls, a_lbl = _compute_ac_dot_status(a, is_new=False)
+        acs_map[aa_k] = {
+            "ac_alias": aa_k,
+            "ac_name": str(a.get("ac_name") or aa_k),
+            "ir_vendor": str(a.get("ir_vendor") or ""),
+            "_dot_cls": a_cls,
+            "_dot_title": a_lbl,
+            "_ir_summary": _build_ac_ir_summary(a),
+        }
+
+    cur_rem_meta = remotes_map.get(cur_rem_alias)
+    cur_ac_meta = acs_map.get(cur_ac_alias)
+    cur_rem_state_cls = cur_rem_meta["_dot_cls"] if cur_rem_meta else "off"
+    cur_rem_state_lbl = cur_rem_meta["_dot_title"] if cur_rem_meta else "Пульт не выбран"
+    cur_ac_state_cls = cur_ac_meta["_dot_cls"] if cur_ac_meta else "off"
+    cur_ac_state_lbl = cur_ac_meta["_dot_title"] if cur_ac_meta else "Кондиционер не выбран"
+
+    sum_rem_name = f"{cur_rem_meta['remote_name']} ({cur_rem_meta['remote_alias']})" if cur_rem_meta else "—"
+    sum_rem_ent = (cur_rem_meta["remote_entity"] or "—") if cur_rem_meta else "—"
+    sum_rem_temp = (cur_rem_meta["temperature_sensor"] or "—") if cur_rem_meta else "—"
+    sum_rem_hum = (cur_rem_meta["humidity_sensor"] or "—") if cur_rem_meta else "—"
+    sum_rem_status = cur_rem_state_lbl
+
+    sum_ac_name = f"{cur_ac_meta['ac_name']} ({cur_ac_meta['ac_alias']})" if cur_ac_meta else "—"
+    sum_ac_vendor = (cur_ac_meta["ir_vendor"] or "—") if cur_ac_meta else "—"
+    sum_ac_ir = cur_ac_meta["_ir_summary"] if cur_ac_meta else "—"
+
     cat_json = html.escape(json.dumps({
-        "remotes": remotes,
-        "sensors": sensors,
         "saved_remotes": remotes_map,
         "saved_acs": acs_map,
-        "remote_states": remote_states_map,
-        "sensor_states": sensor_states_map,
-        "ha_loaded": ha_loaded,
     }, ensure_ascii=False))
     title = "Новый умный кондиционер" if is_new else f"Умный кондиционер: {_format_pair_short(editing_dev or {})}"
-    val_html = _render_validation_box(validation_result) if validation_result else ""
-
-    ac_q = html.escape(cur_ac_alias_val, quote=True)
     did_q = html.escape(cur_did, quote=True)
-    det_btn = (
-        f'<a class="btn sm" id="btn-ac-detail" href="/settings?tab=settings&view=ir&ac_alias={ac_q}'
-        + (f'&pair_id={did_q}' if cur_did else '')
-        + '">Детально</a>'
-        if not is_ac_new
-        else '<a class="btn sm disabled" id="btn-ac-detail" href="#" onclick="return false;" title="Сначала сохраните кондиционер" style="pointer-events:none;opacity:.5;">Детально</a>'
-    )
-    del_rem_btn = (
-        '<button type="button" class="btn sm danger" id="btn-rem-del" data-confirm-msg="Удалить этот пульт?" data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_remote" data-confirm-label="Удалить"'
-        + (' style="display:none;"' if is_rem_new else '')
-        + '>Удалить</button>'
-    )
-    del_ac_btn = (
-        '<button type="button" class="btn sm danger" id="btn-ac-del" data-confirm-msg="Удалить этот кондиционер и все его сохранённые ИК-коды?" data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_ac" data-confirm-label="Удалить"'
-        + (' style="display:none;"' if is_ac_new else '')
-        + '>Удалить</button>'
-    )
-    del_pair_btn = (
-        '<button type="button" class="btn danger" data-confirm-msg="Удалить эту пару? Будут удалены только связка, правила регулирования и история температуры. Пульт и кондиционер с сохранёнными ИК-кодами останутся в базе." data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_pair" data-confirm-label="Удалить">Удалить</button>'
-        if not is_new and cur_did
+
+    missing_hints: list[str] = []
+    if not saved_remotes:
+        missing_hints.append('сначала добавьте хотя бы один пульт в разделе <a href="/settings?tab=settings&section=remotes">«Пульты управления»</a>')
+    if not saved_acs:
+        missing_hints.append('добавьте кондиционер в разделе <a href="/settings?tab=settings&section=acs">«Кондиционеры и команды управления»</a>')
+    hint_html = (
+        f'<div class="alert warn">Для создания умного кондиционера {" и ".join(missing_hints)}.</div>'
+        if missing_hints
         else ""
     )
+    can_save = bool(saved_remotes and saved_acs)
+    save_dis = "" if can_save else " disabled"
 
     return f"""
-    <div class="card" id="pair-editor" data-ha-catalog="{cat_json}" data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
+    <div class="card" id="smart-ac-editor" data-smart-ac-catalog="{cat_json}" data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
       <div class="card-head">
         <h3>{html.escape(title)}</h3>
       </div>
-      {val_html}
-      <form method="post" action="/settings?tab=settings" id="pair-form">
+      {hint_html}
+      <form method="post" action="/settings?tab=settings&section=smart_acs" id="pair-form">
         <input type="hidden" name="action" id="pair-action" value="save_pair">
+        <input type="hidden" name="section" value="smart_acs">
         <input type="hidden" name="orig_device_id" value="{did_q}">
         <input type="hidden" name="device_id" value="{did_q}">
-        <input type="hidden" name="orig_remote_alias" id="inp-orig-rem-alias" value="{html.escape(cur_rem_alias_val, quote=True)}">
-        <input type="hidden" name="orig_ac_alias" id="inp-orig-ac-alias" value="{ac_q}">
 
-        <div class="pair-selectors">
-          <div class="pair-sel-group">
+        <div class="grid3" style="margin-bottom:14px;">
+          <label>Комната:
+            <select name="room_alias" id="sel-smart-ac-room">{room_opts}</select>
+          </label>
+          <div>
             <label>Пульт:</label>
             <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
-              <select name="selected_remote_alias" id="sel-pair-remote" onchange="onPairRemoteSelectChange();" style="flex:1;">{rem_sel_opts}</select>
-              <span id="rem-status-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="{html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
+              <select name="selected_remote_alias" id="sel-smart-ac-remote" onchange="onSmartAcRemoteChange();" style="flex:1;">{rem_sel_opts}</select>
+              <span id="smart-ac-rem-dot" class="rem-status-dot st-{html.escape(cur_rem_state_cls)}" title="{html.escape(cur_rem_state_lbl)}" aria-label="Статус пульта: {html.escape(cur_rem_state_lbl)}"></span>
             </div>
           </div>
-          <div class="pair-sel-group">
+          <div>
             <label>Кондиционер:</label>
             <div class="inline-row" style="margin-top:4px;flex-wrap:nowrap;gap:8px;">
-              <select name="selected_ac_alias" id="sel-pair-ac" onchange="onPairAcSelectChange();" style="flex:1;">{ac_sel_opts}</select>
-              <span id="ac-status-dot" class="rem-status-dot st-{html.escape(cur_ac_state_cls)}" title="{html.escape(cur_ac_state_lbl)}" aria-label="Статус кондиционера: {html.escape(cur_ac_state_lbl)}"></span>
+              <select name="selected_ac_alias" id="sel-smart-ac-ac" onchange="onSmartAcAcChange();" style="flex:1;">{ac_sel_opts}</select>
+              <span id="smart-ac-ac-dot" class="rem-status-dot st-{html.escape(cur_ac_state_cls)}" title="{html.escape(cur_ac_state_lbl)}" aria-label="Статус кондиционера: {html.escape(cur_ac_state_lbl)}"></span>
             </div>
           </div>
         </div>
 
-        <div class="section-box" id="remote-obj-box" style="display:block;margin-bottom:12px;">
-          <div class="section-title">Пульт и датчики</div>
-          <div class="grid2">
-            <label>Комната:
-              <select name="room_alias" id="sel-pair-room" onchange="applyRoomAndDeviceFilters();">{room_opts}</select>
-            </label>
-            <label>ИК-пульт HA:
-              <select name="remote_ha_device_id" id="sel-remote-dev" onchange="onRemoteDeviceChanged();">{rem_opts}</select>
-            </label>
-            <label>Название пульта:
-              <input type="text" name="remote_ha_device_name" id="inp-remote-name" value="{html.escape(cur_rem_name)}" placeholder="Например: ИК-пульт Спальня" oninput="this.dataset.manual='1';">
-            </label>
-            <label>Алиас пульта:
-              <input type="text" name="remote_alias" id="inp-remote-alias" value="{html.escape(cur_rem_alias_val)}" placeholder="smartir_bedroom" readonly style="background:#eaeef2;color:#57606a;">
-            </label>
-            <label id="wrap-remote-ent" style="{'display:flex;' if (cur_rem_multi or cur_rem_unsupported) else 'display:none;'}">Сущность пульта:
-              <select name="remote_entity" id="sel-remote-ent" onchange="onRemoteEntityChanged();">{"".join(rem_ent_parts)}</select>
-            </label>
-            <label>Датчик климата:
-              <select name="sensor_ha_device_id" id="sel-sensor-dev" onchange="applyRoomAndDeviceFilters();">{sens_opts}</select>
-            </label>
-            <label>Датчик температуры:
-              <select name="temperature_sensor" id="sel-temp-ent">{"".join(temp_ent_parts)}</select>
-            </label>
-            <label>Датчик влажности:
-              <select name="humidity_sensor" id="sel-hum-ent">{"".join(hum_ent_parts)}</select>
-            </label>
-          </div>
-          <div class="obj-actions">
-            <button type="submit" class="btn sm primary" onclick="document.getElementById('pair-action').value='save_remote';">Сохранить</button>
-            <button type="submit" class="btn sm" onclick="document.getElementById('pair-action').value='validate_remote';">Проверить</button>
-            {del_rem_btn}
+        <div class="section-box" id="smart-ac-summary" style="margin-bottom:14px;">
+          <div class="section-title">Текущий состав пары (только просмотр)</div>
+          <div class="grid2" style="gap:14px;">
+            <div>
+              <div style="font-weight:600;margin-bottom:4px;">Пульт управления</div>
+              <div class="muted" style="line-height:1.6;">
+                <div>Объект: <strong id="sum-rem-name">{html.escape(sum_rem_name)}</strong></div>
+                <div>Сущность: <code id="sum-rem-entity">{html.escape(sum_rem_ent)}</code></div>
+                <div>Датчик температуры: <code id="sum-rem-temp">{html.escape(sum_rem_temp)}</code></div>
+                <div>Датчик влажности: <code id="sum-rem-hum">{html.escape(sum_rem_hum)}</code></div>
+                <div>Статус HA: <span id="sum-rem-status">{html.escape(sum_rem_status)}</span></div>
+              </div>
+            </div>
+            <div>
+              <div style="font-weight:600;margin-bottom:4px;">Кондиционер</div>
+              <div class="muted" style="line-height:1.6;">
+                <div>Объект: <strong id="sum-ac-name">{html.escape(sum_ac_name)}</strong></div>
+                <div>Вендор: <strong id="sum-ac-vendor">{html.escape(sum_ac_vendor)}</strong></div>
+                <div>ИК-команды: <span id="sum-ac-ir">{html.escape(sum_ac_ir)}</span></div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="section-box" id="ac-obj-box" style="display:block;margin-bottom:12px;">
-          <div class="section-title">Кондиционер</div>
-          <div class="grid3">
-            <label>Название: <input type="text" name="device_name" id="inp-ac-name" value="{html.escape(cur_ac_name)}" placeholder="Спальня"></label>
-            <label>Алиас: <input type="text" name="ir_device_name" id="inp-ac-alias" value="{html.escape(cur_ac_alias_val)}" placeholder="lg_bedroom"></label>
-            <label>Вендор: <input type="text" name="ir_vendor" id="inp-ac-vendor" value="{html.escape(cur_ac_vendor)}" placeholder="LG"></label>
-          </div>
-          <div class="obj-actions">
-            <button type="submit" class="btn sm primary" onclick="document.getElementById('pair-action').value='save_ac';">Сохранить</button>
-            {det_btn}
-            {del_ac_btn}
-          </div>
-        </div>
-
-        <div class="row" style="margin-top:12px;">
-          <button type="submit" class="btn primary" onclick="document.getElementById('pair-action').value='save_pair';">Сохранить</button>
+        <div class="inline-row" style="gap:10px;">
+          <button type="submit" class="btn primary"{save_dis}>Сохранить</button>
+          <a class="btn" href="/settings?tab=settings&section=smart_acs">Отмена</a>
         </div>
       </form>
     </div>
     """
-
 
 def _render_settings_hub(store: StateStore) -> str:
     menu_items = [
@@ -1153,4 +1093,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_settings.py | refactor settings hub with 7 sections, remotes/acs/smart_acs/system views, and breadcrumbs
+# BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/ui_settings.py | simplify smart_ac form to room/remote/ac pairing with read-only dynamic summary

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | tests/ui_e2e.py
+# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT_DIR / "smart_ic_local_bridge" / "src"
@@ -115,6 +114,13 @@ def run_e2e() -> None:
                     page.wait_for_load_state("networkidle")
                     page.locator("a[href*='pair_id=dev1']").first.click()
                     page.wait_for_load_state("networkidle")
+                    assert page.locator("#smart-ac-summary").is_visible()
+                    page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                    page.wait_for_load_state("networkidle")
+                    page.locator("a[href*='section=acs']").first.click()
+                    page.wait_for_load_state("networkidle")
+                    page.locator("a[href*='ac_alias=ac_living']").first.click()
+                    page.wait_for_load_state("networkidle")
                     page.locator("#btn-ac-detail").click()
                     page.wait_for_load_state("networkidle")
                     assert not page_errors, f"Uncaught page errors: {page_errors}"
@@ -130,4 +136,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | tests/ui_e2e.py | navigate via settings hub menu to profiles and smart_acs
+# BUILD_END: bld-20261225T1331Z-4a9c7e2b | tests/ui_e2e.py | verify smart_ac summary and navigate to IR codes via acs section

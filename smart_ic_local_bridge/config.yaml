@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
-version: "2.0.43"
+version: "2.0.44"
 slug: "smart_ic_local_bridge"
 description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
 arch:
@@ -26,4 +26,4 @@ schema:
   tz_name: str
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/config.yaml | bump add-on version to 2.0.42 (CO2 and humidity sensor rules)
+# BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/config.yaml | bump add-on version to 2.0.44 (smart_ac pairing form with read-only dynamic summary)

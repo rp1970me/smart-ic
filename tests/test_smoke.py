@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | tests/test_smoke.py
+# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -208,11 +208,14 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Выгрузить все настройки", r_clean["body"])
 
         r_new = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "__new__"})
-        self.assertIn("Пульт и датчики", r_new["body"])
+        self.assertIn("Текущий состав пары (только просмотр)", r_new["body"])
+        self.assertIn("Пульт управления", r_new["body"])
         self.assertIn("Кондиционер", r_new["body"])
-        self.assertIn("Авто / пульт", r_new["body"])
-        self.assertNotIn("(slug)", r_new["body"])
-        self.assertNotIn("remote.*", r_new["body"])
+        self.assertNotIn("remote-obj-box", r_new["body"])
+        r_rem_new = self._req("GET", "/settings", query_params={"tab": "settings", "section": "remotes", "remote_alias": "__new__"})
+        self.assertIn("Пульт и датчики", r_rem_new["body"])
+        self.assertIn("Авто / пульт", r_rem_new["body"])
+        self.assertNotIn("(slug)", r_rem_new["body"])
 
         self.store.upsert_device(
             {
@@ -303,14 +306,17 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 
     def test_pair_alias_key_and_detail_ui_and_profiles_badge(self) -> None:
+        self._post_follow(
+            "action=save_remote&section=remotes&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir&remote_entity=remote.cab&temperature_sensor=sensor.cab_t",
+            query_params={"tab": "settings", "section": "remotes"},
+        )
+        self._post_follow(
+            "action=save_ac&section=acs&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82&ir_device_name=lg_cab&ir_vendor=LG",
+            query_params={"tab": "settings", "section": "acs"},
+        )
         r_save = self._post_follow(
-            (
-                "action=save_pair&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82"
-                "&ir_device_name=lg_cab&ir_vendor=LG"
-                "&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir"
-                "&remote_entity=remote.cab&temperature_sensor=sensor.cab_t"
-            ),
-            query_params={"tab": "settings"},
+            "action=save_pair&selected_remote_alias=cab_ir&selected_ac_alias=lg_cab",
+            query_params={"tab": "settings", "section": "smart_acs"},
         )
         self.assertEqual(r_save["statusCode"], 200)
         dev = self.store.get_device_state("lg_cab")
@@ -318,17 +324,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(dev["remote_alias"], "cab_ir")
         self.assertIn("SmartIR Cab — Кабинет", r_save["body"])
 
-        # Rename alias
-        r_ren = self._post_follow(
-            (
-                "action=save_pair&orig_device_id=lg_cab&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82"
-                "&ir_device_name=lg_cabinet&ir_vendor=LG"
-                "&remote_ha_device_name=SmartIR+Cab&remote_alias=cab_ir"
-                "&remote_entity=remote.cab&temperature_sensor=sensor.cab_t"
-            ),
-            query_params={"tab": "settings"},
+        # Rename AC alias via standalone AC section and re-link
+        self._post_follow(
+            "action=save_ac&section=acs&orig_ac_alias=lg_cab&device_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82&ir_device_name=lg_cabinet&ir_vendor=LG",
+            query_params={"tab": "settings", "section": "acs"},
         )
-        self.assertEqual(r_ren["statusCode"], 200)
         self.assertIsNone(self.store.get_device_state("lg_cab"))
         self.assertIsNotNone(self.store.get_device_state("lg_cabinet"))
 
@@ -341,12 +341,12 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_pair_open = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_cabinet"}
         )
         self.assertEqual(r_pair_open["statusCode"], 200)
-        self.assertIn("pair-selectors", r_pair_open["body"])
-        self.assertIn("obj-actions", r_pair_open["body"])
+        self.assertIn("smart-ac-summary", r_pair_open["body"])
+        self.assertNotIn("obj-actions", r_pair_open["body"])
         self.assertIn("rem-status-dot", r_pair_open["body"])
         self.assertNotIn("icon-btn", r_pair_open["body"])
-        self.assertIn("id=\"remote-obj-box\" style=\"display:block;", r_pair_open["body"])
-        self.assertIn("id=\"ac-obj-box\" style=\"display:block;", r_pair_open["body"])
+        self.assertNotIn("id=\"remote-obj-box\"", r_pair_open["body"])
+        self.assertNotIn("id=\"ac-obj-box\"", r_pair_open["body"])
         import base64 as _b64
         r_js = self._req("GET", "/assets/app.js")
         js_txt = _b64.b64decode(r_js["body"]).decode("utf-8") if r_js.get("isBase64Encoded") else str(r_js["body"])
@@ -370,8 +370,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         r_val = self._req("POST",
             "/settings",
-            query_params={"tab": "settings"},
-            body_text="action=validate_remote&orig_device_id=__new__&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
+            query_params={"tab": "settings", "section": "remotes"},
+            body_text="action=validate_remote&section=remotes&orig_remote_alias=smartir_guest&remote_alias=smartir_guest&remote_entity=remote.smartir_guest&temperature_sensor=sensor.guest_t&humidity_sensor=sensor.guest_h",
         )
         self.assertEqual(r_val["statusCode"], 200)
         self.assertIn("23.4", r_val["body"])
@@ -407,10 +407,12 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertFalse(ok_r)
         self.assertFalse(ok_a)
 
-        # Check readonly remote_alias on pair form
+        # Check read-only summary on smart_ac form (no nested remote/ac edit boxes)
         r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_guest"})
         self.assertEqual(r_edit["statusCode"], 200)
-        self.assertIn("readonly", r_edit["body"])
+        self.assertIn("только просмотр", r_edit["body"])
+        self.assertNotIn("remote-obj-box", r_edit["body"])
+        self.assertNotIn("ac-obj-box", r_edit["body"])
         self.assertIn('class="breadcrumbs"', r_edit["body"])
         self.assertIn("<h3>Умный кондиционер: Пульт Гостевая — Гостевая</h3>", r_edit["body"])
         self.assertNotIn("К списку пар", r_edit["body"])
@@ -672,11 +674,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("infrared.bed_ir", cat["remote_states"])
         self.assertEqual(cat["sensor_states"].get("sensor.bed_t"), "20.1")
 
-        # 5. Pair editor renders ac-status-dot
+        # 5. Pair editor renders smart-ac status dots
         r_pair = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "lg_bed"})
         self.assertEqual(r_pair["statusCode"], 200)
-        self.assertIn("ac-status-dot", r_pair["body"])
-        self.assertIn("rem-status-dot", r_pair["body"])
+        self.assertIn("smart-ac-ac-dot", r_pair["body"])
+        self.assertIn("smart-ac-rem-dot", r_pair["body"])
 
 
     def test_v210_ui_fixes_backup_desc_dirty_guard_and_tabs(self) -> None:
@@ -872,10 +874,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         r_js = self._req("GET", "/assets/app.js")
         self.assertEqual(r_js["statusCode"], 200)
         js_body = _b64.b64decode(r_js["body"]).decode("utf-8") if r_js.get("isBase64Encoded") else str(r_js["body"])
-        fn_rem = js_body.split("function onPairRemoteSelectChange()", 1)[1].split("function onPairAcSelectChange()", 1)[0]
-        fn_ac = js_body.split("function onPairAcSelectChange()", 1)[1].split("function onRemoteDeviceChanged()", 1)[0]
-        self.assertNotIn("acDot", fn_rem)
-        self.assertIn("acDot.className = 'rem-status-dot st-' + aCls;", fn_ac)
+        fn_rem = js_body.split("function onSmartAcRemoteChange()", 1)[1].split("function onSmartAcAcChange()", 1)[0]
+        fn_ac = js_body.split("function onSmartAcAcChange()", 1)[1].split("function onRemoteDeviceChanged()", 1)[0]
+        self.assertNotIn("smart-ac-ac-dot", fn_rem)
+        self.assertIn("smart-ac-ac-dot", fn_ac)
+        self.assertIn("dot.className = 'rem-status-dot st-' + (saved._dot_cls || 'off');", fn_ac)
 
         def _boom(_em):
             raise RuntimeError("sensor timeout")
@@ -1204,6 +1207,10 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             )["body"]
         pages["smart_acs"] = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs"}
         )["body"]
+        pages["remotes"] = self._req("GET", "/settings", query_params={"tab": "settings", "section": "remotes", "remote_alias": "rem_c"}
+        )["body"]
+        pages["acs"] = self._req("GET", "/settings", query_params={"tab": "settings", "section": "acs", "ac_alias": "ac_c"}
+        )["body"]
         pages["pair"] = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "dev_c"}
         )["body"]
         pages["ir"] = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_c", "pair_id": "dev_c"}
@@ -1236,7 +1243,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             self.assertIn(f'id="{btn_id}"', pages["profiles"])
         self.assertIn('onclick="confirmDeleteProfile();"', pages["profiles"])
         self.assertIn('id="pair-form"', pages["pair"])
-        self.assertIn('id="btn-ac-detail"', pages["pair"])
+        self.assertIn('id="smart-ac-summary"', pages["pair"])
+        self.assertNotIn('id="btn-ac-detail"', pages["pair"])
+        self.assertIn('id="btn-ac-detail"', pages["acs"])
         self.assertIn('id="irDirtyModal"', pages["ir"])
 
         # No native confirm()/prompt() in settings_ui.py or outside fallback in app.js
@@ -1266,13 +1275,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "ac_alias": "AC_Bed",
         })
         r_pair = self._post_follow(
-            "action=save_pair&orig_device_id=AC_Bed&device_id=AC_Bed"
-            "&selected_remote_alias=rem_bed&orig_remote_alias=rem_bed"
+            "action=save_remote&section=remotes&orig_remote_alias=rem_bed"
             "&remote_ha_device_id=ha_bed_1&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F"
             "&remote_alias=rem_bed&remote_entity=remote.bedroom_smartir"
-            "&temperature_sensor=sensor.bed_t&humidity_sensor=sensor.bed_h"
-            "&selected_ac_alias=AC_Bed&orig_ac_alias=AC_Bed&device_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F&ir_device_name=AC_Bed&ir_vendor=LG",
-            query_params={"tab": "settings"},
+            "&temperature_sensor=sensor.bed_t&humidity_sensor=sensor.bed_h",
+            query_params={"tab": "settings", "section": "remotes"},
         )
         self.assertEqual(r_pair["statusCode"], 200)
         self.assertEqual((self.store.get_remote("rem_bed") or {}).get("remote_entity"), "remote.bedroom_smartir")
@@ -1365,7 +1372,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "remote_alias": "infrared.bed_smartir",
             "ac_alias": "AC_Bed2",
         })
-        r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "AC_Bed2"})
+        r_edit = self._req("GET", "/settings", query_params={"tab": "settings", "section": "remotes", "remote_alias": "infrared.bed_smartir"})
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertIn("не поддерживается — выберите remote.*", r_edit["body"])
         self.assertIn('id="wrap-remote-ent" style="display:flex;"', r_edit["body"])
@@ -1373,13 +1380,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         # 3) Switching from infrared.* to remote.* auto-updates readonly remote_alias and rebinds pair
         r_save = self._post_follow(
-            "action=save_pair&orig_device_id=AC_Bed2&device_id=AC_Bed2"
-            "&selected_remote_alias=infrared.bed_smartir&orig_remote_alias=infrared.bed_smartir"
+            "action=save_remote&section=remotes&orig_remote_alias=infrared.bed_smartir"
             "&remote_ha_device_id=ha_bed_1&remote_ha_device_name=%D0%9F%D1%83%D0%BB%D1%8C%D1%82+%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F"
             "&remote_alias=infrared.bed_smartir&remote_entity=remote.bed_smartir"
-            "&temperature_sensor=sensor.bed_t&humidity_sensor="
-            "&selected_ac_alias=AC_Bed2&orig_ac_alias=AC_Bed2&device_name=%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F&ir_device_name=AC_Bed2&ir_vendor=LG",
-            query_params={"tab": "settings"},
+            "&temperature_sensor=sensor.bed_t&humidity_sensor=",
+            query_params={"tab": "settings", "section": "remotes"},
         )
         self.assertEqual(r_save["statusCode"], 200)
         self.assertIsNone(self.store.get_remote("infrared.bed_smartir"))
@@ -1449,4 +1454,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | tests/test_smoke.py | update UI contract tests for v2.43 settings hub refactor
+# BUILD_END: bld-20261225T1331Z-4a9c7e2b | tests/test_smoke.py | update smart_ac pairing and standalone remotes/acs contract assertions

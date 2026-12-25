@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -509,127 +509,24 @@ def _post_delete_ac(ctx: _PostCtx) -> None:
     ctx.open_ac_box = True
 
 
-def _ensure_remote_for_pair(ctx: _PostCtx) -> str:
-    ra = ctx.selected_remote_alias
-    if ra and ra != "__new__":
-        existing = ctx.store.get_remote(ra)
-        if existing and any(
-            k in ctx.form
-            for k in ("remote_entity", "remote_ha_device_id", "remote_ha_device_name", "temperature_sensor", "humidity_sensor")
-        ):
-            rdata = _extract_remote_payload(ctx.form, ctx.gateway)
-            merged = {
-                "remote_alias": ra,
-                "remote_name": rdata["remote_name"] if str(ctx.form.get("remote_ha_device_name") or "").strip() else str(existing.get("remote_name") or ra),
-                "ha_device_id": rdata["ha_device_id"] if "remote_ha_device_id" in ctx.form else str(existing.get("ha_device_id") or ""),
-                "remote_entity": rdata["remote_entity"] if "remote_entity" in ctx.form else str(existing.get("remote_entity") or ""),
-                "sensor_ha_device_id": rdata["sensor_ha_device_id"] if "sensor_ha_device_id" in ctx.form else str(existing.get("sensor_ha_device_id") or ""),
-                "sensor_ha_device_name": rdata["sensor_ha_device_name"] if "sensor_ha_device_id" in ctx.form else str(existing.get("sensor_ha_device_name") or ""),
-                "temperature_sensor": rdata["temperature_sensor"] if "temperature_sensor" in ctx.form else str(existing.get("temperature_sensor") or ""),
-                "humidity_sensor": rdata["humidity_sensor"] if "humidity_sensor" in ctx.form else str(existing.get("humidity_sensor") or ""),
-            }
-            orig_ra = str(ctx.form.get("orig_remote_alias") or ra).strip()
-            target_ra = _resolve_auto_remote_alias(
-                ctx.store, ra, rdata["remote_alias"], merged["remote_entity"], existing
-            )
-            merged["remote_alias"] = target_ra
-            try:
-                ra = ctx.store.upsert_remote(merged, old_alias=orig_ra if orig_ra == ra else ra)
-                ctx.selected_remote_alias = ra
-            except ValueError as exc:
-                ctx.msg = str(exc)
-                ctx.lvl = "err"
-                ctx.open_remote_box = True
-                return ""
-        return ra
-    rdata = _extract_remote_payload(ctx.form, ctx.gateway)
-    if not rdata["remote_alias"]:
-        ctx.msg = "Выберите сохранённый пульт или заполните новый пульт."
-        ctx.lvl = "err"
-        ctx.open_remote_box = True
-        return ""
-    if ra == "__new__" and ctx.store.get_remote(rdata["remote_alias"]) is not None:
-        ctx.msg = f"Пульт с алиасом «{rdata['remote_alias']}» уже существует. Выберите его из списка «Пульт»."
-        ctx.lvl = "err"
-        ctx.open_remote_box = True
-        return ""
-    try:
-        ra = ctx.store.upsert_remote(rdata)
-        ctx.selected_remote_alias = ra
-        return ra
-    except ValueError as exc:
-        ctx.msg = str(exc)
-        ctx.lvl = "err"
-        ctx.open_remote_box = True
-        return ""
-
-
-def _ensure_ac_for_pair(ctx: _PostCtx) -> str:
-    aa = ctx.selected_ac_alias
-    if aa and aa != "__new__":
-        existing_ac = ctx.store.get_air_conditioner(aa)
-        if existing_ac and any(k in ctx.form for k in ("device_name", "ir_vendor")):
-            aname = str(ctx.form.get("device_name") or "").strip() or str(existing_ac.get("ac_name") or aa)
-            vendor = str(ctx.form.get("ir_vendor") or "").strip() if "ir_vendor" in ctx.form else str(existing_ac.get("ir_vendor") or "")
-            if aname != str(existing_ac.get("ac_name") or "") or vendor != str(existing_ac.get("ir_vendor") or ""):
-                try:
-                    aa = ctx.store.upsert_air_conditioner(
-                        {"ac_alias": aa, "ac_name": aname, "ir_vendor": vendor},
-                        old_alias=aa,
-                    )
-                    ctx.selected_ac_alias = aa
-                except ValueError as exc:
-                    ctx.msg = str(exc)
-                    ctx.lvl = "err"
-                    ctx.open_ac_box = True
-                    return ""
-        return aa
-    cand_aa = str(ctx.form.get("ir_device_name") or "").strip()
-    cand_aname = str(ctx.form.get("device_name") or cand_aa).strip()
-    cand_vendor = str(ctx.form.get("ir_vendor") or "").strip()
-    if not cand_aa:
-        ctx.msg = "Выберите сохранённый кондиционер или укажите алиас нового."
-        ctx.lvl = "err"
-        ctx.open_ac_box = True
-        return ""
-    if aa == "__new__" and ctx.store.get_air_conditioner(cand_aa) is not None:
-        ctx.msg = f"Кондиционер с алиасом «{cand_aa}» уже существует. Выберите его из списка «Кондиционер»."
-        ctx.lvl = "err"
-        ctx.open_ac_box = True
-        return ""
-    try:
-        aa = ctx.store.upsert_air_conditioner({"ac_alias": cand_aa, "ac_name": cand_aname, "ir_vendor": cand_vendor})
-        ctx.selected_ac_alias = aa
-        return aa
-    except ValueError as exc:
-        ctx.msg = str(exc)
-        ctx.lvl = "err"
-        ctx.open_ac_box = True
-        return ""
-
-
 def _post_save_pair(ctx: _PostCtx) -> None:
     orig_did = _init_pair_edit_ctx(ctx)
-    ra = _ensure_remote_for_pair(ctx)
-    if ctx.lvl != "ok":
-        return
-    aa = _ensure_ac_for_pair(ctx)
-    if ctx.lvl != "ok":
-        return
-    rem_obj = ctx.store.get_remote(ra)
-    ac_obj = ctx.store.get_air_conditioner(aa)
+    ra = ctx.selected_remote_alias or str(ctx.form.get("remote_alias") or "").strip()
+    aa = ctx.selected_ac_alias or str(ctx.form.get("ac_alias") or ctx.form.get("ir_device_name") or "").strip()
+    rem_obj = ctx.store.get_remote(ra) if ra and ra != "__new__" else None
+    ac_obj = ctx.store.get_air_conditioner(aa) if aa and aa != "__new__" else None
     if not rem_obj or not ac_obj:
-        ctx.msg = "Не найден выбранный пульт или кондиционер."
+        ctx.msg = "Выберите существующий пульт и кондиционер (создать их можно в соответствующих разделах настроек)."
         ctx.lvl = "err"
         return
     did = aa
     if orig_did and orig_did != did:
         if not ctx.store.rename_device_id(orig_did, did):
-            ctx.msg = f"Пара с алиасом «{did}» уже существует."
+            ctx.msg = f"Умный кондиционер с алиасом «{did}» уже существует."
             ctx.lvl = "err"
             return
     elif not orig_did and ctx.store.get_device_state(did) is not None:
-        ctx.msg = f"Пара для кондиционера «{did}» уже существует."
+        ctx.msg = f"Умный кондиционер для «{did}» уже существует."
         ctx.lvl = "err"
         return
     ctx.store.upsert_device(
@@ -644,9 +541,9 @@ def _post_save_pair(ctx: _PostCtx) -> None:
     if not ctx.store.get_regulation_rule(did):
         ctx.store.upsert_regulation_rule(default_ic_regulation_rule(did, str(ac_obj.get("ac_name") or did)))
     ctx.dev_id = did
-    ctx.msg = f"Пара «{rem_obj.get('remote_name') or ra} — {ac_obj.get('ac_name') or aa}» сохранена."
+    ctx.msg = f"Умный кондиционер «{rem_obj.get('remote_name') or ra} — {ac_obj.get('ac_name') or aa}» сохранён."
     ctx.pair_id = ""
-
+    ctx.section = "smart_acs"
 
 def _post_delete_pair(ctx: _PostCtx) -> None:
     target_did = ctx.dev_id or str(ctx.form.get("orig_device_id") or "").strip()
@@ -1396,4 +1293,4 @@ def handle_settings_post(
         base_path=base_path,
     )
     return _html_response(page)
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/web_ui.py | route settings sections and standalone remotes/acs handlers under tab=settings
+# BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/web_ui.py | simplify _post_save_pair to link existing remote and AC only

@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -77,98 +77,48 @@ function onProfileSelectChange(sel) {
   if (descInp) descInp.value = x.desc || '';
   toggleProfileDescEdit(false);
 }
-function onPairRemoteSelectChange() {
-  const sel = document.getElementById('sel-pair-remote');
-  const box = document.getElementById('remote-obj-box');
-  const delBtn = document.getElementById('btn-rem-del');
-  const ed = document.getElementById('pair-editor');
-  if (!sel || !box || !ed) return;
-  const val = sel.value;
-  const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{}');
-  const saved = (cat.saved_remotes || {})[val];
-  const remEntWrap = document.getElementById('wrap-remote-ent');
-  const remNameInp = document.getElementById('inp-remote-name');
-  box.style.display = 'block';
-  const dot = document.getElementById('rem-status-dot');
-  if (val === '__new__' || !saved) {
-    if (delBtn) delBtn.style.display = 'none';
+function onSmartAcRemoteChange() {
+  const ed = document.getElementById('smart-ac-editor');
+  const sel = document.getElementById('sel-smart-ac-remote');
+  if (!ed || !sel) return;
+  const cat = JSON.parse(ed.getAttribute('data-smart-ac-catalog') || '{}');
+  const saved = (cat.saved_remotes || {})[sel.value];
+  const dot = document.getElementById('smart-ac-rem-dot');
+  const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  if (!saved) {
     if (dot) { dot.className = 'rem-status-dot st-off'; dot.title = 'Пульт не выбран'; }
-    if (remEntWrap) remEntWrap.style.display = 'none';
-    if (remNameInp) { remNameInp.value = ''; remNameInp.dataset.manual = ''; }
-    document.getElementById('inp-orig-rem-alias').value = '';
-    document.getElementById('sel-remote-dev').value = '';
-    document.getElementById('inp-remote-alias').value = '';
-    document.getElementById('sel-remote-ent').value = '';
-    document.getElementById('sel-sensor-dev').value = '';
-    document.getElementById('sel-temp-ent').value = '';
-    document.getElementById('sel-hum-ent').value = '';
+    setTxt('sum-rem-name', '—');
+    setTxt('sum-rem-entity', '—');
+    setTxt('sum-rem-temp', '—');
+    setTxt('sum-rem-hum', '—');
+    setTxt('sum-rem-status', 'Пульт не выбран');
   } else {
-    if (delBtn) delBtn.style.display = 'inline-block';
-    if (dot) {
-      const dCls = saved._dot_cls || 'off';
-      dot.className = 'rem-status-dot st-' + dCls;
-      dot.title = saved._dot_title || '';
-    }
-    const remHa = (cat.remotes || []).find(r => r.ha_device_id === (saved.ha_device_id || ''));
-    const ents = (remHa && remHa.remote_entities) ? remHa.remote_entities : [];
-    const badEnt = Boolean(saved.remote_entity && !String(saved.remote_entity).startsWith('remote.'));
-    if (remEntWrap) remEntWrap.style.display = (ents.length > 1 || badEnt) ? 'flex' : 'none';
-    if (remNameInp) { remNameInp.value = saved.remote_name || ''; remNameInp.dataset.manual = '1'; }
-    document.getElementById('inp-orig-rem-alias').value = saved.remote_alias || '';
-    document.getElementById('sel-remote-dev').value = saved.ha_device_id || '';
-    document.getElementById('inp-remote-alias').value = saved.remote_alias || '';
-    document.getElementById('sel-remote-ent').value = saved.remote_entity || '';
-    document.getElementById('sel-sensor-dev').value = saved.sensor_ha_device_id || '';
-    document.getElementById('sel-temp-ent').value = saved.temperature_sensor || '';
-    document.getElementById('sel-hum-ent').value = saved.humidity_sensor || '';
+    if (dot) { dot.className = 'rem-status-dot st-' + (saved._dot_cls || 'off'); dot.title = saved._dot_title || ''; }
+    setTxt('sum-rem-name', (saved.remote_name || saved.remote_alias || '') + ' (' + (saved.remote_alias || '') + ')');
+    setTxt('sum-rem-entity', saved.remote_entity || '—');
+    setTxt('sum-rem-temp', saved.temperature_sensor || '—');
+    setTxt('sum-rem-hum', saved.humidity_sensor || '—');
+    setTxt('sum-rem-status', saved._dot_title || '—');
   }
-  applyRoomAndDeviceFilters();
 }
-function onPairAcSelectChange() {
-  const sel = document.getElementById('sel-pair-ac');
-  const box = document.getElementById('ac-obj-box');
-  const delBtn = document.getElementById('btn-ac-del');
-  const detBtn = document.getElementById('btn-ac-detail');
-  const ed = document.getElementById('pair-editor');
-  if (!sel || !box || !ed) return;
-  const val = sel.value;
-  const cat = JSON.parse(ed.getAttribute('data-ha-catalog') || '{}');
-  const saved = (cat.saved_acs || {})[val];
-  box.style.display = 'block';
-  const acDot = document.getElementById('ac-status-dot');
-  const pairInp = document.querySelector('input[name="orig_device_id"]');
-  const curPid = pairInp ? pairInp.value : '';
-  if (val === '__new__' || !saved) {
-    if (acDot) { acDot.className = 'rem-status-dot st-off'; acDot.title = 'Кондиционер не выбран'; }
-    if (delBtn) delBtn.style.display = 'none';
-    if (detBtn) {
-      detBtn.href = '#';
-      detBtn.onclick = function() { return false; };
-      detBtn.style.pointerEvents = 'none';
-      detBtn.style.opacity = '0.5';
-    }
-    document.getElementById('inp-orig-ac-alias').value = '';
-    document.getElementById('inp-ac-name').value = '';
-    document.getElementById('inp-ac-alias').value = '';
-    document.getElementById('inp-ac-vendor').value = '';
+function onSmartAcAcChange() {
+  const ed = document.getElementById('smart-ac-editor');
+  const sel = document.getElementById('sel-smart-ac-ac');
+  if (!ed || !sel) return;
+  const cat = JSON.parse(ed.getAttribute('data-smart-ac-catalog') || '{}');
+  const saved = (cat.saved_acs || {})[sel.value];
+  const dot = document.getElementById('smart-ac-ac-dot');
+  const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  if (!saved) {
+    if (dot) { dot.className = 'rem-status-dot st-off'; dot.title = 'Кондиционер не выбран'; }
+    setTxt('sum-ac-name', '—');
+    setTxt('sum-ac-vendor', '—');
+    setTxt('sum-ac-ir', '—');
   } else {
-    if (acDot) {
-      const aCls = saved._dot_cls || 'off';
-      acDot.className = 'rem-status-dot st-' + aCls;
-      acDot.title = saved._dot_title || '';
-    }
-    if (delBtn) delBtn.style.display = 'inline-block';
-    if (detBtn) {
-      const bp = (ed.getAttribute('data-base-path') || '').replace(/\/+$/, '');
-      detBtn.href = bp + '/settings?tab=settings&view=ir&ac_alias=' + encodeURIComponent(saved.ac_alias || '') + (curPid ? '&pair_id=' + encodeURIComponent(curPid) : '');
-      detBtn.onclick = null;
-      detBtn.style.pointerEvents = '';
-      detBtn.style.opacity = '';
-    }
-    document.getElementById('inp-orig-ac-alias').value = saved.ac_alias || '';
-    document.getElementById('inp-ac-name').value = saved.ac_name || '';
-    document.getElementById('inp-ac-alias').value = saved.ac_alias || '';
-    document.getElementById('inp-ac-vendor').value = saved.ir_vendor || '';
+    if (dot) { dot.className = 'rem-status-dot st-' + (saved._dot_cls || 'off'); dot.title = saved._dot_title || ''; }
+    setTxt('sum-ac-name', (saved.ac_name || saved.ac_alias || '') + ' (' + (saved.ac_alias || '') + ')');
+    setTxt('sum-ac-vendor', saved.ir_vendor || '—');
+    setTxt('sum-ac-ir', saved._ir_summary || saved._dot_title || '—');
   }
 }
 function onRemoteDeviceChanged() {
@@ -240,7 +190,7 @@ function onRemoteEntityChanged() {
   }
 }
 function applyRoomAndDeviceFilters() {
-  const roomSel = document.getElementById('sel-pair-room');
+  const roomSel = null;
   const roomOpt = roomSel && roomSel.selectedIndex >= 0 ? roomSel.options[roomSel.selectedIndex] : null;
   const areaId = roomOpt && roomOpt.value ? (roomOpt.getAttribute('data-ha-area-id') || '') : '';
   const areaName = roomOpt && roomOpt.value ? (roomOpt.getAttribute('data-ha-area-name') || '') : '';
@@ -843,4 +793,4 @@ function toggleSensorFailsafeBox() {
   const fsRadio = document.querySelector('input[name="failsafe_mode"][value="failsafe"]');
   if (box && fsRadio) box.style.display = fsRadio.checked ? 'block' : 'none';
 }
-// BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/assets/app.js | route onRoomViewChange to settings&section=rooms
+// BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/assets/app.js | replace pair nested editor handlers with dynamic read-only summary updaters
