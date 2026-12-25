@@ -1,11 +1,10 @@
 {
-  "build_id": "bld-20261225T1120Z-3f8b2c4e",
+  "build_id": "bld-20261225T1125Z-7a9c4e2b",
   "version": "2.0.39",
   "branch": "local",
-  "commit_message": "bld-20261225T1120Z-3f8b2c4e: fix test_smoke.py OAuth session headers and ASCII-safe deploy_build.ps1",
+  "commit_message": "bld-20261225T1125Z-7a9c4e2b: cache pip and Playwright Chromium in CI gate",
   "files": [
-    "tests/test_smoke.py",
-    "deploy_build.ps1",
+    ".github/workflows/deploy.yml",
     "build_manifest.json"
   ],
   "post_deploy": ""
