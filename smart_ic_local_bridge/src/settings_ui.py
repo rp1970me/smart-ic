@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -14,10 +14,8 @@ from ui_common import (
 )
 from ui_control import _render_control_tab
 from ui_history import _build_available_intervals, _render_history_tab
-from ui_profiles import _render_profiles_tab
-from ui_rooms import _render_rooms_tab, render_room_sensor_day_svg
+from ui_rooms import render_room_sensor_day_svg
 from ui_settings import _compute_ac_dot_status, _compute_remote_dot_status, _render_settings_tab_body
-from ui_weather import _render_weather_tab
 from utils import apply_ingress_prefix
 
 __all__ = [
@@ -36,9 +34,11 @@ def render_settings_page(
     store: StateStore,
     *,
     tab: str = "control",
+    section: str = "",
     selected_device_id: str = "",
     room_alias: str = "",
     sensor_id: str = "",
+    remote_alias: str = "",
     pair_id: str = "",
     view: str = "",
     interval: str = "",
@@ -56,9 +56,16 @@ def render_settings_page(
     base_path: str = "",
     last_cron_at: str = "",
 ) -> str:
-    active_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
+    raw_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
+    eff_section = section
+    if raw_tab in ("rooms", "weather", "profiles"):
+        active_tab = "settings"
+        if not eff_section:
+            eff_section = raw_tab
+    else:
+        active_tab = raw_tab
+
     devices = [device_row_to_ui_dict(d) for d in store.list_device_states()]
-    profiles = store.list_room_profiles()
     tz_name = store.get_active_tz_name()
     tz = store.get_active_tz()
 
@@ -69,9 +76,6 @@ def render_settings_page(
     nav_items = [
         ("control", "Управление", False),
         ("history", "История", False),
-        ("rooms", "Комнаты", True),
-        ("weather", "Погода", True),
-        ("profiles", "Профили", True),
         ("settings", "Настройки", True),
     ]
     nav_html = "".join(
@@ -81,7 +85,7 @@ def render_settings_page(
 
     tab_titles = {k: label for k, label, _ in nav_items}
     bc_items: list[tuple[str, str]] = [(tab_titles.get(active_tab, "Управление"), "")]
-    if active_tab in ("params", "profiles", "history") and sel_dev:
+    if active_tab == "history" and sel_dev:
         bc_items = [
             (tab_titles[active_tab], f"/settings?tab={active_tab}"),
             (_format_pair_short(sel_dev), ""),
@@ -94,23 +98,16 @@ def render_settings_page(
 
     if active_tab == "control":
         body_html = _render_control_tab(store, devices, sel_dev, tz)
-    elif active_tab == "profiles":
-        body_html = _render_profiles_tab(store, devices, profiles, sel_dev, tz)
     elif active_tab == "history":
         body_html = _render_history_tab(store, devices, sel_dev, interval, tz, extra_sensors=extra_sensors)
-    elif active_tab == "rooms":
-        body_html, custom_bc = _render_rooms_tab(store, ha_catalog, selected_room_alias=room_alias, selected_sensor_id=sensor_id, tz=tz, base_path=base_path)
-        if custom_bc:
-            bc_items = custom_bc
-    elif active_tab == "weather":
-        body_html = _render_weather_tab(store, ha_catalog, base_path=base_path)
     else:
         body_html, custom_bc = _render_settings_tab_body(
             store, devices, sel_dev, tz_name,
+            section=eff_section, room_alias=room_alias, sensor_id=sensor_id, remote_alias=remote_alias,
             pair_id=pair_id, view=view, ac_alias=ac_alias,
             selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
             open_remote_box=open_remote_box, open_ac_box=open_ac_box,
-            ha_catalog=ha_catalog, validation_result=validation_result, base_path=base_path,
+            ha_catalog=ha_catalog, validation_result=validation_result, base_path=base_path, tz=tz,
         )
         if custom_bc:
             bc_items = custom_bc
@@ -178,4 +175,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/settings_ui.py | unpack custom breadcrumbs from _render_rooms_tab
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/settings_ui.py | consolidate top nav to 3 tabs and route settings sections

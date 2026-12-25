@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
 import urllib.parse
@@ -146,7 +146,7 @@ def _render_room_sensor_rules_view(
       </div>
       {pairs_info}
       {pause_warn}
-      <form method="post" action="/settings?tab=rooms&room_alias={r_alias_q}">
+      <form method="post" action="/settings?tab=settings&section=rooms&room_alias={r_alias_q}">
         <input type="hidden" name="action" value="save_room_sensor_rules">
         <input type="hidden" name="room_alias" value="{r_alias_q}">
         <input type="hidden" name="sensor_id" value="{sid_q}">
@@ -213,7 +213,7 @@ def _render_room_sensor_rules_view(
 
         <div class="inline-row" style="gap:10px;">
           <button type="submit" class="btn primary">Сохранить правила</button>
-          <a class="btn" href="/settings?tab=rooms&room_alias={r_alias_q}">Отмена</a>
+          <a class="btn" href="/settings?tab=settings&section=rooms&room_alias={r_alias_q}">Отмена</a>
         </div>
       </form>
     </div>
@@ -274,7 +274,7 @@ def _render_env_sensor_rules_view(
         </div>
       </div>
       {pause_warn}
-      <form method="post" action="/settings?tab=rooms&room_alias={r_alias_q}">
+      <form method="post" action="/settings?tab=settings&section=rooms&room_alias={r_alias_q}">
         <input type="hidden" name="action" value="save_room_sensor_rules">
         <input type="hidden" name="room_alias" value="{r_alias_q}">
         <input type="hidden" name="sensor_id" value="{sid_q}">
@@ -303,7 +303,7 @@ def _render_env_sensor_rules_view(
 
         <div class="inline-row" style="gap:10px;">
           <button type="submit" class="btn primary">Сохранить правила</button>
-          <a class="btn" href="/settings?tab=rooms&room_alias={r_alias_q}">Отмена</a>
+          <a class="btn" href="/settings?tab=settings&section=rooms&room_alias={r_alias_q}">Отмена</a>
         </div>
       </form>
     </div>
@@ -385,8 +385,9 @@ def _render_rooms_tab(
             r_label = str((sel_room or {}).get("room_name") or cur_alias)
             s_label = str(sel_s_obj.get("ha_name") or sel_s_obj.get("entity_id") or "")
             bc = [
-                ("Комнаты", "/settings?tab=rooms"),
-                (r_label, f"/settings?tab=rooms&room_alias={urllib.parse.quote(cur_alias, safe='')}"),
+                ("Настройки", "/settings?tab=settings"),
+                ("Комнаты", "/settings?tab=settings&section=rooms"),
+                (r_label, f"/settings?tab=settings&section=rooms&room_alias={urllib.parse.quote(cur_alias, safe='')}"),
                 (f"Правила датчика: {s_label}", ""),
             ]
             if sel_stype == "temperature":
@@ -444,7 +445,7 @@ def _render_rooms_tab(
                 elif s_mode == "fallback":
                     mode_badge = f'<div class="muted" style="font-size:11px;">Режим: резерв (fallback){" — на паузе" if not en else ""}</div>'
             rules_btn_html = (
-                f'<a class="btn-icon" title="Правила датчика" aria-label="Правила датчика" href="/settings?tab=rooms&room_alias={cur_alias_q}&sensor_id={sid_q}">&#9881;</a>'
+                f'<a class="btn-icon" title="Правила датчика" aria-label="Правила датчика" href="/settings?tab=settings&section=rooms&room_alias={cur_alias_q}&sensor_id={sid_q}">&#9881;</a>'
                 if stype in ("temperature", "co2", "humidity")
                 else ""
             )
@@ -454,7 +455,7 @@ def _render_rooms_tab(
                 f'<td><div>{html.escape(ha_nm)}</div><div class="muted"><code>{html.escape(eid)}</code></div></td>'
                 f'<td>{cur_data_html}</td>'
                 f'<td>'
-                f'<form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" style="margin:0;">'
+                f'<form method="post" action="/settings?tab=settings&section=rooms&room_alias={cur_alias_q}" style="margin:0;">'
                 f'<input type="hidden" name="action" value="toggle_room_sensor">'
                 f'<input type="hidden" name="room_alias" value="{cur_alias_q}">'
                 f'<input type="hidden" name="sensor_id" value="{sid_q}">'
@@ -468,7 +469,7 @@ def _render_rooms_tab(
                 f'<td class="inline-row" style="gap:6px;flex-wrap:nowrap;">'
                 f'{rules_btn_html}'
                 f'<button type="button" class="btn-icon" title="График за текущие сутки" aria-label="График за текущие сутки" onclick="openRoomSensorChart(&#39;{sid_q}&#39;);">&#128200;</button>'
-                f'<form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" style="margin:0;" id="del-rs-{sid_q}">'
+                f'<form method="post" action="/settings?tab=settings&section=rooms&room_alias={cur_alias_q}" style="margin:0;" id="del-rs-{sid_q}">'
                 f'<input type="hidden" name="action" value="delete_room_sensor">'
                 f'<input type="hidden" name="room_alias" value="{cur_alias_q}">'
                 f'<input type="hidden" name="sensor_id" value="{sid_q}">'
@@ -534,7 +535,7 @@ def _render_rooms_tab(
           {table_html}
           <div class="section-box" style="margin-top:12px;">
             <div class="section-title">Добавить независимый датчик</div>
-            <form method="post" action="/settings?tab=rooms&room_alias={cur_alias_q}" class="inline-row" style="gap:8px;flex-wrap:wrap;" onsubmit="return onAddRoomSensorSubmit(this);">
+            <form method="post" action="/settings?tab=settings&section=rooms&room_alias={cur_alias_q}" class="inline-row" style="gap:8px;flex-wrap:wrap;" onsubmit="return onAddRoomSensorSubmit(this);">
               <input type="hidden" name="action" value="add_room_sensor">
               <input type="hidden" name="room_alias" value="{cur_alias_q}">
               <input type="hidden" name="ha_name" id="inp-rs-ha-name" value="">
@@ -553,7 +554,7 @@ def _render_rooms_tab(
         <div class="inline-row" style="gap:8px;">
           <span class="inline-lbl">Комната:</span>
           <select id="sel-room-view" onchange="onRoomViewChange(this, '{bp}');" style="width:auto;min-width:200px;">{room_sel_opts}</select>
-          <a class="btn primary" href="/settings?tab=rooms&room_alias=__new__">+ Добавить комнату</a>
+          <a class="btn primary" href="/settings?tab=settings&section=rooms&room_alias=__new__">+ Добавить комнату</a>
         </div>
         <div class="inline-row" style="gap:8px;">
           <input type="date" id="rooms-report-date" value="{html.escape(today_str, quote=True)}" aria-label="Дата выгрузки" style="width:auto;">
@@ -564,7 +565,7 @@ def _render_rooms_tab(
 
     <div class="card">
       <h3>{"Новая комната" if is_new else f"Описание комнаты: {html.escape(cur_name or cur_alias)}"}</h3>
-      <form method="post" action="/settings?tab=rooms" id="room-form" onsubmit="return onRoomFormSubmit();">
+      <form method="post" action="/settings?tab=settings&section=rooms" id="room-form" onsubmit="return onRoomFormSubmit();">
         <input type="hidden" name="action" value="save_room">
         <input type="hidden" name="orig_room_alias" value="{html.escape(cur_alias, quote=True)}">
         <input type="hidden" name="ha_area_name" id="inp-room-ha-area-name" value="{html.escape(cur_ha_aname, quote=True)}">
@@ -590,11 +591,11 @@ def _render_rooms_tab(
           {del_room_btn}
         </div>
       </form>
-      <form method="post" action="/settings?tab=rooms" id="room-delete-form" style="display:none;">
+      <form method="post" action="/settings?tab=settings&section=rooms" id="room-delete-form" style="display:none;">
         <input type="hidden" name="action" value="delete_room">
         <input type="hidden" name="room_alias" value="{html.escape(cur_alias, quote=True)}">
       </form>
     </div>
     {sensors_card_html}
-    """, None
-# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/ui_rooms.py | add co2/humidity sensor rules UI and gear link
+    """, [("Настройки", "/settings?tab=settings"), ("Комнаты", "")]
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_rooms.py | route rooms UI and breadcrumbs under settings&section=rooms

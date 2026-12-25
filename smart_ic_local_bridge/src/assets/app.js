@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/assets/app.js
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -749,7 +749,7 @@ function onWeatherSourceChange(sel) {
 function onRoomViewChange(sel, basePath) {
   if (sel && sel.value) {
     const bp = (basePath || '').replace(/[/]+$/, '');
-    window.location.href = bp + '/settings?tab=rooms&room_alias=' + encodeURIComponent(sel.value);
+    window.location.href = bp + '/settings?tab=settings&section=rooms&room_alias=' + encodeURIComponent(sel.value);
   }
 }
 function onRoomsReportClick(link, basePath) {
@@ -843,4 +843,4 @@ function toggleSensorFailsafeBox() {
   const fsRadio = document.querySelector('input[name="failsafe_mode"][value="failsafe"]');
   if (box && fsRadio) box.style.display = fsRadio.checked ? 'block' : 'none';
 }
-// BUILD_END: bld-20261225T1222Z-9c4e1a7f | smart_ic_local_bridge/src/assets/app.js | add toggleSensorFailsafeBox for room sensor rules
+// BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/assets/app.js | route onRoomViewChange to settings&section=rooms

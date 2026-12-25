@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_profiles.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_profiles.py
 import html
 import json
 from typing import Any
@@ -27,7 +27,7 @@ def _render_profiles_tab(
         <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Восстановить все профили из файла</button>
       </div>
       <div id="restore-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
-        <form method="post" action="/settings?tab=profiles" class="inline-row" onsubmit="return submitProfileRestore(this);">
+        <form method="post" action="/settings?tab=settings&section=profiles" class="inline-row" onsubmit="return submitProfileRestore(this);">
           <input type="hidden" name="action" value="restore_profiles">
           <input type="hidden" name="profiles_backup_text" value="">
           <input type="file" accept=".json,.txt" id="profile-restore-input" style="width:auto;max-width:280px;">
@@ -71,7 +71,7 @@ def _render_profiles_tab(
             "</div>"
         )
 
-    selector_html = _render_device_selector("profiles", devices, dev_id, extra_html=diff_badge)
+    selector_html = _render_device_selector("settings", devices, dev_id, extra_html=diff_badge, section="profiles")
 
     season = str(sel_dev.get("season_mode") or "winter").strip().lower()
     target_t = safe_float(sel_dev.get("target_temp_c"), 24.0)
@@ -101,7 +101,7 @@ def _render_profiles_tab(
     params_card = f"""
     <div class="card">
       <h3>Параметры регулирования</h3>
-      <form method="post" action="/settings?tab=profiles&device_id={dev_q}" id="params-form">
+      <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" id="params-form">
         <input type="hidden" name="action" value="control_params">
         <input type="hidden" name="device_id" value="{dev_q}">
         <input type="hidden" name="sub_action" id="params-sub-action" value="save">
@@ -198,7 +198,7 @@ def _render_profiles_tab(
         else f"""
         <div class="card">
           <h3>Профили</h3>
-          <form method="post" action="/settings?tab=profiles&device_id={dev_q}" id="prof-manage-form">
+          <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" id="prof-manage-form">
             <input type="hidden" name="device_id" value="{dev_q}">
             <input type="hidden" name="action" id="prof-manage-action" value="control_apply_profile">
             <label>Профиль:
@@ -235,4 +235,4 @@ def _render_profiles_tab(
     )
 
     return selector_html + params_card + profiles_card + backup_restore_footer
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_profiles.py | profiles and regulation parameters tab renderer
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_profiles.py | route profiles tab under settings&section=profiles

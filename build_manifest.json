@@ -1,16 +1,22 @@
 {
-  "build_id": "bld-20261225T1232Z-7d4a2e8c",
-  "version": "2.0.42",
+  "build_id": "bld-20261225T1310Z-8f2d4a9c",
+  "version": "2.0.43",
   "branch": "local",
-  "commit_message": "bld-20261225T1232Z-7d4a2e8c: add CO2 and humidity sensor rules (record_telemetry, log_unsafe, safe interval) v2.0.42",
+  "commit_message": "bld-20261225T1310Z-8f2d4a9c: refactor settings hub into 7 sections with standalone remotes/acs/smart_acs/profiles",
   "files": [
-    "smart_ic_local_bridge/src/storage_rooms.py",
-    "smart_ic_local_bridge/src/automation.py",
+    "smart_ic_local_bridge/src/ui_common.py",
     "smart_ic_local_bridge/src/ui_rooms.py",
+    "smart_ic_local_bridge/src/ui_weather.py",
+    "smart_ic_local_bridge/src/ui_profiles.py",
+    "smart_ic_local_bridge/src/ui_settings.py",
     "smart_ic_local_bridge/src/settings_ui.py",
     "smart_ic_local_bridge/src/web_ui.py",
+    "smart_ic_local_bridge/src/assets/app.css",
+    "smart_ic_local_bridge/src/assets/app.js",
     "smart_ic_local_bridge/config.yaml",
+    "tests/test_smoke.py",
     "tests/test_rooms_step1.py",
+    "tests/ui_e2e.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_weather.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_weather.py
 import html
 from typing import Any
 
@@ -132,7 +132,7 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
       <p class="muted" style="margin-top:0;">Глобальная настройка для всех контуров: отменяет принудительное включение по таймеру <code>max_off</code>, когда на улице достаточно тепло зимой или прохладно летом.</p>
       {weather_details_html}
       {block_note}
-      <form method="post" action="/settings?tab=weather" style="margin-top:12px;">
+      <form method="post" action="/settings?tab=settings&section=weather" style="margin-top:12px;">
         <input type="hidden" name="action" value="save_weather">
         <div style="margin-bottom:12px;">
           <label class="chk">
@@ -210,4 +210,4 @@ def _render_weather_tab(store: StateStore, ha_catalog: dict[str, Any] | None, *,
       </form>
     </div>
     """
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_weather.py | weather tab renderer
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_weather.py | weather tab renderer

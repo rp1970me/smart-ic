@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1115Z-9a2d4e1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -204,8 +204,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_dismiss["statusCode"], 302)
         r_clean = self._req("GET", "/settings", query_params={"tab": "settings"})
         self.assertNotIn('<div class="modal-backdrop">', r_clean["body"])
-        self.assertIn("+ Добавить пару", r_clean["body"])
-        self.assertIn('class="btn primary">Сохранить', r_clean["body"])
+        self.assertIn("Умные кондиционеры", r_clean["body"])
+        self.assertIn("Выгрузить все настройки", r_clean["body"])
 
         r_new = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "__new__"})
         self.assertIn("Пульт и датчики", r_new["body"])
@@ -412,7 +412,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_edit["statusCode"], 200)
         self.assertIn("readonly", r_edit["body"])
         self.assertIn('class="breadcrumbs"', r_edit["body"])
-        self.assertIn("<h3>Пара: Пульт Гостевая — Гостевая</h3>", r_edit["body"])
+        self.assertIn("<h3>Умный кондиционер: Пульт Гостевая — Гостевая</h3>", r_edit["body"])
         self.assertNotIn("К списку пар", r_edit["body"])
 
         r_ir_bc = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "lg_guest", "pair_id": "lg_guest"})
@@ -525,7 +525,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Режим:", r_ctrl["body"])
         self.assertIn("Цель, °C:", r_ctrl["body"])
         self.assertIn("histZoomOverlay", r_ctrl["body"])
-        self.assertIn('data-pwa-hide="1" href="/settings?tab=profiles', r_ctrl["body"])
+        self.assertIn('data-pwa-hide="1" href="/settings?tab=settings', r_ctrl["body"])
 
         self.assertIn("Сохранить</button>", r_ctrl["body"])
         self.assertNotIn("Применить</button>", r_ctrl["body"])
@@ -700,9 +700,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         # Tab order: Управление -> История -> Профили -> Настройки
         i_ctrl = b_ctrl.index(">Управление</a>")
         i_hist = b_ctrl.index(">История</a>")
-        i_prof = b_ctrl.index(">Профили</a>")
         i_sett = b_ctrl.index(">Настройки</a>")
-        self.assertTrue(i_ctrl < i_hist < i_prof < i_sett)
+        self.assertTrue(i_ctrl < i_hist < i_sett)
+        self.assertNotIn(">Профили</a>", b_ctrl)
 
         # 2. Profiles tab: edit description icon & POST action
         self.store.upsert_room_profile("prof1", "Ночь", {"target_temp_c": 20.0, "description": "Старое"})
@@ -1202,6 +1202,8 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         for tab in ("control", "history", "rooms", "weather", "profiles", "settings"):
             pages[tab] = self._req("GET", "/settings", query_params={"tab": tab, "device_id": "dev_c"}
             )["body"]
+        pages["smart_acs"] = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs"}
+        )["body"]
         pages["pair"] = self._req("GET", "/settings", query_params={"tab": "settings", "pair_id": "dev_c"}
         )["body"]
         pages["ir"] = self._req("GET", "/settings", query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_c", "pair_id": "dev_c"}
@@ -1401,7 +1403,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         })
 
         # 1) Pair list renders cards without aliases, edit/delete buttons, and pair form has no delete_pair button
-        r_list = self._req("GET", "/settings", query_params={"tab": "settings"})
+        r_list = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs"})
         self.assertEqual(r_list["statusCode"], 200)
         self.assertIn('class="pair-item"', r_list["body"])
         self.assertIn("Пульт Кабинет — Кондиционер Кабинет", r_list["body"])
@@ -1447,4 +1449,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1115Z-9a2d4e1f | tests/test_smoke.py | use session cookie auth helpers and remove obsolete is_pin_enabled import
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | tests/test_smoke.py | update UI contract tests for v2.43 settings hub refactor

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -13,6 +13,9 @@ from ui_common import (
     _render_validation_box,
     load_builtin_ir_presets_grouped,
 )
+from ui_profiles import _render_profiles_tab
+from ui_rooms import _render_rooms_tab
+from ui_weather import _render_weather_tab
 
 
 def _render_ir_config_view(
@@ -479,7 +482,7 @@ def _render_pair_form(
         "sensor_states": sensor_states_map,
         "ha_loaded": ha_loaded,
     }, ensure_ascii=False))
-    title = "Новая пара" if is_new else f"Пара: {_format_pair_short(editing_dev or {})}"
+    title = "Новый умный кондиционер" if is_new else f"Умный кондиционер: {_format_pair_short(editing_dev or {})}"
     val_html = _render_validation_box(validation_result) if validation_result else ""
 
     ac_q = html.escape(cur_ac_alias_val, quote=True)
@@ -594,12 +597,466 @@ def _render_pair_form(
     """
 
 
+def _render_settings_hub(store: StateStore) -> str:
+    menu_items = [
+        (
+            "rooms",
+            "Комнаты",
+            "Создание и редактирование комнат, привязка к областям Home Assistant и независимые датчики (температура, CO₂, влажность).",
+        ),
+        (
+            "remotes",
+            "Пульты управления",
+            "ИК-пульты в Home Assistant и их основные датчики температуры и влажности.",
+        ),
+        (
+            "acs",
+            "Кондиционеры и команды управления",
+            "Физические кондиционеры, встроенные пресеты и ИК-коды (обогрев, охлаждение, выключение).",
+        ),
+        (
+            "smart_acs",
+            "Умные кондиционеры",
+            "Связка комнаты, пульта и кондиционера для автоматического климат-контроля (бывшие «Пары»).",
+        ),
+        (
+            "profiles",
+            "Профили регулирования",
+            "Параметры автоматики, временные окна, пресеты регулирования и их резервные копии.",
+        ),
+        (
+            "weather",
+            "Погода",
+            "Источник уличной температуры, пороги блокировки принудительного запуска и защита компрессора.",
+        ),
+        (
+            "system",
+            "Система и сезон",
+            "Часовой пояс и календарные границы зимы и лета.",
+        ),
+    ]
+    links_html = "".join(
+        f'<a class="settings-menu-item" href="/settings?tab=settings&section={html.escape(sec, quote=True)}">'
+        f'<div><div class="settings-menu-title">{html.escape(title)}</div>'
+        f'<div class="settings-menu-desc">{html.escape(desc)}</div></div>'
+        f'<span class="settings-menu-arrow">&rarr;</span>'
+        f'</a>'
+        for sec, title, desc in menu_items
+    )
+    return f"""
+    <div class="card">
+      <div class="card-head">
+        <h3>Настройки</h3>
+      </div>
+      <div class="settings-menu">
+        {links_html}
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Резервное копирование и отчёт</h3>
+      <div class="inline-row" style="justify-content:space-between;gap:12px;">
+        <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">Выгрузить все настройки</a>
+        <a class="btn muted-btn" href="/api/v1/report?download=1&hours=24">Скачать отчёт телеметрии (24 ч, .md)</a>
+        <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
+      </div>
+      <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
+        <form method="post" action="/settings?tab=settings" class="inline-row" onsubmit="return submitAllSettingsRestore(this);">
+          <input type="hidden" name="action" value="restore_all_settings">
+          <input type="hidden" name="settings_backup_text" value="">
+          <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
+          <button type="submit" class="btn danger">Загрузить с перезаписью</button>
+        </form>
+        <p class="muted" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие умные кондиционеры, пульты, кондиционеры, ИК-коды, профили и правила, а также удалит телеметрию отсутствующих в файле контуров.</p>
+      </div>
+    </div>
+    """
+
+
+def _render_remotes_section(
+    cat: dict[str, Any],
+    saved_remotes: list[dict[str, Any]],
+    *,
+    remote_alias: str = "",
+    validation_result: dict[str, Any] | None = None,
+    base_path: str = "",
+) -> tuple[str, list[tuple[str, str]]]:
+    remotes = cat.get("ir_remotes") or []
+    sensors = cat.get("climate_sensors") or []
+    remote_states_map = cat.get("remote_states") or {}
+    sensor_states_map = cat.get("sensor_states") or {}
+    ha_loaded = bool(remote_states_map or sensor_states_map or remotes or sensors)
+
+    if not remote_alias:
+        rows: list[str] = []
+        for r in saved_remotes:
+            ra = str(r.get("remote_alias") or "")
+            ra_q = html.escape(ra, quote=True)
+            r_name = str(r.get("remote_name") or ra)
+            reid = str(r.get("remote_entity") or "")
+            teid = str(r.get("temperature_sensor") or "")
+            d_cls, d_lbl = _compute_remote_dot_status(
+                reid, teid, remote_states_map, sensor_states_map, ha_loaded, is_new=False
+            )
+            sub = " · ".join(x for x in (ra, reid, teid) if x)
+            rows.append(
+                f'<div class="pair-item">'
+                f'<div class="inline-row" style="gap:8px;">'
+                f'<span class="rem-status-dot st-{html.escape(d_cls)}" title="{html.escape(d_lbl)}"></span>'
+                f'<div><div class="pair-title">{html.escape(r_name)}</div>'
+                f'<div class="muted"><code>{html.escape(sub)}</code></div></div>'
+                f'</div>'
+                f'<div class="pair-acts">'
+                f'<a class="btn sm" href="/settings?tab=settings&section=remotes&remote_alias={ra_q}">Редактировать</a>'
+                f'</div>'
+                f'</div>'
+            )
+        list_html = "".join(rows) if rows else '<p class="muted">Сохранённых пультов пока нет.</p>'
+        body = f"""
+        <div class="card">
+          <div class="card-head">
+            <h3>Пульты управления</h3>
+            <a class="btn primary" href="/settings?tab=settings&section=remotes&remote_alias=__new__">+ Добавить пульт</a>
+          </div>
+          {list_html}
+        </div>
+        """
+        return body, [("Настройки", "/settings?tab=settings"), ("Пульты управления", "")]
+
+    is_new = remote_alias == "__new__"
+    rem_obj = None if is_new else next((r for r in saved_remotes if str(r.get("remote_alias") or "") == remote_alias), None)
+    if not is_new and rem_obj is None:
+        return (
+            '<div class="card"><p class="muted">Пульт не найден.</p></div>',
+            [("Настройки", "/settings?tab=settings"), ("Пульты управления", "/settings?tab=settings&section=remotes"), ("Не найден", "")],
+        )
+
+    cur_rem_dev = str(rem_obj.get("ha_device_id") or "") if rem_obj else ""
+    cur_rem_name = str(rem_obj.get("remote_name") or "") if rem_obj else ""
+    cur_rem_alias_val = str(rem_obj.get("remote_alias") or "") if rem_obj else ""
+    cur_rem_eid = str(rem_obj.get("remote_entity") or "") if rem_obj else ""
+    cur_sens_dev = str(rem_obj.get("sensor_ha_device_id") or "") if rem_obj else ""
+    cur_temp_eid = str(rem_obj.get("temperature_sensor") or "") if rem_obj else ""
+    cur_hum_eid = str(rem_obj.get("humidity_sensor") or "") if rem_obj else ""
+
+    rem_opts_parts = ['<option value="">— не выбран —</option>']
+    cur_rem_multi = False
+    for r in remotes:
+        r_did = str(r.get("ha_device_id") or "")
+        r_area = str(r.get("area_name") or "")
+        r_area_id = str(r.get("area_id") or "")
+        r_label = f"{r['name']} [{r_area}]" if r_area else str(r["name"])
+        sel = "selected" if r_did == cur_rem_dev else ""
+        if sel and len(r.get("remote_entities") or []) > 1:
+            cur_rem_multi = True
+        rem_opts_parts.append(
+            f'<option value="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" data-area-id="{html.escape(r_area_id, quote=True)}" {sel}>{html.escape(r_label)}</option>'
+        )
+
+    sens_opts_parts = ['<option value="">Авто / пульт</option>']
+    for s in sensors:
+        s_did = str(s.get("ha_device_id") or "")
+        s_area = str(s.get("area_name") or "")
+        s_area_id = str(s.get("area_id") or "")
+        s_label = f"{s['name']} [{s_area}]" if s_area else str(s["name"])
+        sel = "selected" if (not is_new and s_did == cur_sens_dev) else ""
+        sens_opts_parts.append(
+            f'<option value="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {sel}>{html.escape(s_label)}</option>'
+        )
+
+    rem_ent_parts = ['<option value="">Авто / пульт</option>']
+    seen_rem: set[str] = set()
+    for r in remotes:
+        r_did = str(r.get("ha_device_id") or "")
+        r_area = str(r.get("area_name") or "")
+        for e in r.get("remote_entities") or []:
+            seen_rem.add(e)
+            rem_ent_parts.append(
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(r_did, quote=True)}" data-area="{html.escape(r_area, quote=True)}" {"selected" if e == cur_rem_eid else ""}>{html.escape(e)}</option>'
+            )
+    cur_rem_unsupported = bool(cur_rem_eid and not cur_rem_eid.startswith("remote."))
+    if cur_rem_eid and cur_rem_eid not in seen_rem:
+        rem_lbl = f"{cur_rem_eid} (не поддерживается — выберите remote.*)" if cur_rem_unsupported else cur_rem_eid
+        rem_ent_parts.append(f'<option value="{html.escape(cur_rem_eid, quote=True)}" selected>{html.escape(rem_lbl)}</option>')
+
+    temp_ent_parts = ['<option value="">Авто / пульт</option>']
+    hum_ent_parts = ['<option value="">Авто / пульт</option>']
+    seen_temp: set[str] = set()
+    seen_hum: set[str] = set()
+    for s in sensors:
+        s_did = str(s.get("ha_device_id") or "")
+        s_area = str(s.get("area_name") or "")
+        s_area_id = str(s.get("area_id") or "")
+        for e in s.get("temperature_entities") or []:
+            seen_temp.add(e)
+            temp_ent_parts.append(
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {"selected" if (not is_new and e == cur_temp_eid) else ""}>{html.escape(e)}</option>'
+            )
+        for e in s.get("humidity_entities") or []:
+            seen_hum.add(e)
+            hum_ent_parts.append(
+                f'<option value="{html.escape(e, quote=True)}" data-dev="{html.escape(s_did, quote=True)}" data-area="{html.escape(s_area, quote=True)}" data-area-id="{html.escape(s_area_id, quote=True)}" {"selected" if (not is_new and e == cur_hum_eid) else ""}>{html.escape(e)}</option>'
+            )
+    if not is_new and cur_temp_eid and cur_temp_eid not in seen_temp:
+        temp_ent_parts.append(f'<option value="{html.escape(cur_temp_eid, quote=True)}" selected>{html.escape(cur_temp_eid)}</option>')
+    if not is_new and cur_hum_eid and cur_hum_eid not in seen_hum:
+        hum_ent_parts.append(f'<option value="{html.escape(cur_hum_eid, quote=True)}" selected>{html.escape(cur_hum_eid)}</option>')
+
+    d_cls, d_lbl = _compute_remote_dot_status(
+        cur_rem_eid, cur_temp_eid, remote_states_map, sensor_states_map, ha_loaded, is_new=is_new
+    )
+    cat_json = html.escape(json.dumps({
+        "remotes": remotes,
+        "sensors": sensors,
+        "remote_states": remote_states_map,
+        "sensor_states": sensor_states_map,
+        "ha_loaded": ha_loaded,
+    }, ensure_ascii=False))
+    val_html = _render_validation_box(validation_result) if validation_result else ""
+    del_btn = (
+        '<button type="button" class="btn sm danger" id="btn-rem-del" data-confirm-msg="Удалить этот пульт?" data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_remote" data-confirm-label="Удалить">Удалить</button>'
+        if not is_new
+        else ""
+    )
+    title = "Новый пульт" if is_new else f"Пульт: {cur_rem_name or cur_rem_alias_val}"
+    body = f"""
+    <div class="card" id="pair-editor" data-ha-catalog="{cat_json}" data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}">
+      <div class="card-head">
+        <div class="inline-row" style="gap:8px;">
+          <span id="rem-status-dot" class="rem-status-dot st-{html.escape(d_cls)}" title="{html.escape(d_lbl)}"></span>
+          <h3 style="margin:0;">{html.escape(title)}</h3>
+        </div>
+      </div>
+      {val_html}
+      <form method="post" action="/settings?tab=settings&section=remotes" id="pair-form">
+        <input type="hidden" name="action" id="pair-action" value="save_remote">
+        <input type="hidden" name="section" value="remotes">
+        <input type="hidden" name="orig_remote_alias" id="inp-orig-rem-alias" value="{html.escape(cur_rem_alias_val, quote=True)}">
+        <div class="section-box" id="remote-obj-box" style="display:block;margin-bottom:12px;">
+          <div class="section-title">Пульт и датчики</div>
+          <div class="grid2">
+            <label>ИК-пульт HA:
+              <select name="remote_ha_device_id" id="sel-remote-dev" onchange="onRemoteDeviceChanged();">{"".join(rem_opts_parts)}</select>
+            </label>
+            <label>Название пульта:
+              <input type="text" name="remote_ha_device_name" id="inp-remote-name" value="{html.escape(cur_rem_name)}" placeholder="Например: ИК-пульт Спальня" oninput="this.dataset.manual='1';">
+            </label>
+            <label>Алиас пульта:
+              <input type="text" name="remote_alias" id="inp-remote-alias" value="{html.escape(cur_rem_alias_val)}" placeholder="smartir_bedroom" readonly style="background:#eaeef2;color:#57606a;">
+            </label>
+            <label id="wrap-remote-ent" style="{'display:flex;' if (cur_rem_multi or cur_rem_unsupported) else 'display:none;'}">Сущность пульта:
+              <select name="remote_entity" id="sel-remote-ent" onchange="onRemoteEntityChanged();">{"".join(rem_ent_parts)}</select>
+            </label>
+            <label>Датчик климата:
+              <select name="sensor_ha_device_id" id="sel-sensor-dev" onchange="applyRoomAndDeviceFilters();">{"".join(sens_opts_parts)}</select>
+            </label>
+            <label>Датчик температуры:
+              <select name="temperature_sensor" id="sel-temp-ent">{"".join(temp_ent_parts)}</select>
+            </label>
+            <label>Датчик влажности:
+              <select name="humidity_sensor" id="sel-hum-ent">{"".join(hum_ent_parts)}</select>
+            </label>
+          </div>
+          <div class="obj-actions">
+            <button type="submit" class="btn sm primary" onclick="document.getElementById('pair-action').value='save_remote';">Сохранить</button>
+            <button type="submit" class="btn sm" onclick="document.getElementById('pair-action').value='validate_remote';">Проверить</button>
+            {del_btn}
+          </div>
+        </div>
+      </form>
+    </div>
+    """
+    return body, [
+        ("Настройки", "/settings?tab=settings"),
+        ("Пульты управления", "/settings?tab=settings&section=remotes"),
+        (title, ""),
+    ]
+
+
+def _render_acs_section(
+    saved_acs: list[dict[str, Any]],
+    *,
+    ac_alias: str = "",
+) -> tuple[str, list[tuple[str, str]]]:
+    if not ac_alias:
+        rows: list[str] = []
+        for a in saved_acs:
+            aa = str(a.get("ac_alias") or "")
+            aa_q = html.escape(aa, quote=True)
+            a_name = str(a.get("ac_name") or aa)
+            vendor = str(a.get("ir_vendor") or "").strip()
+            a_cls, a_lbl = _compute_ac_dot_status(a, is_new=False)
+            sub = f"{aa} · {vendor}" if vendor else aa
+            rows.append(
+                f'<div class="pair-item">'
+                f'<div class="inline-row" style="gap:8px;">'
+                f'<span class="rem-status-dot st-{html.escape(a_cls)}" title="{html.escape(a_lbl)}"></span>'
+                f'<div><div class="pair-title">{html.escape(a_name)}</div>'
+                f'<div class="muted"><code>{html.escape(sub)}</code></div></div>'
+                f'</div>'
+                f'<div class="pair-acts">'
+                f'<a class="btn sm" href="/settings?tab=settings&section=acs&view=ir&ac_alias={aa_q}">ИК-коды</a>'
+                f'<a class="btn sm" href="/settings?tab=settings&section=acs&ac_alias={aa_q}">Редактировать</a>'
+                f'</div>'
+                f'</div>'
+            )
+        list_html = "".join(rows) if rows else '<p class="muted">Сохранённых кондиционеров пока нет.</p>'
+        body = f"""
+        <div class="card">
+          <div class="card-head">
+            <h3>Кондиционеры и команды управления</h3>
+            <a class="btn primary" href="/settings?tab=settings&section=acs&ac_alias=__new__">+ Добавить кондиционер</a>
+          </div>
+          {list_html}
+        </div>
+        """
+        return body, [("Настройки", "/settings?tab=settings"), ("Кондиционеры и команды управления", "")]
+
+    is_new = ac_alias == "__new__"
+    ac_obj = None if is_new else next((a for a in saved_acs if str(a.get("ac_alias") or "") == ac_alias), None)
+    if not is_new and ac_obj is None:
+        return (
+            '<div class="card"><p class="muted">Кондиционер не найден.</p></div>',
+            [("Настройки", "/settings?tab=settings"), ("Кондиционеры и команды управления", "/settings?tab=settings&section=acs"), ("Не найден", "")],
+        )
+    cur_ac_name = str(ac_obj.get("ac_name") or "") if ac_obj else ""
+    cur_ac_alias_val = str(ac_obj.get("ac_alias") or "") if ac_obj else ""
+    cur_ac_vendor = str(ac_obj.get("ir_vendor") or "") if ac_obj else ""
+    a_cls, a_lbl = _compute_ac_dot_status(ac_obj, is_new=is_new)
+    ac_q = html.escape(cur_ac_alias_val, quote=True)
+    det_btn = (
+        f'<a class="btn sm" id="btn-ac-detail" href="/settings?tab=settings&section=acs&view=ir&ac_alias={ac_q}">Детально (ИК-коды)</a>'
+        if not is_new
+        else '<a class="btn sm disabled" id="btn-ac-detail" href="#" onclick="return false;" title="Сначала сохраните кондиционер" style="pointer-events:none;opacity:.5;">Детально (ИК-коды)</a>'
+    )
+    del_btn = (
+        '<button type="button" class="btn sm danger" id="btn-ac-del" data-confirm-msg="Удалить этот кондиционер и все его сохранённые ИК-коды?" data-confirm-form="pair-form" data-confirm-action-id="pair-action" data-confirm-action-val="delete_ac" data-confirm-label="Удалить">Удалить</button>'
+        if not is_new
+        else ""
+    )
+    title = "Новый кондиционер" if is_new else f"Кондиционер: {cur_ac_name or cur_ac_alias_val}"
+    body = f"""
+    <div class="card">
+      <div class="card-head">
+        <div class="inline-row" style="gap:8px;">
+          <span id="ac-status-dot" class="rem-status-dot st-{html.escape(a_cls)}" title="{html.escape(a_lbl)}"></span>
+          <h3 style="margin:0;">{html.escape(title)}</h3>
+        </div>
+      </div>
+      <form method="post" action="/settings?tab=settings&section=acs" id="pair-form">
+        <input type="hidden" name="action" id="pair-action" value="save_ac">
+        <input type="hidden" name="section" value="acs">
+        <input type="hidden" name="orig_ac_alias" id="inp-orig-ac-alias" value="{ac_q}">
+        <div class="section-box" id="ac-obj-box" style="display:block;margin-bottom:12px;">
+          <div class="section-title">Кондиционер</div>
+          <div class="grid3">
+            <label>Название: <input type="text" name="device_name" id="inp-ac-name" value="{html.escape(cur_ac_name)}" placeholder="Спальня"></label>
+            <label>Алиас: <input type="text" name="ir_device_name" id="inp-ac-alias" value="{ac_q}" placeholder="lg_bedroom"></label>
+            <label>Вендор: <input type="text" name="ir_vendor" id="inp-ac-vendor" value="{html.escape(cur_ac_vendor)}" placeholder="LG"></label>
+          </div>
+          <div class="obj-actions">
+            <button type="submit" class="btn sm primary" onclick="document.getElementById('pair-action').value='save_ac';">Сохранить</button>
+            {det_btn}
+            {del_btn}
+          </div>
+        </div>
+      </form>
+    </div>
+    """
+    return body, [
+        ("Настройки", "/settings?tab=settings"),
+        ("Кондиционеры и команды управления", "/settings?tab=settings&section=acs"),
+        (title, ""),
+    ]
+
+
+def _render_smart_acs_section(devices: list[dict[str, Any]]) -> tuple[str, list[tuple[str, str]]]:
+    pair_rows: list[str] = []
+    for d in devices:
+        did_val = str(d.get("device_id") or "")
+        did_q = html.escape(did_val, quote=True)
+        did_js = html.escape(json.dumps(did_val, ensure_ascii=False), quote=True)
+        pair_title = html.escape(_format_pair_short(d))
+        pair_rows.append(
+            f'<div class="pair-item">'
+            f'<div class="pair-title">{pair_title}</div>'
+            f'<div class="pair-acts">'
+            f'<a class="btn sm pair-row-link" href="/settings?tab=settings&section=smart_acs&pair_id={did_q}">Редактировать</a>'
+            f'<button type="button" class="btn sm danger" onclick="confirmDeletePair({did_js});">Удалить</button>'
+            f'</div>'
+            f'</div>'
+        )
+    pairs_list_html = (
+        "".join(pair_rows)
+        + '<form id="pair-list-delete-form" method="post" action="/settings?tab=settings&section=smart_acs" style="display:none;">'
+        + '<input type="hidden" name="action" value="delete_pair">'
+        + '<input type="hidden" name="device_id" id="pair-list-delete-id" value="">'
+        + '</form>'
+    ) if pair_rows else '<p class="muted">Настроенных умных кондиционеров пока нет.</p>'
+    body = f"""
+    <div class="card">
+      <div class="card-head">
+        <h3>Умные кондиционеры</h3>
+        <a class="btn primary" href="/settings?tab=settings&section=smart_acs&pair_id=__new__">+ Добавить умный кондиционер</a>
+      </div>
+      {pairs_list_html}
+    </div>
+    """
+    return body, [("Настройки", "/settings?tab=settings"), ("Умные кондиционеры", "")]
+
+
+def _render_system_section(store: StateStore, tz_name: str) -> tuple[str, list[tuple[str, str]]]:
+    s_cfg = store.get_season_config()
+    tz_opts = "".join(
+        f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
+        for t in SUPPORTED_TIMEZONES
+    )
+    body = f"""
+    <div class="card">
+      <h3>Общие настройки</h3>
+      <form method="post" action="/settings?tab=settings&section=system" class="inline-row">
+        <input type="hidden" name="action" value="save_tz">
+        <span class="inline-lbl">Часовой пояс:</span>
+        <select name="tz_name" aria-label="Часовой пояс" style="width:auto;min-width:200px;">{tz_opts}</select>
+        <button type="submit" class="btn primary">Сохранить</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>Сезон</h3>
+      <form method="post" action="/settings?tab=settings&section=system">
+        <input type="hidden" name="action" value="save_season_dates">
+        <div class="season-rows">
+          <div class="season-row">
+            <span class="season-lbl">Зима</span>
+            <select name="winter_start" aria-label="Зима с">{_month_select_opts(s_cfg.get('winter_start'))}</select>
+            <select name="winter_end" aria-label="Зима по">{_month_select_opts(s_cfg.get('winter_end'))}</select>
+          </div>
+          <div class="season-row">
+            <span class="season-lbl">Лето</span>
+            <select name="summer_start" aria-label="Лето с">{_month_select_opts(s_cfg.get('summer_start'))}</select>
+            <select name="summer_end" aria-label="Лето по">{_month_select_opts(s_cfg.get('summer_end'))}</select>
+          </div>
+        </div>
+        <div style="margin-top:10px;">
+          <button type="submit" class="btn primary">Сохранить</button>
+        </div>
+      </form>
+    </div>
+    """
+    return body, [("Настройки", "/settings?tab=settings"), ("Система и сезон", "")]
+
+
 def _render_settings_tab_body(
     store: StateStore,
     devices: list[dict[str, Any]],
     sel_dev: dict[str, Any] | None,
     tz_name: str,
     *,
+    section: str = "",
+    room_alias: str = "",
+    sensor_id: str = "",
+    remote_alias: str = "",
     pair_id: str,
     view: str,
     ac_alias: str,
@@ -610,6 +1067,7 @@ def _render_settings_tab_body(
     ha_catalog: dict[str, Any] | None,
     validation_result: dict[str, Any] | None,
     base_path: str,
+    tz: Any = None,
 ) -> tuple[str, list[tuple[str, str]] | None]:
     cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
     saved_remotes = store.list_remotes()
@@ -621,14 +1079,18 @@ def _render_settings_tab_body(
         if not ac_obj:
             return '<div class="card"><p class="muted">Кондиционер для настройки ИК-кодов не найден.</p></div>', None
         pair_rem_eid = ""
+        ac_title = str(ac_obj.get("ac_name") or target_ac_alias or "Кондиционер").strip()
         bc_items: list[tuple[str, str]] = [("Настройки", "/settings?tab=settings")]
         if pair_id:
             pdev = next((d for d in devices if d.get("device_id") == pair_id), None)
             if pdev:
                 pair_rem_eid = str((pdev.get("entity_mapping") or {}).get("remote_entity") or "")
-            p_lbl = f"Пара: {_format_pair_short(pdev)}" if pdev else f"Пара: {pair_id}"
-            bc_items.append((p_lbl, f"/settings?tab=settings&pair_id={pair_id}"))
-        ac_title = str(ac_obj.get("ac_name") or target_ac_alias or "Кондиционер").strip()
+            p_lbl = f"Умный кондиционер: {_format_pair_short(pdev)}" if pdev else f"Умный кондиционер: {pair_id}"
+            bc_items.append(("Умные кондиционеры", "/settings?tab=settings&section=smart_acs"))
+            bc_items.append((p_lbl, f"/settings?tab=settings&section=smart_acs&pair_id={pair_id}"))
+        else:
+            bc_items.append(("Кондиционеры и команды управления", "/settings?tab=settings&section=acs"))
+            bc_items.append((ac_title, f"/settings?tab=settings&section=acs&ac_alias={target_ac_alias}"))
         bc_items.append((f"ИК-коды: {ac_title}", ""))
         return _render_ir_config_view(ac_obj, saved_acs, cat, pair_id=pair_id, pair_remote_eid=pair_rem_eid), bc_items
 
@@ -638,104 +1100,57 @@ def _render_settings_tab_body(
             selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
             open_remote_box=open_remote_box, open_ac_box=open_ac_box,
             validation_result=validation_result, base_path=base_path,
-        ), [("Настройки", "/settings?tab=settings"), ("Новая пара", "")]
+        ), [
+            ("Настройки", "/settings?tab=settings"),
+            ("Умные кондиционеры", "/settings?tab=settings&section=smart_acs"),
+            ("Новый умный кондиционер", ""),
+        ]
 
     if pair_id:
         target = next((d for d in devices if d.get("device_id") == pair_id), None)
         if not target:
-            return '<div class="card"><p class="muted">Пара не найдена.</p></div>', None
+            return '<div class="card"><p class="muted">Умный кондиционер не найден.</p></div>', None
         return _render_pair_form(
             cat, target, saved_remotes, saved_acs, rooms=saved_rooms, is_new=False,
             selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
             open_remote_box=open_remote_box, open_ac_box=open_ac_box,
             validation_result=validation_result, base_path=base_path,
-        ), [("Настройки", "/settings?tab=settings"), (f"Пара: {_format_pair_short(target)}", "")]
+        ), [
+            ("Настройки", "/settings?tab=settings"),
+            ("Умные кондиционеры", "/settings?tab=settings&section=smart_acs"),
+            (f"Умный кондиционер: {_format_pair_short(target)}", ""),
+        ]
 
-    pair_rows: list[str] = []
-    for d in devices:
-        did_val = str(d.get("device_id") or "")
-        did_q = html.escape(did_val, quote=True)
-        did_js = html.escape(json.dumps(did_val, ensure_ascii=False), quote=True)
-        pair_title = html.escape(_format_pair_short(d))
-        pair_rows.append(
-            f'<div class="pair-item">'
-            f'<div class="pair-title">{pair_title}</div>'
-            f'<div class="pair-acts">'
-            f'<a class="btn sm pair-row-link" href="/settings?tab=settings&pair_id={did_q}">Редактировать</a>'
-            f'<button type="button" class="btn sm danger" onclick="confirmDeletePair({did_js});">Удалить</button>'
-            f'</div>'
-            f'</div>'
+    eff_section = str(section or "").strip().lower()
+    if eff_section == "rooms" or (not eff_section and (room_alias or sensor_id)):
+        body_r, bc_r = _render_rooms_tab(
+            store, ha_catalog, selected_room_alias=room_alias, selected_sensor_id=sensor_id, tz=tz, base_path=base_path
         )
-    pairs_list_html = (
-        "".join(pair_rows)
-        + '<form id="pair-list-delete-form" method="post" action="/settings?tab=settings" style="display:none;">'
-        + '<input type="hidden" name="action" value="delete_pair">'
-        + '<input type="hidden" name="device_id" id="pair-list-delete-id" value="">'
-        + '</form>'
-    ) if pair_rows else '<p class="muted">Настроенных пар пока нет.</p>'
-    s_cfg = store.get_season_config()
-    tz_opts = "".join(
-        f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
-        for t in SUPPORTED_TIMEZONES
-    )
-    body = f"""
-            <div class="card">
-              <div class="card-head">
-                <h3>Пары (Пульт / Кондиционер)</h3>
-                <a class="btn primary" href="/settings?tab=settings&pair_id=__new__">+ Добавить пару</a>
-              </div>
-              {pairs_list_html}
-            </div>
+        return body_r, bc_r or [("Настройки", "/settings?tab=settings"), ("Комнаты", "")]
+    if eff_section == "remotes":
+        return _render_remotes_section(
+            cat, saved_remotes, remote_alias=remote_alias, validation_result=validation_result, base_path=base_path
+        )
+    if eff_section == "acs":
+        return _render_acs_section(saved_acs, ac_alias=ac_alias)
+    if eff_section == "smart_acs":
+        return _render_smart_acs_section(devices)
+    if eff_section == "profiles":
+        profiles = store.list_room_profiles()
+        bc_p: list[tuple[str, str]] = [("Настройки", "/settings?tab=settings")]
+        if sel_dev:
+            bc_p.append(("Профили регулирования", "/settings?tab=settings&section=profiles"))
+            bc_p.append((_format_pair_short(sel_dev), ""))
+        else:
+            bc_p.append(("Профили регулирования", ""))
+        return _render_profiles_tab(store, devices, profiles, sel_dev, tz), bc_p
+    if eff_section == "weather":
+        return _render_weather_tab(store, ha_catalog, base_path=base_path), [
+            ("Настройки", "/settings?tab=settings"),
+            ("Погода", ""),
+        ]
+    if eff_section == "system":
+        return _render_system_section(store, tz_name)
 
-            <div class="card">
-              <h3>Общие настройки</h3>
-              <form method="post" action="/settings?tab=settings" class="inline-row">
-                <input type="hidden" name="action" value="save_tz">
-                <span class="inline-lbl">Часовой пояс:</span>
-                <select name="tz_name" aria-label="Часовой пояс" style="width:auto;min-width:200px;">{tz_opts}</select>
-                <button type="submit" class="btn primary">Сохранить</button>
-              </form>
-            </div>
-
-            <div class="card">
-              <h3>Сезон</h3>
-              <form method="post" action="/settings?tab=settings">
-                <input type="hidden" name="action" value="save_season_dates">
-                <div class="season-rows">
-                  <div class="season-row">
-                    <span class="season-lbl">Зима</span>
-                    <select name="winter_start" aria-label="Зима с">{_month_select_opts(s_cfg.get('winter_start'))}</select>
-                    <select name="winter_end" aria-label="Зима по">{_month_select_opts(s_cfg.get('winter_end'))}</select>
-                  </div>
-                  <div class="season-row">
-                    <span class="season-lbl">Лето</span>
-                    <select name="summer_start" aria-label="Лето с">{_month_select_opts(s_cfg.get('summer_start'))}</select>
-                    <select name="summer_end" aria-label="Лето по">{_month_select_opts(s_cfg.get('summer_end'))}</select>
-                  </div>
-                </div>
-                <div style="margin-top:10px;">
-                  <button type="submit" class="btn primary">Сохранить</button>
-                </div>
-              </form>
-            </div>
-
-            <div class="card">
-              <h3>Резервное копирование</h3>
-              <div class="inline-row" style="justify-content:space-between;gap:12px;">
-                <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">Выгрузить все настройки</a>
-                <a class="btn muted-btn" href="/api/v1/report?download=1&hours=24">Скачать отчёт телеметрии (24 ч, .md)</a>
-                <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
-              </div>
-              <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
-                <form method="post" action="/settings?tab=settings" class="inline-row" onsubmit="return submitAllSettingsRestore(this);">
-                  <input type="hidden" name="action" value="restore_all_settings">
-                  <input type="hidden" name="settings_backup_text" value="">
-                  <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
-                  <button type="submit" class="btn danger">Загрузить с перезаписью</button>
-                </form>
-                <p class="muted" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие пары, пульты, кондиционеры, ИК-коды, профили и правила, а также удалит телеметрию отсутствующих в файле пар.</p>
-              </div>
-            </div>
-            """
-    return body, None
-# BUILD_END: bld-20261224T1322Z-5c1e8a3b | smart_ic_local_bridge/src/ui_settings.py | replace inline onclick openConfirmModal with data-confirm-* attributes
+    return _render_settings_hub(store), [("Настройки", "")]
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_settings.py | refactor settings hub with 7 sections, remotes/acs/smart_acs/system views, and breadcrumbs

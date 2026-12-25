@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_common.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_common.py
 import html
 import json
 from pathlib import Path
@@ -121,15 +121,19 @@ def _render_device_selector(
     devices: list[dict[str, Any]],
     sel_id: str,
     extra_html: str = "",
+    *,
+    section: str = "",
 ) -> str:
     opts = "".join(
         f'<option value="{html.escape(str(d["device_id"]), quote=True)}" {"selected" if d["device_id"] == sel_id else ""}>{html.escape(_format_pair_short(d))}</option>'
         for d in devices
     )
+    sec_inp = f'<input type="hidden" name="section" value="{html.escape(section, quote=True)}">' if section else ""
     return (
         f'<div class="card">'
         f'<form method="get" action="/settings" class="inline-row">'
         f'<input type="hidden" name="tab" value="{html.escape(tab, quote=True)}">'
+        f"{sec_inp}"
         f'<span class="inline-lbl">Пара:</span>'
         f'<select name="device_id" onchange="this.form.submit()" style="width:auto;min-width:min(280px,100%);max-width:100%;">{opts}</select>'
         f"</form>"
@@ -168,4 +172,4 @@ def _month_select_opts(selected_month: int | None) -> str:
         sel = "selected" if selected_month == m_num else ""
         parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
     return "".join(parts)
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_common.py | shared UI constants, breadcrumbs, presets loader, and selectors
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_common.py | shared UI constants, breadcrumbs, presets loader, and selectors

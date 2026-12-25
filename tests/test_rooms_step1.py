@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -607,7 +607,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertIn("Правила датчика температуры", r_form["body"])
         self.assertNotIn("Назад к комнате", r_form["body"])
         self.assertIn('class="breadcrumbs"', r_form["body"])
-        self.assertIn("/settings?tab=rooms&amp;room_alias=bed", r_form["body"])
+        self.assertIn("/settings?tab=settings&amp;section=rooms&amp;room_alias=bed", r_form["body"])
         self.assertIn('class="radio-row"', r_form["body"])
         self.assertIn('class="chk"', r_form["body"])
         self.assertIn('name="failsafe_mode"', r_form["body"])
@@ -907,6 +907,51 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertIsNone(legacy_co2["safe_min"])
         self.assertEqual(legacy_co2["safe_max"], 1000.0)
 
+
+    def test_v243_settings_hub_all_sections_and_breadcrumbs(self) -> None:
+        self.store.upsert_room({"room_alias": "bed", "room_name": "Спальня"})
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт Спальня", "remote_entity": "remote.bed", "temperature_sensor": "sensor.bed_t"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_bed", "ac_name": "Конд Спальня", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "ac_bed", "device_name": "Конд Спальня", "remote_alias": "rem_bed", "ac_alias": "ac_bed", "room_alias": "bed"})
+
+        # 1) Hub has 7 menu items + backup/report buttons, top nav has 3 tabs
+        r_hub = self._req("GET", "/settings", query_params={"tab": "settings"})
+        self.assertEqual(r_hub["statusCode"], 200)
+        for sec in ("rooms", "remotes", "acs", "smart_acs", "profiles", "weather", "system"):
+            self.assertIn(f"section={sec}", r_hub["body"])
+        self.assertIn("Выгрузить все настройки", r_hub["body"])
+        self.assertIn("Скачать отчёт телеметрии", r_hub["body"])
+        self.assertIn("Загрузить все настройки", r_hub["body"])
+        self.assertNotIn("tab=rooms", r_hub["body"].split("</header>")[0])
+        self.assertNotIn("tab=weather", r_hub["body"].split("</header>")[0])
+
+        # 2) Each section renders with proper breadcrumbs from Настройки
+        for sec, expected_txt in (
+            ("rooms", "Описание комнаты"),
+            ("remotes", "Пульты управления"),
+            ("acs", "Кондиционеры и команды управления"),
+            ("smart_acs", "Умные кондиционеры"),
+            ("profiles", "Параметры регулирования"),
+            ("weather", "Источник данных"),
+            ("system", "Часовой пояс"),
+        ):
+            r_sec = self._req("GET", "/settings", query_params={"tab": "settings", "section": sec})
+            self.assertEqual(r_sec["statusCode"], 200, f"section={sec}")
+            self.assertIn(expected_txt, r_sec["body"], f"section={sec}")
+            self.assertIn("/settings?tab=settings", r_sec["body"], f"section={sec}")
+
+        # 3) Standalone remote edit & validate, and standalone AC edit
+        r_rem = self._req("GET", "/settings", query_params={"tab": "settings", "section": "remotes", "remote_alias": "rem_bed"})
+        self.assertEqual(r_rem["statusCode"], 200)
+        self.assertIn("Пульт: Пульт Спальня", r_rem["body"])
+        self.assertIn('name="section" value="remotes"', r_rem["body"])
+
+        r_ac = self._req("GET", "/settings", query_params={"tab": "settings", "section": "acs", "ac_alias": "ac_bed"})
+        self.assertEqual(r_ac["statusCode"], 200)
+        self.assertIn("Кондиционер: Конд Спальня", r_ac["body"])
+        self.assertIn("view=ir", r_ac["body"])
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1232Z-7d4a2e8c | tests/test_rooms_step1.py | add tests for CO2/humidity rules, record_telemetry, and unsafe interval logging
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | tests/test_rooms_step1.py | add test_v243_settings_hub_all_sections_and_breadcrumbs

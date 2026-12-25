@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py
+# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -92,9 +92,11 @@ def run_e2e() -> None:
                         assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
                         assert "v=dev" not in u, f"Unexpected v=dev in {u}"
                         assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
-                    for tab_href in ("tab=history", "tab=settings", "tab=profiles"):
+                    for tab_href in ("tab=history", "tab=settings"):
                         page.locator(f"nav.tabs a[href*='{tab_href}']").first.click()
                         page.wait_for_load_state("networkidle")
+                    page.locator("a[href*='section=profiles']").first.click()
+                    page.wait_for_load_state("networkidle")
                     page.locator("button:has-text('Создать профиль')").click()
                     page.locator("#create-prof-box input[name='new_profile_name']").fill("E2E Зима")
                     page.locator("#create-prof-box input[name='new_profile_description']").fill("")
@@ -108,6 +110,8 @@ def run_e2e() -> None:
                     page.wait_for_load_state("networkidle")
                     assert store.list_room_profiles() == [], "Profile was not deleted via UI modal"
                     page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                    page.wait_for_load_state("networkidle")
+                    page.locator("a[href*='section=smart_acs']").first.click()
                     page.wait_for_load_state("networkidle")
                     page.locator("a[href*='pair_id=dev1']").first.click()
                     page.wait_for_load_state("networkidle")
@@ -126,4 +130,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py | authenticate Playwright browser context via session cookie
+# BUILD_END: bld-20261225T1310Z-8f2d4a9c | tests/ui_e2e.py | navigate via settings hub menu to profiles and smart_acs
