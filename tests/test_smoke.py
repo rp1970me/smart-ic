@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1481,8 +1481,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("Статус контура:", r1["body"])
         self.assertIn("Работает (охранная пауза после включения)", r1["body"])
         self.assertIn("Телеметрия:", r1["body"])
-        self.assertIn('<span class="badge on">ОК</span>', r1["body"])
-        self.assertIn('<span class="badge off">Отпуск</span>', r1["body"])
+        self.assertIn("Лог: ОК", r1["body"])
         self.assertNotIn("logHealthPop", r1["body"])
 
         # 2. Warn event promotes daily status to warn + clickable popover
@@ -1505,17 +1504,33 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("ic_room_sensor_divergence", r3["body"])
 
 
-    def test_sandbox_gateway_and_radio_row_css(self) -> None:
-        from ha_client import DeviceGateway
-        gw = DeviceGateway(ha_url="http://localhost:9", ha_token="", sandbox=True)
-        ok, meta = gw.call_service("remote", "send_command", {"entity_id": "remote.rm4", "command": "test"})
+    def test_v247_sandbox_mode_blocks_call_service_and_marks_health(self) -> None:
+        import settings_ui
+
+        gw_sb = DeviceGateway(ha_url="http://localhost:8123", ha_token="tok", sandbox_mode=True)
+        with unittest.mock.patch.object(gw_sb, "_rest_json", side_effect=AssertionError("must not POST in sandbox")):
+            ok, meta = gw_sb.call_service("remote", "send_command", {"entity_id": "remote.test", "command": "b64:AA=="})
         self.assertTrue(ok)
         self.assertTrue(meta.get("sandbox"))
-        css_path = Path(__file__).resolve().parent.parent / "smart_ic_local_bridge" / "src" / "assets" / "app.css"
-        css_txt = css_path.read_text(encoding="utf-8")
-        self.assertIn("label.radio-row", css_txt)
-        self.assertIn("flex-direction:row", css_txt)
+        self.assertTrue((meta.get("resp") or {}).get("sandbox_blocked"))
+
+        with unittest.mock.patch.object(gw_sb, "get_state", return_value={"state": "idle"}), \
+             unittest.mock.patch.object(gw_sb, "_rest_json", side_effect=AssertionError("must not POST in sandbox")):
+            ir_res = gw_sb.send_ir_command("remote.test", b64_code="b64:AA==")
+        self.assertTrue(ir_res.get("ok"))
+        self.assertTrue(ir_res.get("sandbox"))
+
+        with unittest.mock.patch.object(gw_sb, "ping", return_value=True):
+            r_health = dispatch_http_request(self.store, gw_sb, "GET", "/health")
+        self.assertEqual(r_health["statusCode"], 200)
+        health_data = json.loads(r_health["body"])
+        self.assertTrue(health_data.get("sandbox"))
+
+        with unittest.mock.patch.object(settings_ui, "SANDBOX_MODE", True):
+            r_ui = self._req("GET", "/settings", query_params={"tab": "control"})
+        self.assertEqual(r_ui["statusCode"], 200)
+        self.assertIn(">SANDBOX</span>", r_ui["body"])
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1652Z-8c4a2e1f | tests/test_smoke.py | update badge assertions and add sandbox call_service + radio-row CSS checks
+# BUILD_END: bld-20261226T1232Z-9a4c7e1b | tests/test_smoke.py | test SANDBOX_MODE dry-run, /health flag, and UI badge

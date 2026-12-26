@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -137,7 +137,7 @@ class DeviceGateway:
         ha_url: str | None = None,
         ha_token: str | None = None,
         timeout: float = 10.0,
-        sandbox: bool | None = None,
+        sandbox_mode: bool | None = None,
     ) -> None:
         default_url = os.environ.get("HA_URL", "").strip() or "http://supervisor/core"
         default_token = (
@@ -147,7 +147,7 @@ class DeviceGateway:
         self.ha_url = (ha_url if ha_url is not None else default_url).rstrip("/")
         self.ha_token = ha_token if ha_token is not None else default_token
         self.timeout = float(timeout)
-        self.sandbox = bool(SANDBOX_MODE) if sandbox is None else bool(sandbox)
+        self.sandbox_mode = SANDBOX_MODE if sandbox_mode is None else bool(sandbox_mode)
         self._catalog_lock = threading.Lock()
         self._catalog_cache: dict[str, Any] | None = None
         self._catalog_cache_ts: float = 0.0
@@ -207,13 +207,8 @@ class DeviceGateway:
         return None
 
     def call_service(self, domain: str, service: str, data: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-        if self.sandbox:
-            return True, {
-                "status": 200,
-                "elapsed_ms": 0.0,
-                "sandbox": True,
-                "resp": {"sandbox": True, "domain": domain, "service": service, "data": data},
-            }
+        if self.sandbox_mode:
+            return True, {"status": 200, "elapsed_ms": 0.0, "sandbox": True, "resp": {"sandbox_blocked": True, "domain": domain, "service": service, "data": data}}
         t0 = time.monotonic()
         status, resp = self._rest_json(f"/api/services/{domain}/{service}", method="POST", body=data)
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
@@ -592,4 +587,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/ha_client.py | block outbound call_service commands when sandbox mode is enabled
+# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/ha_client.py | support SANDBOX_MODE dry-run in DeviceGateway.call_service

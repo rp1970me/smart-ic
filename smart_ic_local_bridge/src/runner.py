@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -117,10 +117,10 @@ def dispatch_http_request(
                 "ok": bool(db_ok),
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
-                "sandbox": bool(getattr(gateway, "sandbox", SANDBOX_MODE)),
                 "rooms": rooms_cnt,
                 "last_cron_at": cs.get("last_cron_at"),
                 "last_cron_ok": cs.get("last_cron_ok"),
+                "sandbox": bool(getattr(gateway, "sandbox_mode", SANDBOX_MODE)),
             },
             status_code=200 if db_ok else 503,
         )
@@ -485,7 +485,7 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    append_log("smart_ic_local_started", {"host": LOCAL_HTTP_HOST, "port": LOCAL_HTTP_PORT, "cron_sec": CRON_INTERVAL_SEC})
+    append_log("smart_ic_local_started", {"host": LOCAL_HTTP_HOST, "port": LOCAL_HTTP_PORT, "cron_sec": CRON_INTERVAL_SEC, "sandbox": bool(gateway.sandbox_mode)})
     try:
         server.serve_forever()
     finally:
@@ -499,4 +499,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/runner.py | expose sandbox flag in /health endpoint
+# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/runner.py | expose sandbox flag in /health and startup log

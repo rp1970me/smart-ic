@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
+SANDBOX_MODE = os.environ.get("SANDBOX_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
 
 LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/smart_ic_local.db").strip() or "/data/smart_ic_local.db"
 LOCAL_LOG_DIR = os.environ.get("LOCAL_LOG_DIR", "/data/logs").strip() or "/data/logs"
@@ -33,29 +34,6 @@ def _read_ha_public_url() -> str:
 
 
 HA_PUBLIC_URL = _read_ha_public_url()
-
-
-def _read_sandbox_mode() -> bool:
-    env_val = os.environ.get("SANDBOX_MODE", "").strip().lower()
-    if env_val in ("true", "1", "yes", "on"):
-        return True
-    if env_val in ("false", "0", "no", "off"):
-        return False
-    opts_path = Path("/data/options.json")
-    if opts_path.is_file():
-        try:
-            opts = json.loads(opts_path.read_text(encoding="utf-8"))
-            if isinstance(opts, dict) and "sandbox_mode" in opts:
-                val = opts.get("sandbox_mode")
-                if isinstance(val, bool):
-                    return val
-                return str(val).strip().lower() in ("true", "1", "yes", "on")
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
-    return False
-
-
-SANDBOX_MODE = _read_sandbox_mode()
 
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
 TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
@@ -125,4 +103,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/config.py | add SANDBOX_MODE config option
+# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/config.py | add SANDBOX_MODE env flag

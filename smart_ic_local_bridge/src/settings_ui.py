@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -115,6 +115,7 @@ def render_settings_page(
     if show_help:
         bc_items = [("Настройки", "/settings?tab=settings"), ("Справка", "")]
     breadcrumbs_html = _render_breadcrumbs(bc_items)
+    sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
 
     page_html = f"""<!DOCTYPE html>
 <html lang="ru">
@@ -134,12 +135,11 @@ def render_settings_page(
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}" data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
-      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{" <span class=\"badge warn\">Песочница</span>" if SANDBOX_MODE else ""}</div>
+      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{sandbox_badge}</div>
       <nav class="tabs">{nav_html}</nav>
     </header>
     <div id="pwaInstallWrap" class="pwa-bar" data-pwa-hide="1"><span>Установить Smart-IC как приложение</span><button type="button" id="pwaInstallBtn" class="btn sm primary">Установить</button></div>
     <div id="pwaIosHint" class="pwa-bar" data-pwa-hide="1"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>
-    {("<div class=\"alert warn sandbox-banner\"><strong>Режим песочницы:</strong> отправка команд исполнителям (пультам) отключена.</div>") if SANDBOX_MODE else ""}
     {breadcrumbs_html}
     {flash_html}
     {onboarding_modal_html}
@@ -176,4 +176,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/settings_ui.py | display sandbox badge and banner in UI when SANDBOX_MODE is active
+# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/settings_ui.py | show SANDBOX badge in header when SANDBOX_MODE is enabled
