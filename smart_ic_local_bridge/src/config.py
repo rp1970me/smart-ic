@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
 SANDBOX_MODE = os.environ.get("SANDBOX_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
+SANDBOX_REQUIRE_AUTH = os.environ.get("SANDBOX_REQUIRE_AUTH", "false").strip().lower() in ("true", "1", "yes", "on")
 
 LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/smart_ic_local.db").strip() or "/data/smart_ic_local.db"
 LOCAL_LOG_DIR = os.environ.get("LOCAL_LOG_DIR", "/data/logs").strip() or "/data/logs"
@@ -34,6 +35,24 @@ def _read_ha_public_url() -> str:
 
 
 HA_PUBLIC_URL = _read_ha_public_url()
+
+
+def _read_instance_name() -> str:
+    env_val = os.environ.get("INSTANCE_NAME", "").strip()
+    if env_val:
+        return env_val
+    opts_path = Path("/data/options.json")
+    if opts_path.is_file():
+        try:
+            opts = json.loads(opts_path.read_text(encoding="utf-8"))
+            if isinstance(opts, dict) and opts.get("instance_name"):
+                return str(opts["instance_name"]).strip()
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    return ""
+
+
+INSTANCE_NAME = _read_instance_name()
 
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
 TELEMETRY_MIN_WRITE_SEC = int(os.environ.get("TELEMETRY_MIN_WRITE_SEC", "120"))
@@ -103,4 +122,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/config.py | add SANDBOX_MODE env flag
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/config.py | add INSTANCE_NAME and SANDBOX_REQUIRE_AUTH config options

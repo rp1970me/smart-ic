@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1210Z-8e4f1a3b | smart_ic_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -15,6 +15,8 @@ from typing import Any
 from config import (
     HA_PUBLIC_URL,
     LOCAL_HTTP_PORT,
+    SANDBOX_MODE,
+    SANDBOX_REQUIRE_AUTH,
     SECRET_KEY,
     SETTINGS_COOKIE_NAME,
     SETTINGS_TOKEN_TTL_SEC,
@@ -129,6 +131,8 @@ def parse_cookies(cookie_header: str) -> dict[str, str]:
 
 
 def is_request_authenticated(headers: dict[str, str] | None, client_ip: str = "") -> bool:
+    if SANDBOX_MODE and not SANDBOX_REQUIRE_AUTH:
+        return True
     if is_ingress_request(headers, client_ip=client_ip):
         return True
     cookie_hdr = _header_get(headers, "cookie")
@@ -243,4 +247,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261223T1210Z-8e4f1a3b | smart_ic_local_bridge/src/local_auth.py | normalize bare ha_public_url host with https://
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/local_auth.py | bypass OAuth login in SANDBOX_MODE unless SANDBOX_REQUIRE_AUTH is set

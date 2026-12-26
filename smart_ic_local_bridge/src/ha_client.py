@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -152,6 +152,9 @@ class DeviceGateway:
         self._catalog_cache: dict[str, Any] | None = None
         self._catalog_cache_ts: float = 0.0
         self._catalog_ttl_sec: float = 60.0
+        self._location_name_cache: str = ""
+        self._location_name_ts: float = 0.0
+        self._location_ttl_sec: float = 300.0
 
     def invalidate_catalog_cache(self) -> None:
         with self._catalog_lock:
@@ -190,6 +193,21 @@ class DeviceGateway:
     def ping(self) -> bool:
         status, data = self._rest_json("/api/")
         return status == 200 and isinstance(data, dict)
+
+    def get_location_name(self) -> str:
+        now = time.monotonic()
+        with self._catalog_lock:
+            if self._location_name_ts > 0 and (now - self._location_name_ts) < self._location_ttl_sec:
+                return self._location_name_cache
+        status, data = self._rest_json("/api/config")
+        if status == 200 and isinstance(data, dict):
+            loc = str(data.get("location_name") or "").strip()
+            with self._catalog_lock:
+                self._location_name_cache = loc
+                self._location_name_ts = time.monotonic()
+            return loc
+        with self._catalog_lock:
+            return self._location_name_cache
 
     def get_states(self) -> list[dict[str, Any]]:
         status, data = self._rest_json("/api/states")
@@ -587,4 +605,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/ha_client.py | support SANDBOX_MODE dry-run in DeviceGateway.call_service
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ha_client.py | add cached get_location_name() from HA /api/config

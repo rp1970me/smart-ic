@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from automation import apply_manual_command, poll_room_sensors_cycle, run_cron_cycle
-from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT, SANDBOX_MODE
+from config import ADDON_VERSION, CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT, SANDBOX_MODE
 from ha_client import DeviceGateway
 from local_auth import (
     build_app_origin,
@@ -23,7 +23,7 @@ from local_auth import (
     render_auth_error_page,
     verify_oauth_state,
 )
-from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs
+from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs, resolve_instance_info
 from report import build_markdown_report, build_report_filename, build_rooms_telemetry_report
 from utils import extract_ingress_path
 from validator import validate_room_settings
@@ -112,11 +112,15 @@ def dispatch_http_request(
             ha_ok = False
         rooms_cnt = len(store.list_device_states())
         cs = cron_status or {}
+        inst_info = resolve_instance_info(store, gateway, fetch_ha=ha_ok)
         return _json_response(
             {
                 "ok": bool(db_ok),
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
+                "version": ADDON_VERSION,
+                "instance_name": inst_info["instance_name"],
+                "ha_location_name": inst_info["ha_location_name"],
                 "rooms": rooms_cnt,
                 "last_cron_at": cs.get("last_cron_at"),
                 "last_cron_ok": cs.get("last_cron_ok"),
@@ -228,6 +232,13 @@ def dispatch_http_request(
                 "headers": {"Content-Type": "application/json; charset=utf-8"},
                 "body": backup_body,
             }
+        if clean_path == "/api/v1/settings/restore" and m == "POST":
+            preserve = str(q.get("preserve_instance_name") or "1").strip().lower() not in ("0", "false", "no")
+            try:
+                counts = store.import_all_settings_backup(body_text, preserve_instance_name=preserve)
+                return _json_response({"ok": True, "counts": counts})
+            except Exception as exc:
+                return _json_response({"ok": False, "error": str(exc)}, status_code=400)
         if clean_path == "/api/v1/profiles/backup" and m == "GET":
             backup_body = store.export_room_profiles_backup()
             dl = str(q.get("download") or "").strip().lower()
@@ -245,6 +256,12 @@ def dispatch_http_request(
                 "headers": {"Content-Type": "application/json; charset=utf-8"},
                 "body": backup_body,
             }
+        if clean_path == "/api/v1/profiles/restore" and m == "POST":
+            try:
+                cnt = store.restore_room_profiles(body_text)
+                return _json_response({"ok": True, "count": cnt})
+            except Exception as exc:
+                return _json_response({"ok": False, "error": str(exc)}, status_code=400)
         if clean_path == "/api/v1/cron/run" and m == "POST":
             res = run_cron_cycle(store, gateway)
             if cron_status is not None:
@@ -295,7 +312,8 @@ def dispatch_http_request(
         if clean_path == "/api/v1/rooms/report" and m == "GET":
             dl = str(q.get("download") or "").strip().lower()
             date_str = str(q.get("date") or "").strip()
-            md_body = build_rooms_telemetry_report(store, date_str=date_str)
+            inst_name = resolve_instance_info(store, gateway)["instance_name"]
+            md_body = build_rooms_telemetry_report(store, date_str=date_str, instance_name=inst_name)
             safe_date = date_str or "today"
             fname = f"smart-ic_rooms_{safe_date}.md"
             if dl in ("1", "true", "yes"):
@@ -324,7 +342,8 @@ def dispatch_http_request(
                 tail_n = 200
             dev_filter = str(q.get("device_id") or "").strip()
             fname = build_report_filename(store)
-            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n, device_id=dev_filter)
+            inst_name = resolve_instance_info(store, gateway)["instance_name"]
+            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n, device_id=dev_filter, instance_name=inst_name)
             if dl in ("1", "true", "yes"):
                 return {
                     "statusCode": 200,
@@ -499,4 +518,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/runner.py | expose sandbox flag in /health and startup log
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/runner.py | expose instance_name in /health & reports and add POST /api/v1/settings/restore & /api/v1/profiles/restore

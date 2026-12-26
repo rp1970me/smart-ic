@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1238Z-4c7e1a9d | tests/test_smoke.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1517,6 +1517,61 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         data = json.loads(r_h["body"])
         self.assertTrue(data.get("sandbox"))
 
+
+    def test_v248_instance_name_sandbox_auth_and_restore_api(self) -> None:
+        import local_auth
+        import local_storage
+
+        # 1. SANDBOX_MODE bypasses auth unless SANDBOX_REQUIRE_AUTH is True
+        with unittest.mock.patch.object(local_auth, "SANDBOX_MODE", True), unittest.mock.patch.object(local_auth, "SANDBOX_REQUIRE_AUTH", False):
+            self.assertTrue(local_auth.is_request_authenticated({}))
+        with unittest.mock.patch.object(local_auth, "SANDBOX_MODE", True), unittest.mock.patch.object(local_auth, "SANDBOX_REQUIRE_AUTH", True):
+            self.assertFalse(local_auth.is_request_authenticated({}))
+
+        # 2. instance_name priority: DB override > INSTANCE_NAME env > HA location_name
+        with unittest.mock.patch.object(self.gw, "ping", return_value=True), unittest.mock.patch.object(self.gw, "get_location_name", return_value="Villa Budva"),              unittest.mock.patch.object(local_storage, "INSTANCE_NAME", ""):
+            r_h1 = self._req("GET", "/health")
+            d1 = json.loads(r_h1["body"])
+            self.assertEqual(d1.get("instance_name"), "Villa Budva")
+            self.assertEqual(d1.get("ha_location_name"), "Villa Budva")
+
+        with unittest.mock.patch.object(self.gw, "ping", return_value=True), unittest.mock.patch.object(self.gw, "get_location_name", return_value="Villa Budva"),              unittest.mock.patch.object(local_storage, "INSTANCE_NAME", "Stand-2"):
+            r_h2 = self._req("GET", "/health")
+            self.assertEqual(json.loads(r_h2["body"]).get("instance_name"), "Stand-2")
+
+            # Save DB override via UI POST
+            r_post = self._req(
+                "POST",
+                "/settings",
+                query_params={"tab": "settings", "section": "system"},
+                body_text=urllib.parse.urlencode({"action": "save_instance_name", "instance_name": "Apt-101"}),
+            )
+            self.assertIn(r_post["statusCode"], (200, 302, 303))
+            r_h3 = self._req("GET", "/health")
+            self.assertEqual(json.loads(r_h3["body"]).get("instance_name"), "Apt-101")
+
+            # Header badge & reports include instance_name
+            r_ui = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system"})
+            self.assertIn("Apt-101", r_ui["body"])
+            r_rep = self._req("GET", "/api/v1/report", query_params={"hours": "24"})
+            self.assertIn("Инстанс: **Apt-101**", r_rep["body"])
+            r_rrep = self._req("GET", "/api/v1/rooms/report", query_params={"date": "2026-12-26"})
+            self.assertIn("Инстанс: **Apt-101**", r_rrep["body"])
+
+        # 3. POST /api/v1/settings/restore preserves target instance_name by default
+        bkp = json.loads(self.store.export_all_settings_backup())
+        bkp["local_settings"]["instance_name"] = "Source-Box"
+        r_rest = self._req("POST", "/api/v1/settings/restore", body_text=json.dumps(bkp))
+        self.assertEqual(r_rest["statusCode"], 200)
+        self.assertTrue(json.loads(r_rest["body"]).get("ok"))
+        self.assertEqual(self.store.get_setting("instance_name"), "Apt-101")
+
+        # 4. POST /api/v1/profiles/restore
+        pbkp = self.store.export_room_profiles_backup()
+        r_prest = self._req("POST", "/api/v1/profiles/restore", body_text=pbkp)
+        self.assertEqual(r_prest["statusCode"], 200)
+        self.assertTrue(json.loads(r_prest["body"]).get("ok"))
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261226T1238Z-4c7e1a9d | tests/test_smoke.py | align test_v246 log badge with OK and keep sandbox test
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | tests/test_smoke.py | add test_v248 for instance_name, sandbox auth bypass, and restore API

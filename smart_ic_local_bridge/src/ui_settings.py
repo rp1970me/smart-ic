@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1345Z-6e2b8c1d | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -946,8 +946,15 @@ def _render_smart_acs_section(devices: list[dict[str, Any]]) -> tuple[str, list[
     return body, [("Настройки", "/settings?tab=settings"), ("Умные кондиционеры", "")]
 
 
-def _render_system_section(store: StateStore, tz_name: str) -> tuple[str, list[tuple[str, str]]]:
+def _render_system_section(
+    store: StateStore,
+    tz_name: str,
+    instance_info: dict[str, str] | None = None,
+) -> tuple[str, list[tuple[str, str]]]:
     s_cfg = store.get_season_config()
+    inst = instance_info or {}
+    ov_name = str(inst.get("override_name") if inst else store.get_setting("instance_name", "")).strip()
+    def_name = str(inst.get("default_name") or "Smart-IC Local").strip()
     tz_opts = "".join(
         f'<option value="{html.escape(t, quote=True)}" {"selected" if t == tz_name else ""}>{html.escape(t)}</option>'
         for t in SUPPORTED_TIMEZONES
@@ -961,6 +968,13 @@ def _render_system_section(store: StateStore, tz_name: str) -> tuple[str, list[t
         <select name="tz_name" aria-label="Часовой пояс" style="width:auto;min-width:200px;">{tz_opts}</select>
         <button type="submit" class="btn primary">Сохранить</button>
       </form>
+      <form method="post" action="/settings?tab=settings&section=system" class="inline-row" style="margin-top:10px;flex-wrap:wrap;gap:8px;">
+        <input type="hidden" name="action" value="save_instance_name">
+        <span class="inline-lbl">Имя инстанса:</span>
+        <input type="text" name="instance_name" aria-label="Имя инстанса" value="{html.escape(ov_name, quote=True)}" placeholder="{html.escape(def_name, quote=True)}" maxlength="64" style="width:auto;min-width:220px;">
+        <button type="submit" class="btn primary">Сохранить</button>
+      </form>
+      <p class="muted" style="margin-top:6px;font-size:12px;">По умолчанию: <strong>{html.escape(def_name)}</strong>. Очистите поле и сохраните, чтобы вернуться к значению по умолчанию.</p>
     </div>
 
     <div class="card">
@@ -1009,6 +1023,7 @@ def _render_settings_tab_body(
     validation_result: dict[str, Any] | None,
     base_path: str,
     tz: Any = None,
+    instance_info: dict[str, str] | None = None,
 ) -> tuple[str, list[tuple[str, str]] | None]:
     cat = ha_catalog or {"ir_remotes": [], "climate_sensors": [], "areas": []}
     saved_remotes = store.list_remotes()
@@ -1091,7 +1106,7 @@ def _render_settings_tab_body(
             ("Погода", ""),
         ]
     if eff_section == "system":
-        return _render_system_section(store, tz_name)
+        return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261225T1345Z-6e2b8c1d | smart_ic_local_bridge/src/ui_settings.py | align smart_ac summary cards with remote/ac controls and move room selector below
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ui_settings.py | add instance_name field to settings/system card

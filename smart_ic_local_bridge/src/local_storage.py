@@ -1,12 +1,13 @@
-# FILE_BUILD: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/local_storage.py
 import json
+import socket
 import sqlite3
 import threading
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
-from config import DEBUG_MODE, LOCAL_DB_PATH, LOCAL_LOG_DIR, TZ_NAME, resolve_timezone
+from config import DEBUG_MODE, INSTANCE_NAME, LOCAL_DB_PATH, LOCAL_LOG_DIR, TZ_NAME, resolve_timezone
 from storage_devices import _DevicesMixin
 from utils import parse_utc_dt
 from storage_helpers import (
@@ -473,4 +474,25 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             m = _norm_month(cfg.get(k))
             self.set_setting(s_key, str(m) if m is not None else "")
         return self.get_season_config()
-# BUILD_END: bld-20261225T1402Z-3f8a5c2e | smart_ic_local_bridge/src/local_storage.py | track daily warn/error log health in log_health.json
+
+
+def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: bool = True) -> dict[str, str]:
+    override_name = store.get_setting("instance_name", "").strip()
+    env_name = str(INSTANCE_NAME or "").strip()
+    ha_loc = ""
+    if fetch_ha and gateway is not None:
+        try:
+            ha_loc = str(gateway.get_location_name() or "").strip()
+        except Exception:
+            ha_loc = ""
+    host_fallback = socket.gethostname().strip() or "Smart-IC Local"
+    default_name = env_name or ha_loc or host_fallback
+    effective = override_name or default_name
+    return {
+        "instance_name": effective,
+        "override_name": override_name,
+        "env_name": env_name,
+        "ha_location_name": ha_loc,
+        "default_name": default_name,
+    }
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/local_storage.py | add resolve_instance_info helper with DB override -> env -> HA location_name priority

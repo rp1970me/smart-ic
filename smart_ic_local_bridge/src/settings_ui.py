@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -55,6 +55,7 @@ def render_settings_page(
     validation_result: dict[str, Any] | None = None,
     base_path: str = "",
     last_cron_at: str = "",
+    instance_info: dict[str, str] | None = None,
 ) -> str:
     raw_tab = "profiles" if tab == "params" else (tab if tab in _VALID_TABS else "control")
     eff_section = section
@@ -108,6 +109,7 @@ def render_settings_page(
             selected_remote_alias=selected_remote_alias, selected_ac_alias=selected_ac_alias,
             open_remote_box=open_remote_box, open_ac_box=open_ac_box,
             ha_catalog=ha_catalog, validation_result=validation_result, base_path=base_path, tz=tz,
+            instance_info=instance_info,
         )
         if custom_bc:
             bc_items = custom_bc
@@ -115,6 +117,11 @@ def render_settings_page(
     if show_help:
         bc_items = [("Настройки", "/settings?tab=settings"), ("Справка", "")]
     breadcrumbs_html = _render_breadcrumbs(bc_items)
+    inst_name = str((instance_info or {}).get("instance_name") or store.get_setting("instance_name", "")).strip()
+    inst_badge = (
+        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_name)}</span>'
+        if inst_name else ""
+    )
     sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
 
     page_html = f"""<!DOCTYPE html>
@@ -135,7 +142,7 @@ def render_settings_page(
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}" data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
-      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{sandbox_badge}</div>
+      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{inst_badge}{sandbox_badge}</div>
       <nav class="tabs">{nav_html}</nav>
     </header>
     <div id="pwaInstallWrap" class="pwa-bar" data-pwa-hide="1"><span>Установить Smart-IC как приложение</span><button type="button" id="pwaInstallBtn" class="btn sm primary">Установить</button></div>
@@ -176,4 +183,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261226T1232Z-9a4c7e1b | smart_ic_local_bridge/src/settings_ui.py | show SANDBOX badge in header when SANDBOX_MODE is enabled
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/settings_ui.py | display instance_name badge in header and pass instance_info to settings/system

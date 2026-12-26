@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/ui_control.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ui_control.py
 import html
 import json
 from datetime import datetime, timezone, tzinfo
@@ -160,4 +160,4 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
               </form>
             </div>
             """
-# BUILD_END: bld-20261225T1652Z-8c4a2e1f | smart_ic_local_bridge/src/ui_control.py | simplify healthy log badge (ОК) and off vacation badge (Отпуск)
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ui_control.py | simplify inactive vacation badge to Отпуск and healthy log badge to ОК

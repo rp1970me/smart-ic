@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -208,6 +208,7 @@ def build_markdown_report(
     hours: int = 24,
     log_tail: int = 200,
     device_id: str = "",
+    instance_name: str = "",
 ) -> str:
     tz = store.get_active_tz()
     now_utc = datetime.now(timezone.utc)
@@ -222,6 +223,7 @@ def build_markdown_report(
     lines: list[str] = [
         f"# Smart-IC Local Bridge — Отчёт телеметрии ({now_local.strftime('%Y-%m-%d %H:%M %Z')})",
         "",
+        *( [f"- Инстанс: **{instance_name.strip()}**"] if str(instance_name or "").strip() else [] ),
         f"- Период выборки: последние **{h_val} ч**",
         f"- Комнат в конфигурации: **{len(devices)}**",
         "",
@@ -338,6 +340,7 @@ def build_rooms_telemetry_report(
     *,
     date_str: str = "",
     now_utc: datetime | None = None,
+    instance_name: str = "",
 ) -> str:
     now_utc = now_utc or datetime.now(timezone.utc)
     tz = store.get_active_tz()
@@ -371,6 +374,7 @@ def build_rooms_telemetry_report(
 
     lines: list[str] = [
         f"# Smart-IC — Отчёт по комнатам и независимым датчикам ({target_date}, {tz_name})",
+        *( ["", f"- Инстанс: **{instance_name.strip()}**"] if str(instance_name or "").strip() else [] ),
         "",
         f"- Сформирован: **{local_now.strftime('%Y-%m-%d %H:%M')}**",
         f"- Сутки выборки: **{target_date}** (`00:00`–`24:00` {tz_name})",
@@ -456,4 +460,4 @@ def build_rooms_telemetry_report(
 
     return "\n".join(lines)
 
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/report.py | room_alias in pair report and daily rooms telemetry report
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/report.py | include instance_name in markdown telemetry and rooms reports

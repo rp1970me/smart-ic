@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/storage_profiles.py
 import json
 import uuid
 from typing import Any
@@ -213,7 +213,7 @@ class _ProfilesRulesMixin:
             indent=2,
         )
 
-    def import_all_settings_backup(self, raw_text: str) -> dict[str, int]:
+    def import_all_settings_backup(self, raw_text: str, *, preserve_instance_name: bool = False) -> dict[str, int]:
         s = str(raw_text or "").strip()
         if not s:
             raise ValueError("Файл настроек пуст.")
@@ -287,6 +287,8 @@ class _ProfilesRulesMixin:
             for k, v in local_settings.items():
                 key_s = str(k or "").strip()
                 if key_s:
+                    if preserve_instance_name and key_s == "instance_name":
+                        continue
                     self._conn.execute(
                         "INSERT OR REPLACE INTO local_settings(key, value, updated_at) VALUES (?, ?, ?)",
                         (key_s, "" if v is None else str(v), now_iso),
@@ -517,4 +519,4 @@ class _ProfilesRulesMixin:
                 ),
             )
             self._conn.commit()
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_profiles.py | validate backup rooms/sensors and drop legacy seasonal offsets
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/storage_profiles.py | support preserve_instance_name in import_all_settings_backup

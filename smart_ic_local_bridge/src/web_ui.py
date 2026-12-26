@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -16,6 +16,7 @@ from local_auth import (
 )
 from local_storage import (
     append_log,
+    resolve_instance_info,
     StateStore,
     compute_next_window_boundary_utc,
     default_ic_regulation_rule,
@@ -180,6 +181,7 @@ def handle_settings_get(
         flash_level=str(q.get("lvl") or "ok"),
         base_path=base_path,
         last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
+        instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
 
@@ -924,6 +926,17 @@ def _post_save_tz(ctx: _PostCtx) -> None:
     ctx.section = "system"
 
 
+def _post_save_instance_name(ctx: _PostCtx) -> None:
+    cand = str(ctx.form.get("instance_name") or "").strip()[:64]
+    ctx.store.set_setting("instance_name", cand)
+    if cand:
+        ctx.msg = f"Имя инстанса сохранено: {cand}."
+    else:
+        ctx.msg = "Имя инстанса сброшено на значение по умолчанию."
+    ctx.tab = "settings"
+    ctx.section = "system"
+
+
 def _post_save_weather(ctx: _PostCtx) -> None:
     cur = ctx.store.get_weather_config()
     ignore = str(ctx.form.get("weather_ignore") or "").strip() in ("1", "true", "on")
@@ -1168,6 +1181,7 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "restore_all_settings": _post_restore_all_settings,
     "validate_room": _post_validate_room,
     "save_tz": _post_save_tz,
+    "save_instance_name": _post_save_instance_name,
     "save_season_dates": _post_save_season_dates,
     "save_weather": _post_save_weather,
     "save_room": _post_save_room,
@@ -1291,6 +1305,7 @@ def handle_settings_post(
         flash_level=ctx.lvl,
         validation_result=ctx.val_res,
         base_path=base_path,
+        instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/web_ui.py | simplify _post_save_pair to link existing remote and AC only
+# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/web_ui.py | handle save_instance_name POST and pass instance_info to render_settings_page
