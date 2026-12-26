@@ -1,14 +1,9 @@
 {
-  "build_id": "bld-20261226T1232Z-9a4c7e1b",
+  "build_id": "bld-20261226T1238Z-4c7e1a9d",
   "version": "2.0.47",
   "branch": "local",
-  "commit_message": "bld-20261226T1232Z-9a4c7e1b: add SANDBOX_MODE support for isolated Docker testing",
+  "commit_message": "bld-20261226T1238Z-4c7e1a9d: update test_v246 expected log health badge to OK",
   "files": [
-    "smart_ic_local_bridge/src/config.py",
-    "smart_ic_local_bridge/src/ha_client.py",
-    "smart_ic_local_bridge/src/runner.py",
-    "smart_ic_local_bridge/src/settings_ui.py",
-    "smart_ic_local_bridge/config.yaml",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],
