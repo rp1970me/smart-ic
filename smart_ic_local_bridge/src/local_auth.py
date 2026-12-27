@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261227T1507Z-42ccf0b8 | smart_ic_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -157,16 +157,16 @@ def build_app_origin(headers: dict[str, str] | None) -> str:
 
 
 def resolve_ha_public_base(headers: dict[str, str] | None, ha_public_url: str | None = None) -> str:
-    explicit = str(ha_public_url if ha_public_url is not None else (os.environ.get("HA_PUBLIC_URL", "").strip() or HA_PUBLIC_URL)).strip().rstrip("/")
-    if explicit:
-        if "://" not in explicit:
-            explicit = f"https://{explicit}"
-        return explicit
     origin = build_app_origin(headers)
     parsed = urllib.parse.urlparse(origin)
     hostname = parsed.hostname or "localhost"
     scheme = parsed.scheme or "http"
-    return f"{scheme}://{hostname}:8123"
+    explicit = str(ha_public_url if ha_public_url is not None else (os.environ.get("HA_PUBLIC_URL", "").strip() or HA_PUBLIC_URL)).strip().rstrip("/")
+    if explicit:
+        if "://" not in explicit:
+            explicit = f"{scheme}://{explicit}"
+        return explicit
+    return f"{scheme}://{hostname}"
 
 
 def build_ha_authorize_url(
@@ -270,4 +270,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/local_auth.py | add supervisor auth header, fallback URL and safe error logging in exchange_ha_auth_code
+# BUILD_END: bld-20261227T1507Z-42ccf0b8 | smart_ic_local_bridge/src/local_auth.py | drop hardcoded :8123 fallback and infer scheme for schemeless ha_public_url

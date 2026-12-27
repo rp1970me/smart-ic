@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1221Z-50064e9d | tests/test_smoke.py
+# FILE_BUILD: bld-20261227T1507Z-42ccf0b8 | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1665,8 +1665,53 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(res["statusCode"], 302)
         ex_mock.assert_called_once()
         self.assertEqual(ex_mock.call_args.kwargs.get("ha_base_url"), "http://ha-from-gw:8123")
-        self.assertEqual(ex_mock.call_args.kwargs.get("fallback_base_url"), "http://ha:8123")
+        self.assertEqual(ex_mock.call_args.kwargs.get("fallback_base_url"), "http://ha")
+
+
+    def test_v254_quiet_http_server_and_flexible_ha_public_url(self) -> None:
+        import local_auth
+        import runner
+
+        self.assertEqual(
+            local_auth.resolve_ha_public_base({"Host": "localhost:8098"}, ha_public_url=""),
+            "http://localhost",
+        )
+        self.assertEqual(
+            local_auth.resolve_ha_public_base({"Host": "localhost:8098"}, ha_public_url="ha.local"),
+            "http://ha.local",
+        )
+        self.assertEqual(
+            local_auth.resolve_ha_public_base(
+                {"Host": "ha.local", "X-Forwarded-Proto": "https"},
+                ha_public_url="ha.local",
+            ),
+            "https://ha.local",
+        )
+        self.assertEqual(
+            local_auth.resolve_ha_public_base({"Host": "localhost:8098"}, ha_public_url="http://localhost:8123/"),
+            "http://localhost:8123",
+        )
+
+        srv = runner._QuietThreadingHTTPServer.__new__(runner._QuietThreadingHTTPServer)
+        with unittest.mock.patch.object(runner.ThreadingHTTPServer, "handle_error") as super_err:
+            try:
+                raise ConnectionResetError(104, "Connection reset by peer")
+            except ConnectionResetError:
+                srv.handle_error(None, ("127.0.0.1", 52682))
+            super_err.assert_not_called()
+
+            try:
+                raise BrokenPipeError(32, "Broken pipe")
+            except BrokenPipeError:
+                srv.handle_error(None, ("127.0.0.1", 52683))
+            super_err.assert_not_called()
+
+            try:
+                raise RuntimeError("unexpected")
+            except RuntimeError:
+                srv.handle_error(None, ("127.0.0.1", 52684))
+            super_err.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261227T1221Z-50064e9d | tests/test_smoke.py | add OAuth token exchange gateway.ha_url and supervisor token test
+# BUILD_END: bld-20261227T1507Z-42ccf0b8 | add v2.0.54 tests for quiet socket errors and flexible ha_public_url

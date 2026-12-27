@@ -1,8 +1,9 @@
-# FILE_BUILD: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261227T1507Z-42ccf0b8 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
 import signal
+import sys
 import threading
 import time
 import urllib.parse
@@ -389,6 +390,17 @@ def dispatch_http_request(
     return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "Not found"}
 
 
+_IGNORED_SOCKET_ERRORS = (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)
+
+
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, _IGNORED_SOCKET_ERRORS):
+            return
+        super().handle_error(request, client_address)
+
+
 def make_http_handler(
     store: StateStore,
     gateway: DeviceGateway,
@@ -407,18 +419,27 @@ def make_http_handler(
             try:
                 content_len = int(raw_cl)
             except ValueError:
-                self.send_response(400)
-                self.end_headers()
-                self.wfile.write(b"Invalid Content-Length")
+                try:
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(b"Invalid Content-Length")
+                except _IGNORED_SOCKET_ERRORS:
+                    pass
                 return
             if content_len < 0 or content_len > 10 * 1024 * 1024:
-                self.send_response(413)
-                self.end_headers()
-                self.wfile.write(b"Payload Too Large")
+                try:
+                    self.send_response(413)
+                    self.end_headers()
+                    self.wfile.write(b"Payload Too Large")
+                except _IGNORED_SOCKET_ERRORS:
+                    pass
                 return
             body_text = ""
             if content_len > 0:
-                body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
+                try:
+                    body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
+                except _IGNORED_SOCKET_ERRORS:
+                    return
 
             try:
                 res = dispatch_http_request(
@@ -444,6 +465,8 @@ def make_http_handler(
                     self.wfile.write(body)
                 else:
                     self.wfile.write(str(body).encode("utf-8"))
+            except _IGNORED_SOCKET_ERRORS:
+                return
             finally:
                 store.close_thread_connection()
 
@@ -501,7 +524,7 @@ def main(argv: list[str] | None = None) -> None:
     room_sensors_thread.start()
 
     handler_cls = make_http_handler(store, gateway, cron_status)
-    server = ThreadingHTTPServer((LOCAL_HTTP_HOST, LOCAL_HTTP_PORT), handler_cls)
+    server = _QuietThreadingHTTPServer((LOCAL_HTTP_HOST, LOCAL_HTTP_PORT), handler_cls)
 
     def _shutdown(_signum: int, _frame: Any) -> None:
         stop_event.set()
@@ -524,4 +547,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/runner.py | pass gateway.ha_url and fallback HA base URL to exchange_ha_auth_code
+# BUILD_END: bld-20261227T1507Z-42ccf0b8 | suppress noisy ConnectionResetError/BrokenPipeError socket tracebacks

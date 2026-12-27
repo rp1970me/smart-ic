@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261227T1221Z-50064e9d",
-  "version": "2.0.53",
+  "build_id": "bld-20261227T1507Z-42ccf0b8",
+  "version": "2.0.54",
   "branch": "local",
-  "commit_message": "bld-20261227T1221Z-50064e9d: v2.0.53 fix OAuth /auth/callback gateway.ha_url, supervisor auth header and fallback",
+  "commit_message": "bld-20261227T1507Z-42ccf0b8: v2.0.54 suppress noisy socket reset tracebacks and make ha_public_url port/scheme flexible",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/local_auth.py",
