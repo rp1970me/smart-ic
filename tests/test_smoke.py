@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | tests/test_smoke.py
+# FILE_BUILD: bld-20261227T1118Z-3a7f9c2e | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1595,15 +1595,19 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 
     def test_v251_dockerfile_copies_config_yaml(self) -> None:
+        import config as cfg_mod
         df_path = Path(__file__).resolve().parents[1] / "smart_ic_local_bridge" / "Dockerfile"
         self.assertTrue(df_path.is_file(), f"Missing Dockerfile at {df_path}")
         df_txt = df_path.read_text(encoding="utf-8")
         self.assertIn("COPY config.yaml /app/config.yaml", df_txt)
-        self.assertEqual(
-            re.search(r'(?m)^version:\s*"([^"]+)"', (df_path.parent / "config.yaml").read_text(encoding="utf-8")).group(1),
-            "2.0.51",
-        )
+        cfg_ver = re.search(r'(?m)^version:\s*"([^"]+)"', (df_path.parent / "config.yaml").read_text(encoding="utf-8")).group(1)
+        self.assertEqual(cfg_ver, cfg_mod.ADDON_VERSION)
+
+    def test_v252_dockerfile_has_cmd_run_sh(self) -> None:
+        df_path = Path(__file__).resolve().parents[1] / "smart_ic_local_bridge" / "Dockerfile"
+        df_txt = df_path.read_text(encoding="utf-8")
+        self.assertIn('CMD ["/run.sh"]', df_txt)
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261227T1108Z-9e4b2c7a | tests/test_smoke.py | add Dockerfile config.yaml copy test and v2.0.51 tags
+# BUILD_END: bld-20261227T1118Z-3a7f9c2e | tests/test_smoke.py | add test_v252_dockerfile_has_cmd_run_sh and version-agnostic Dockerfile check

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/Dockerfile
+# FILE_BUILD: bld-20261227T1118Z-3a7f9c2e | smart_ic_local_bridge/Dockerfile
 FROM python:3.12-alpine
 
 ENV PYTHONUNBUFFERED=1 \
@@ -14,4 +14,6 @@ COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 
 EXPOSE 8098
-# BUILD_END: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/Dockerfile | copy config.yaml into /app so ADDON_VERSION resolves cleanly
+
+CMD ["/run.sh"]
+# BUILD_END: bld-20261227T1118Z-3a7f9c2e | smart_ic_local_bridge/Dockerfile | add CMD ["/run.sh"] so container starts addon entrypoint

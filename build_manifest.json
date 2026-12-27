@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261227T1108Z-9e4b2c7a",
-  "version": "2.0.51",
+  "build_id": "bld-20261227T1118Z-3a7f9c2e",
+  "version": "2.0.52",
   "branch": "local",
-  "commit_message": "bld-20261227T1108Z-9e4b2c7a: v2.0.51 copy config.yaml in Dockerfile, show version badge in header, expose service_type/appliance_type/uptime_sec in /health",
+  "commit_message": "bld-20261227T1118Z-3a7f9c2e: v2.0.52 restore CMD [\"/run.sh\"] and config.yaml copy in Dockerfile, header version badge, /health metadata",
   "files": [
     "smart_ic_local_bridge/Dockerfile",
     "smart_ic_local_bridge/config.yaml",
