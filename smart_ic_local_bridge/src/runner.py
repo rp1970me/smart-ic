@@ -1,9 +1,10 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
 import signal
 import threading
+import time
 import urllib.parse
 from datetime import datetime, time as dt_time, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +32,7 @@ from settings_ui import render_room_sensor_day_svg
 from web_ui import handle_settings_get, handle_settings_post
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+PROCESS_STARTED_MONO = time.monotonic()
 
 
 def _build_manifest_json(base_path: str = "") -> str:
@@ -118,6 +120,9 @@ def dispatch_http_request(
                 "ok": bool(db_ok),
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
+                "service_type": "smart_ic",
+                "appliance_type": "air_conditioner",
+                "uptime_sec": max(0, int(time.monotonic() - PROCESS_STARTED_MONO)),
                 "version": ADDON_VERSION,
                 "instance_name": inst_info["instance_name"],
                 "ha_location_name": inst_info["ha_location_name"],
@@ -518,4 +523,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/runner.py | expose instance_name in /health & reports and add POST /api/v1/settings/restore & /api/v1/profiles/restore
+# BUILD_END: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/runner.py | expose service_type, appliance_type, and uptime_sec in /health

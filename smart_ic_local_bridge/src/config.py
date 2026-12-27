@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -107,14 +107,22 @@ def _assets_fingerprint() -> str:
 
 
 def _read_addon_version() -> str:
-    cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
-    try:
-        txt = cfg_path.read_text(encoding="utf-8")
-        m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
-        if m:
-            return m.group(1)
-    except OSError:
-        pass
+    env_ver = os.environ.get("ADDON_VERSION", "").strip()
+    if env_ver:
+        return env_ver
+    candidates = (
+        Path(__file__).resolve().parent.parent / "config.yaml",
+        Path("/app/config.yaml"),
+        Path(__file__).resolve().parent / "config.yaml",
+    )
+    for cfg_path in candidates:
+        try:
+            txt = cfg_path.read_text(encoding="utf-8")
+            m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
+            if m:
+                return m.group(1).strip()
+        except OSError:
+            continue
     return _assets_fingerprint()
 
 
@@ -122,4 +130,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/config.py | add INSTANCE_NAME and SANDBOX_REQUIRE_AUTH config options
+# BUILD_END: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/config.py | support ADDON_VERSION env override and fallback config.yaml paths

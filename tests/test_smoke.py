@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261227T1055Z-c7e3b91a | tests/test_smoke.py
 import json
 import sys
 import tempfile
@@ -1572,6 +1572,27 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_prest["statusCode"], 200)
         self.assertTrue(json.loads(r_prest["body"]).get("ok"))
 
+    def test_v249_health_service_metadata_and_uptime(self) -> None:
+        r_h = self._req("GET", "/health")
+        self.assertEqual(r_h["statusCode"], 200)
+        data = json.loads(r_h["body"])
+        self.assertEqual(data.get("service_type"), "smart_ic")
+        self.assertEqual(data.get("appliance_type"), "air_conditioner")
+        self.assertIsInstance(data.get("uptime_sec"), int)
+        self.assertGreaterEqual(data.get("uptime_sec", -1), 0)
+
+    def test_v250_header_version_badge_and_env_override(self) -> None:
+        import os
+        import config as cfg_mod
+        r_ui = self._req("GET", "/settings", query_params={"tab": "control"})
+        self.assertEqual(r_ui["statusCode"], 200)
+        expected_lbl = cfg_mod.ADDON_VERSION if cfg_mod.ADDON_VERSION.startswith("v") else f"v{cfg_mod.ADDON_VERSION}"
+        self.assertIn(expected_lbl, r_ui["body"])
+
+        with unittest.mock.patch.dict(os.environ, {"ADDON_VERSION": "2.0.50-test"}):
+            self.assertEqual(cfg_mod._read_addon_version(), "2.0.50-test")
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | tests/test_smoke.py | add test_v248 for instance_name, sandbox auth bypass, and restore API
+# BUILD_END: bld-20261227T1055Z-c7e3b91a | tests/test_smoke.py | add tests for /health metadata/uptime and header version badge + ADDON_VERSION env override

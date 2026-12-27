@@ -1,20 +1,12 @@
 {
-  "build_id": "bld-20261226T1525Z-6a9e3c1b",
-  "version": "2.0.48",
+  "build_id": "bld-20261227T1055Z-c7e3b91a",
+  "version": "2.0.50",
   "branch": "local",
-  "commit_message": "bld-20261226T1525Z-6a9e3c1b: v2.0.48 instance_name, sandbox auth bypass, settings/profiles restore API, control badges",
+  "commit_message": "bld-20261227T1055Z-c7e3b91a: v2.0.50 expose service_type/appliance_type/uptime_sec in /health, show version badge in header, support ADDON_VERSION env",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/config.py",
-    "smart_ic_local_bridge/src/local_auth.py",
-    "smart_ic_local_bridge/src/ha_client.py",
-    "smart_ic_local_bridge/src/local_storage.py",
-    "smart_ic_local_bridge/src/storage_profiles.py",
-    "smart_ic_local_bridge/src/report.py",
-    "smart_ic_local_bridge/src/ui_control.py",
-    "smart_ic_local_bridge/src/ui_settings.py",
     "smart_ic_local_bridge/src/settings_ui.py",
-    "smart_ic_local_bridge/src/web_ui.py",
     "smart_ic_local_bridge/src/runner.py",
     "tests/test_smoke.py",
     "build_manifest.json"
