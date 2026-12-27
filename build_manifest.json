@@ -1,9 +1,10 @@
 {
-  "build_id": "bld-20261227T1055Z-c7e3b91a",
-  "version": "2.0.50",
+  "build_id": "bld-20261227T1108Z-9e4b2c7a",
+  "version": "2.0.51",
   "branch": "local",
-  "commit_message": "bld-20261227T1055Z-c7e3b91a: v2.0.50 expose service_type/appliance_type/uptime_sec in /health, show version badge in header, support ADDON_VERSION env",
+  "commit_message": "bld-20261227T1108Z-9e4b2c7a: v2.0.51 copy config.yaml in Dockerfile, show version badge in header, expose service_type/appliance_type/uptime_sec in /health",
   "files": [
+    "smart_ic_local_bridge/Dockerfile",
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/config.py",
     "smart_ic_local_bridge/src/settings_ui.py",

@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261227T1055Z-c7e3b91a | tests/test_smoke.py
+# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | tests/test_smoke.py
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -1593,6 +1594,16 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             self.assertEqual(cfg_mod._read_addon_version(), "2.0.50-test")
 
 
+    def test_v251_dockerfile_copies_config_yaml(self) -> None:
+        df_path = Path(__file__).resolve().parents[1] / "smart_ic_local_bridge" / "Dockerfile"
+        self.assertTrue(df_path.is_file(), f"Missing Dockerfile at {df_path}")
+        df_txt = df_path.read_text(encoding="utf-8")
+        self.assertIn("COPY config.yaml /app/config.yaml", df_txt)
+        self.assertEqual(
+            re.search(r'(?m)^version:\s*"([^"]+)"', (df_path.parent / "config.yaml").read_text(encoding="utf-8")).group(1),
+            "2.0.51",
+        )
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261227T1055Z-c7e3b91a | tests/test_smoke.py | add tests for /health metadata/uptime and header version badge + ADDON_VERSION env override
+# BUILD_END: bld-20261227T1108Z-9e4b2c7a | tests/test_smoke.py | add Dockerfile config.yaml copy test and v2.0.51 tags

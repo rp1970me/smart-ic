@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -189,4 +189,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/settings_ui.py | render addon version badge in header
+# BUILD_END: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/settings_ui.py | render addon version badge in header

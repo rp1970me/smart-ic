@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -130,4 +130,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261227T1055Z-c7e3b91a | smart_ic_local_bridge/src/config.py | support ADDON_VERSION env override and fallback config.yaml paths
+# BUILD_END: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/config.py | support ADDON_VERSION env override and fallback config.yaml paths
