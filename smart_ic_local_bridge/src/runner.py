@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -22,6 +22,7 @@ from local_auth import (
     exchange_ha_auth_code,
     is_request_authenticated,
     render_auth_error_page,
+    resolve_ha_public_base,
     verify_oauth_state,
 )
 from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs, resolve_instance_info
@@ -161,7 +162,7 @@ def dispatch_http_request(
                 "body": render_auth_error_page("Некорректный или устаревший ответ авторизации Home Assistant.", login_url=login_url, base_path=base_path),
             }
         client_id = f"{build_app_origin(hdrs)}/"
-        if not exchange_ha_auth_code(code, client_id, ha_base_url=getattr(gateway, "base_url", "")):
+        if not exchange_ha_auth_code(code, client_id, ha_base_url=getattr(gateway, "ha_url", ""), fallback_base_url=resolve_ha_public_base(hdrs)):
             login_url = build_ha_authorize_url(hdrs, next_url=str(st_data.get("next") or "/settings"))
             return {
                 "statusCode": 401,
@@ -523,4 +524,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/runner.py | expose service_type, appliance_type, and uptime_sec in /health
+# BUILD_END: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/runner.py | pass gateway.ha_url and fallback HA base URL to exchange_ha_auth_code

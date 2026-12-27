@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1118Z-3a7f9c2e | tests/test_smoke.py
+# FILE_BUILD: bld-20261227T1221Z-50064e9d | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1608,6 +1608,65 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         df_txt = df_path.read_text(encoding="utf-8")
         self.assertIn('CMD ["/run.sh"]', df_txt)
 
+
+    def test_v253_oauth_callback_uses_gateway_ha_url_and_supervisor_token(self) -> None:
+        import io
+        import os
+        import urllib.error
+        import local_auth
+        import runner
+
+        seen_calls = []
+
+        class _FakeResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return b'{"access_token": "tok_ok"}'
+
+        def _fake_urlopen(req, timeout=10):
+            hdrs = {k.lower(): v for k, v in req.header_items()}
+            seen_calls.append((req.full_url, hdrs.get("authorization", "")))
+            if req.full_url.startswith("http://supervisor/core"):
+                raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b"bad supervisor"))
+            return _FakeResp()
+
+        with unittest.mock.patch.dict(os.environ, {"SUPERVISOR_TOKEN": "sup_secret_123"}):
+            with unittest.mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                stderr_buf = io.StringIO()
+                with unittest.mock.patch("sys.stderr", stderr_buf):
+                    ok = local_auth.exchange_ha_auth_code(
+                        "auth_code_secret",
+                        "http://ha:8098/",
+                        ha_base_url="http://supervisor/core",
+                        fallback_base_url="http://ha:8123",
+                    )
+        self.assertTrue(ok)
+        self.assertEqual(seen_calls[0][0], "http://supervisor/core/auth/token")
+        self.assertEqual(seen_calls[0][1], "Bearer sup_secret_123")
+        self.assertEqual(seen_calls[1][0], "http://ha:8123/auth/token")
+        self.assertEqual(seen_calls[1][1], "")
+        self.assertNotIn("auth_code_secret", stderr_buf.getvalue())
+        self.assertNotIn("sup_secret_123", stderr_buf.getvalue())
+
+        # Also verify runner passes gateway.ha_url (not non-existent base_url)
+        state = local_auth.create_oauth_state(next_url="/settings")
+        self.gw.ha_url = "http://ha-from-gw:8123"
+        with unittest.mock.patch.object(runner, "exchange_ha_auth_code", return_value=True) as ex_mock:
+            res = self._req(
+                "GET",
+                "/auth/callback",
+                query_params={"code": "c1", "state": state},
+                headers={"Host": "ha:8098"},
+            )
+        self.assertEqual(res["statusCode"], 302)
+        ex_mock.assert_called_once()
+        self.assertEqual(ex_mock.call_args.kwargs.get("ha_base_url"), "http://ha-from-gw:8123")
+        self.assertEqual(ex_mock.call_args.kwargs.get("fallback_base_url"), "http://ha:8123")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261227T1118Z-3a7f9c2e | tests/test_smoke.py | add test_v252_dockerfile_has_cmd_run_sh and version-agnostic Dockerfile check
+# BUILD_END: bld-20261227T1221Z-50064e9d | tests/test_smoke.py | add OAuth token exchange gateway.ha_url and supervisor token test

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -6,6 +6,7 @@ import html
 import json
 import os
 import secrets
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -189,12 +190,21 @@ def build_ha_authorize_url(
     return f"{ha_base}/auth/authorize?{qs}"
 
 
-def exchange_ha_auth_code(code: str, client_id: str, ha_base_url: str = "") -> bool:
+def exchange_ha_auth_code(
+    code: str,
+    client_id: str,
+    ha_base_url: str = "",
+    fallback_base_url: str = "",
+) -> bool:
     clean_code = str(code or "").strip()
     if not clean_code:
         return False
-    base = str(ha_base_url or os.environ.get("HA_URL", "") or "http://supervisor/core").strip().rstrip("/")
-    token_url = f"{base}/auth/token"
+    primary = str(ha_base_url or os.environ.get("HA_URL", "") or "http://supervisor/core").strip().rstrip("/")
+    candidates: list[str] = []
+    for cand in (primary, str(fallback_base_url or "").strip().rstrip("/")):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+
     body = urllib.parse.urlencode(
         {
             "grant_type": "authorization_code",
@@ -202,20 +212,33 @@ def exchange_ha_auth_code(code: str, client_id: str, ha_base_url: str = "") -> b
             "client_id": client_id,
         }
     ).encode("utf-8")
-    req = urllib.request.Request(
-        token_url,
-        data=body,
-        method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            if resp.status != 200:
-                return False
-            data = json.loads(resp.read().decode("utf-8"))
-            return isinstance(data, dict) and bool(str(data.get("access_token") or "").strip())
-    except (urllib.error.URLError, urllib.error.HTTPError, ValueError, json.JSONDecodeError, OSError):
-        return False
+    sup_token = (os.environ.get("SUPERVISOR_TOKEN", "").strip() or os.environ.get("HA_TOKEN", "").strip())
+
+    for base in candidates:
+        token_url = f"{base}/auth/token"
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+        if "supervisor/" in base and sup_token:
+            headers["Authorization"] = f"Bearer {sup_token}"
+        req = urllib.request.Request(token_url, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status != 200:
+                    print(f"[auth] token exchange failed url={token_url} status={resp.status}", file=sys.stderr, flush=True)
+                    continue
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and bool(str(data.get("access_token") or "").strip()):
+                    return True
+                print(f"[auth] token exchange missing access_token url={token_url}", file=sys.stderr, flush=True)
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:200] if exc.fp else ""
+            except Exception:
+                detail = ""
+            print(f"[auth] token exchange HTTP {exc.code} url={token_url} detail={detail}", file=sys.stderr, flush=True)
+        except (urllib.error.URLError, ValueError, json.JSONDecodeError, OSError) as exc:
+            print(f"[auth] token exchange error url={token_url} err={exc}", file=sys.stderr, flush=True)
+    return False
 
 
 def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", base_path: str = "") -> str:
@@ -247,4 +270,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/local_auth.py | bypass OAuth login in SANDBOX_MODE unless SANDBOX_REQUIRE_AUTH is set
+# BUILD_END: bld-20261227T1221Z-50064e9d | smart_ic_local_bridge/src/local_auth.py | add supervisor auth header, fallback URL and safe error logging in exchange_ha_auth_code
