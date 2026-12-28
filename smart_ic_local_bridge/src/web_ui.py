@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -347,6 +347,7 @@ def _post_control_modes(ctx: _PostCtx) -> None:
                 "last_reason": "manual_cycle_start",
             },
         )
+        append_log("ic_window_override", {"device_id": ctx.dev_id, "action": "cycle_start", "mode": "force_in", "until": until_iso})
         ctx.msg = f"Цикл запущен досрочно (до {until_hhmm})."
         return
     off_ok = True
@@ -373,6 +374,7 @@ def _post_control_modes(ctx: _PostCtx) -> None:
             "last_reason": "manual_cycle_stop",
         },
     )
+    append_log("ic_window_override", {"device_id": ctx.dev_id, "action": "cycle_stop", "mode": "force_out", "until": until_iso, "off_ok": off_ok}, level="info" if off_ok else "warn")
     if off_ok:
         ctx.msg = f"Цикл завершён досрочно (до {until_hhmm})."
     else:
@@ -1308,4 +1310,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/web_ui.py | handle save_instance_name POST and pass instance_info to render_settings_page
+# BUILD_END: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/web_ui.py | log manual cycle_start and cycle_stop window overrides

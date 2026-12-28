@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -224,13 +224,36 @@ class DeviceGateway:
             return data
         return None
 
-    def call_service(self, domain: str, service: str, data: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    def call_service(
+        self,
+        domain: str,
+        service: str,
+        data: dict[str, Any],
+        *,
+        max_attempts: int = 3,
+    ) -> tuple[bool, dict[str, Any]]:
         if self.sandbox_mode:
             return True, {"status": 200, "elapsed_ms": 0.0, "sandbox": True, "resp": {"sandbox_blocked": True, "domain": domain, "service": service, "data": data}}
         t0 = time.monotonic()
-        status, resp = self._rest_json(f"/api/services/{domain}/{service}", method="POST", body=data)
+        attempts = max(1, int(max_attempts))
+        status = 0
+        resp: Any = {}
+        used = 0
+        for attempt in range(1, attempts + 1):
+            used = attempt
+            status, resp = self._rest_json(f"/api/services/{domain}/{service}", method="POST", body=data)
+            if status in (200, 201):
+                break
+            if status != 0 and status < 500:
+                break
+            if attempt < attempts:
+                time.sleep(0.5 * attempt)
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
-        return (status in (200, 201)), {"status": status, "elapsed_ms": elapsed_ms, "resp": resp}
+        ok = status in (200, 201)
+        meta: dict[str, Any] = {"status": status, "elapsed_ms": elapsed_ms, "resp": resp}
+        if used > 1:
+            meta["attempts"] = used
+        return ok, meta
 
     def _ws_url_parts(self) -> tuple[bool, str, int, str]:
         parsed = urllib.parse.urlparse(self.ha_url)
@@ -605,4 +628,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ha_client.py | add cached get_location_name() from HA /api/config
+# BUILD_END: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/ha_client.py | add short retry on 5xx and timeout in call_service

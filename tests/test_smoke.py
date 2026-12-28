@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1507Z-42ccf0b8 | tests/test_smoke.py
+# FILE_BUILD: bld-20261228T0630Z-8b4d1f2e | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1712,6 +1712,59 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
                 srv.handle_error(None, ("127.0.0.1", 52684))
             super_err.assert_called_once()
 
+    def test_v255_call_service_retry_and_window_override_log(self) -> None:
+        import ha_client
+        import local_storage
+
+        gw = DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", timeout=1.0)
+        calls = {"n": 0}
+
+        def fake_rest(path: str, method: str = "GET", body=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return 0, {"error": "timed out"}
+            return 200, []
+
+        with unittest.mock.patch.object(gw, "_rest_json", side_effect=fake_rest), unittest.mock.patch("ha_client.time.sleep") as m_sleep:
+            ok, meta = gw.call_service("remote", "send_command", {"entity_id": "remote.test"})
+        self.assertTrue(ok)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(meta.get("attempts"), 2)
+        m_sleep.assert_called_once()
+
+        with unittest.mock.patch.object(gw, "_rest_json", return_value=(404, {"error": "not found"})), unittest.mock.patch("ha_client.time.sleep") as m_sleep:
+            ok404, meta404 = gw.call_service("remote", "send_command", {"entity_id": "remote.test"})
+        self.assertFalse(ok404)
+        self.assertNotIn("attempts", meta404)
+        m_sleep.assert_not_called()
+
+        self.store.upsert_device({
+            "device_id": "lg_bed",
+            "device_name": "AC Bedroom",
+            "remote_entity": "remote.bed",
+            "temperature_sensor": "sensor.bed_t",
+            "season_mode": "winter",
+            "assumed_is_on": False,
+        })
+        self.store.upsert_regulation_rule({
+            "device_id": "lg_bed",
+            "device_name": "AC Bedroom",
+            "window_start": "21:00",
+            "window_end": "10:00",
+        })
+        res = self._req("POST", "/settings", body_text="action=control_modes&device_id=lg_bed&mode_cmd=cycle_start")
+        self.assertEqual(res["statusCode"], 302)
+        logs = local_storage.read_recent_logs(tail=20)
+        self.assertTrue(
+            any(
+                l.get("event") == "ic_window_override"
+                and (l.get("data") or {}).get("device_id") == "lg_bed"
+                and (l.get("data") or {}).get("action") == "cycle_start"
+                for l in logs
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261227T1507Z-42ccf0b8 | add v2.0.54 tests for quiet socket errors and flexible ha_public_url
+# BUILD_END: bld-20261228T0630Z-8b4d1f2e | tests/test_smoke.py | add v2.0.55 tests for call_service retry and window override log
