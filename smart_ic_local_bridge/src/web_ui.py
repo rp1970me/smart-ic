@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -992,6 +992,53 @@ def _post_save_weather(ctx: _PostCtx) -> None:
     else:
         ctx.msg = "Настройки погоды сохранены."
 
+def _post_gen_pair_code(ctx: _PostCtx) -> None:
+    code, _exp = ctx.store.create_pair_code(ttl_sec=120)
+    ctx.msg_txt = f"Одноразовый код привязки (2 мин): {code}"
+
+
+def _post_revoke_controller(ctx: _PostCtx) -> None:
+    kid = str(ctx.form.get("kid") or "").strip()
+    if ctx.store.delete_trusted_controller(kid):
+        ctx.msg_txt = f"Контроллер {kid} отозван."
+    else:
+        ctx.msg_txt, ctx.msg_kind = f"Контроллер {kid} не найден.", "err"
+
+
+def _post_save_controller_cidrs(ctx: _PostCtx) -> None:
+    kid = str(ctx.form.get("kid") or "").strip()
+    ctrl = ctx.store.get_trusted_controller(kid)
+    if not ctrl:
+        ctx.msg_txt, ctx.msg_kind = f"Контроллер {kid} не найден.", "err"
+        return
+    del_cidr = str(ctx.form.get("del_cidr") or "").strip()
+    enabled_vals = set(ctx.form.get_list("cidr_enabled") if hasattr(ctx.form, "get_list") else [])
+    if not enabled_vals:
+        raw_en = ctx.form.get("cidr_enabled")
+        if isinstance(raw_en, list):
+            enabled_vals = {str(x).strip() for x in raw_en}
+        elif raw_en:
+            enabled_vals = {str(raw_en).strip()}
+    updated: list[dict] = []
+    for item in ctrl.get("allowed_cidrs") or []:
+        c_str = str(item.get("cidr") or "").strip()
+        if not c_str or (del_cidr and c_str == del_cidr):
+            continue
+        updated.append({"cidr": c_str, "enabled": c_str in enabled_vals})
+    new_cidr = str(ctx.form.get("new_cidr") or "").strip()
+    if new_cidr:
+        import ipaddress
+        try:
+            norm = str(ipaddress.ip_network(new_cidr, strict=False))
+            if not any(x["cidr"] == norm for x in updated):
+                updated.append({"cidr": norm, "enabled": True})
+        except ValueError:
+            ctx.msg_txt, ctx.msg_kind = f"Некорректный CIDR: {new_cidr}", "err"
+            return
+    ctx.store.update_controller_cidrs(kid, updated)
+    ctx.msg_txt = "Доверенные сети контроллера обновлены."
+
+
 def _post_save_season_dates(ctx: _PostCtx) -> None:
     ctx.store.set_season_config(
         {
@@ -1185,6 +1232,9 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], None]] = {
     "save_tz": _post_save_tz,
     "save_instance_name": _post_save_instance_name,
     "save_season_dates": _post_save_season_dates,
+    "gen_pair_code": _post_gen_pair_code,
+    "revoke_controller": _post_revoke_controller,
+    "save_controller_cidrs": _post_save_controller_cidrs,
     "save_weather": _post_save_weather,
     "save_room": _post_save_room,
     "delete_room": _post_delete_room,
@@ -1310,4 +1360,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/web_ui.py | log manual cycle_start and cycle_stop window overrides
+# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/web_ui.py | add POST handlers for pair code generation and trusted controller allowed_cidrs

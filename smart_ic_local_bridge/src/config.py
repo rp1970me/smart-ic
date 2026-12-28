@@ -1,18 +1,46 @@
-# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
 import re
+import secrets
 from pathlib import Path
 from datetime import timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/smart_ic_local.db").strip() or "/data/smart_ic_local.db"
+
+
+def resolve_or_create_secret_key(db_path: str = LOCAL_DB_PATH) -> str:
+    env_key = os.environ.get("SECRET_KEY", "").strip()
+    if env_key:
+        return env_key
+    base_dir = Path("/data") if db_path == ":memory:" else Path(db_path).parent
+    if not str(base_dir).strip() or str(base_dir) == ".":
+        return ""
+    key_file = base_dir / "secret.key"
+    try:
+        if key_file.is_file():
+            existing = key_file.read_text(encoding="utf-8").strip()
+            if len(existing) >= 32:
+                return existing
+        base_dir.mkdir(parents=True, exist_ok=True)
+        generated = secrets.token_hex(32)
+        key_file.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(key_file, 0o600)
+        except OSError:
+            pass
+        return generated
+    except OSError:
+        return ""
+
+
+SECRET_KEY = resolve_or_create_secret_key()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
 SANDBOX_MODE = os.environ.get("SANDBOX_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
 SANDBOX_REQUIRE_AUTH = os.environ.get("SANDBOX_REQUIRE_AUTH", "false").strip().lower() in ("true", "1", "yes", "on")
 
-LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/smart_ic_local.db").strip() or "/data/smart_ic_local.db"
 LOCAL_LOG_DIR = os.environ.get("LOCAL_LOG_DIR", "/data/logs").strip() or "/data/logs"
 LOCAL_HTTP_HOST = os.environ.get("LOCAL_HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0"
 LOCAL_HTTP_PORT = int(os.environ.get("LOCAL_HTTP_PORT", "8098"))
@@ -130,4 +158,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/config.py | support ADDON_VERSION env override and fallback config.yaml paths
+# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/config.py | auto-generate persistent SECRET_KEY in /data when env is absent

@@ -1,12 +1,19 @@
 {
-  "build_id": "bld-20261228T0630Z-8b4d1f2e",
-  "version": "2.0.55",
+  "build_id": "bld-20261228T0810Z-6c4e2a9d",
+  "version": "2.0.56",
   "branch": "local",
-  "commit_message": "bld-20261228T0630Z-8b4d1f2e: v2.0.55 retry 5xx/timeout in call_service and window override log",
+  "commit_message": "bld-20261228T0810Z-6c4e2a9d: v2.0.56 Stage 2 security (Ed25519 + allowed_cidrs, handoff, pair code, instance_uuid/host_id, system-admin OAuth)",
   "files": [
+    "smart_ic_local_bridge/Dockerfile",
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/ha_client.py",
+    "smart_ic_local_bridge/src/config.py",
+    "smart_ic_local_bridge/src/storage_schema.py",
+    "smart_ic_local_bridge/src/local_storage.py",
+    "smart_ic_local_bridge/src/local_auth.py",
+    "smart_ic_local_bridge/src/runner.py",
+    "smart_ic_local_bridge/src/ui_settings.py",
     "smart_ic_local_bridge/src/web_ui.py",
+    "tests/test_techdebt_v5.py",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],

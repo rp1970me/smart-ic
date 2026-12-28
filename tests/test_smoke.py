@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0630Z-8b4d1f2e | tests/test_smoke.py
+# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | tests/test_smoke.py
 import json
 import re
 import sys
@@ -898,7 +898,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         import sqlite3
         from local_storage import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 6)
+        self.assertEqual(SCHEMA_VERSION, 7)
         v1_db = Path(self.tmp.name) / "v1_db.db"
         conn = sqlite3.connect(str(v1_db))
         conn.executescript(
@@ -978,7 +978,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
         migrated = StateStore(str(v1_db))
         try:
-            self.assertEqual(migrated.get_schema_version(), 6)
+            self.assertEqual(migrated.get_schema_version(), 7)
             baks = list((v1_db.parent / "backups").glob("v1_db_pre_v*_from_v1_*.db"))
             self.assertEqual(len(baks), 1)
             cols = [str(r["name"]) for r in migrated._conn.execute("PRAGMA table_info(ic_devices)").fetchall()]
@@ -1765,6 +1765,167 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         )
 
 
+    def test_v256_stage2_ed25519_cidrs_handoff_and_admin_check(self) -> None:
+        import base64
+        import json
+        import os
+        import tempfile
+        import time
+        import urllib.parse
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        import config as cfg_mod
+        import local_auth
+        import local_storage
+        import runner
+
+        def _b64u(b: bytes) -> str:
+            return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
+
+        def _sign_token(priv: Ed25519PrivateKey, kid: str, aud: str, jti: str, ttl: int = 30) -> str:
+            now = int(time.time())
+            h = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": kid}, separators=(",", ":")).encode("utf-8"))
+            p = _b64u(json.dumps({"iss": "climate-superadmin", "aud": aud, "iat": now, "exp": now + ttl, "jti": jti}, separators=(",", ":")).encode("utf-8"))
+            sig = _b64u(priv.sign(f"{h}.{p}".encode("ascii")))
+            return f"{h}.{p}.{sig}"
+
+        # 1. Persistent SECRET_KEY auto-generation
+        with tempfile.TemporaryDirectory() as tmp:
+            db_p = os.path.join(tmp, "smart_ic_local.db")
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("SECRET_KEY", None)
+                k1 = cfg_mod.resolve_or_create_secret_key(db_p)
+                k2 = cfg_mod.resolve_or_create_secret_key(db_p)
+            self.assertGreaterEqual(len(k1), 64)
+            self.assertEqual(k1, k2)
+
+        # 2. /health exposes instance_uuid, host_id, runtime_mode
+        h_res = self._req("GET", "/health")
+        self.assertEqual(h_res["statusCode"], 200)
+        h_data = json.loads(h_res["body"])
+        inst_uuid = h_data.get("instance_uuid")
+        self.assertTrue(inst_uuid)
+        self.assertTrue(h_data.get("host_id"))
+        self.assertIn(h_data.get("runtime_mode"), ("ha_addon", "standalone"))
+
+        # 3. Pair code burn after 3 wrong attempts, then successful pair with disabled 192.168.1.0/24
+        priv = Ed25519PrivateKey.generate()
+        pub_b64 = _b64u(priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+        kid = "ctrl-k1"
+        code1, _ = self.store.create_pair_code(ttl_sec=120)
+        for _ in range(3):
+            bad_p = self._req(
+                "POST",
+                "/api/v1/auth/pair",
+                body_text=json.dumps({"code": "000000", "kid": kid, "pubkey_b64": pub_b64}),
+                client_ip="192.168.1.50",
+            )
+            self.assertEqual(bad_p["statusCode"], 403)
+        # Even the real code is now burned
+        burned_p = self._req(
+            "POST",
+            "/api/v1/auth/pair",
+            body_text=json.dumps({"code": code1, "kid": kid, "pubkey_b64": pub_b64}),
+            client_ip="192.168.1.50",
+        )
+        self.assertEqual(burned_p["statusCode"], 403)
+
+        code2, _ = self.store.create_pair_code(ttl_sec=120)
+        ok_p = self._req(
+            "POST",
+            "/api/v1/auth/pair",
+            body_text=json.dumps({"code": code2, "kid": kid, "pubkey_b64": pub_b64, "label": "Superadmin"}),
+            client_ip="192.168.1.50",
+        )
+        self.assertEqual(ok_p["statusCode"], 200)
+        ctrl = self.store.get_trusted_controller(kid)
+        self.assertIsNotNone(ctrl)
+        self.assertEqual(ctrl["allowed_cidrs"], [{"cidr": "192.168.1.0/24", "enabled": False}])
+
+        # 4. Untrusted network (192.168.1.0/24 is disabled by default) -> 403 ip_not_allowed even with valid Ed25519
+        tok1 = _sign_token(priv, kid, inst_uuid, "jti-1")
+        r_denied = self._req(
+            "POST",
+            "/api/v1/auth/handoff",
+            headers={"Authorization": f"Bearer {tok1}"},
+            client_ip="192.168.1.50",
+        )
+        self.assertEqual(r_denied["statusCode"], 403)
+        self.assertIn("ip_not_allowed", r_denied["body"])
+
+        # Enable 192.168.1.0/24 via System settings UI POST
+        res_en = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "section": "system"},
+            headers=self._auth_headers(),
+            body_text=urllib.parse.urlencode({"action": "save_controller_cidrs", "kid": kid, "cidr_enabled": "192.168.1.0/24"}),
+        )
+        self.assertEqual(res_en["statusCode"], 302)
+
+        # Still denied from untrusted IP 10.99.0.5
+        tok2 = _sign_token(priv, kid, inst_uuid, "jti-2")
+        r_other = self._req(
+            "GET",
+            "/api/v1/settings/backup",
+            headers={"Authorization": f"Bearer {tok2}"},
+            client_ip="10.99.0.5",
+        )
+        self.assertEqual(r_other["statusCode"], 403)
+
+        # Allowed from 192.168.1.50 with valid signature + single-use jti
+        tok3 = _sign_token(priv, kid, inst_uuid, "jti-3")
+        r_bkp = self._req(
+            "GET",
+            "/api/v1/settings/backup",
+            headers={"Authorization": f"Bearer {tok3}"},
+            client_ip="192.168.1.50",
+        )
+        self.assertEqual(r_bkp["statusCode"], 200)
+        self.assertNotIn("trusted_controllers", r_bkp["body"])
+        self.assertNotIn(pub_b64, r_bkp["body"])
+
+        # Replay same jti -> 401
+        r_replay = self._req(
+            "GET",
+            "/api/v1/settings/backup",
+            headers={"Authorization": f"Bearer {tok3}"},
+            client_ip="192.168.1.50",
+        )
+        self.assertEqual(r_replay["statusCode"], 401)
+        self.assertIn("jti_replay", r_replay["body"])
+
+        # 5. Browser handoff ticket (single-use)
+        tok4 = _sign_token(priv, kid, inst_uuid, "jti-4")
+        r_ho = self._req(
+            "POST",
+            "/api/v1/auth/handoff",
+            headers={"Authorization": f"Bearer {tok4}"},
+            client_ip="192.168.1.50",
+        )
+        self.assertEqual(r_ho["statusCode"], 200)
+        ticket = json.loads(r_ho["body"])["ticket"]
+
+        r_go = self._req("GET", "/auth/handoff", query_params={"ticket": ticket})
+        self.assertEqual(r_go["statusCode"], 302)
+        self.assertIn(cfg_mod.SETTINGS_COOKIE_NAME, r_go["headers"].get("Set-Cookie", ""))
+
+        r_go2 = self._req("GET", "/auth/handoff", query_params={"ticket": ticket})
+        self.assertEqual(r_go2["statusCode"], 401)
+
+        # 6. HA OAuth rejects non-system-admin user
+        class _FakeResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b'{"access_token": "tok_user"}'
+
+        with unittest.mock.patch("urllib.request.urlopen", return_value=_FakeResp()), unittest.mock.patch.object(
+            local_auth, "verify_ha_user_is_admin", return_value=False
+        ):
+            self.assertFalse(local_auth.exchange_ha_auth_code("c1", "http://ha:8098/", ha_base_url="http://ha:8123"))
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261228T0630Z-8b4d1f2e | tests/test_smoke.py | add v2.0.55 tests for call_service retry and window override log
+# BUILD_END: bld-20261228T0810Z-6c4e2a9d | tests/test_smoke.py | add v2.0.56 Stage 2 security tests (Ed25519, allowed_cidrs, handoff, pair code, system-admin)

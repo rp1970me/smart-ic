@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1507Z-42ccf0b8 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -21,12 +21,25 @@ from local_auth import (
     build_ha_authorize_url,
     create_session_token,
     exchange_ha_auth_code,
+    extract_controller_token,
     is_request_authenticated,
+    parse_ed25519_pubkey,
     render_auth_error_page,
     resolve_ha_public_base,
+    verify_controller_request,
     verify_oauth_state,
 )
-from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs, resolve_instance_info
+from local_storage import (
+    StateStore,
+    append_log,
+    device_row_to_ui_dict,
+    read_raw_log_text,
+    read_recent_logs,
+    resolve_host_id,
+    resolve_instance_info,
+    resolve_instance_uuid,
+    resolve_runtime_mode,
+)
 from report import build_markdown_report, build_report_filename, build_rooms_telemetry_report
 from utils import extract_ingress_path
 from validator import validate_room_settings
@@ -126,6 +139,9 @@ def dispatch_http_request(
                 "appliance_type": "air_conditioner",
                 "uptime_sec": max(0, int(time.monotonic() - PROCESS_STARTED_MONO)),
                 "version": ADDON_VERSION,
+                "instance_uuid": resolve_instance_uuid(store.db_path),
+                "host_id": resolve_host_id(store.db_path),
+                "runtime_mode": resolve_runtime_mode(),
                 "instance_name": inst_info["instance_name"],
                 "ha_location_name": inst_info["ha_location_name"],
                 "rooms": rooms_cnt,
@@ -181,13 +197,86 @@ def dispatch_http_request(
             "body": "",
         }
 
+    if clean_path == "/auth/handoff" and m == "GET":
+        ticket = str(q.get("ticket") or "").strip()
+        consumed = store.consume_handoff_ticket(ticket)
+        if not consumed:
+            return {
+                "statusCode": 401,
+                "headers": {"Content-Type": "text/html; charset=utf-8"},
+                "body": render_auth_error_page("Одноразовая ссылка входа недействительна или истекла.", login_url=f"{base_path}/settings", base_path=base_path),
+            }
+        return {
+            "statusCode": 302,
+            "headers": {
+                "Location": f"{base_path}/settings",
+                "Set-Cookie": build_auth_cookie_header(create_session_token()),
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+            "body": "",
+        }
+
     if clean_path == "/settings":
         if m == "POST":
             return handle_settings_post(store, gateway, body_text, q, hdrs, client_ip=client_ip)
         return handle_settings_get(store, gateway, q, hdrs, cron_status=cron_status, client_ip=client_ip)
 
     if clean_path.startswith("/api/v1/"):
-        if not is_request_authenticated(hdrs, client_ip=client_ip):
+        inst_uuid = resolve_instance_uuid(store.db_path)
+        if clean_path == "/api/v1/auth/pair" and m == "POST":
+            try:
+                payload = json.loads(body_text) if body_text.strip() else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+            if not isinstance(payload, dict):
+                return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+            ok_code, code_err = store.verify_and_consume_pair_code(str(payload.get("code") or ""))
+            if not ok_code:
+                append_log("controller_pair_failed", {"reason": code_err, "client_ip": client_ip}, level="warn")
+                return _json_response({"ok": False, "error": code_err}, status_code=403)
+            kid = str(payload.get("kid") or "").strip()
+            pub_b64 = str(payload.get("pubkey_b64") or "").strip()
+            label = str(payload.get("label") or "Climate Superadmin").strip()
+            try:
+                parse_ed25519_pubkey(pub_b64)
+            except Exception as exc:
+                return _json_response({"ok": False, "error": f"invalid_pubkey: {exc}"}, status_code=400)
+            ctrl = store.upsert_trusted_controller(
+                kid=kid,
+                pubkey_b64=pub_b64,
+                allowed_cidrs=payload.get("allowed_cidrs"),
+                label=label,
+            )
+            append_log("controller_paired", {"kid": kid, "label": label, "client_ip": client_ip})
+            return _json_response(
+                {
+                    "ok": True,
+                    "instance_uuid": inst_uuid,
+                    "host_id": resolve_host_id(store.db_path),
+                    "runtime_mode": resolve_runtime_mode(),
+                    "controller": ctrl,
+                }
+            )
+
+        if clean_path == "/api/v1/auth/handoff" and m == "POST":
+            ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
+            if not ok_ctrl:
+                append_log("controller_auth_failed", {"path": clean_path, "reason": reason, "client_ip": client_ip, **(meta or {})}, level="warn")
+                sc = 403 if reason == "ip_not_allowed" else 401
+                return _json_response({"ok": False, "error": reason}, status_code=sc)
+            ticket = store.create_handoff_ticket(str((meta or {}).get("kid") or ""), ttl_sec=30)
+            return _json_response({"ok": True, "ticket": ticket, "ttl_sec": 30, "instance_uuid": inst_uuid})
+
+        ctrl_token = extract_controller_token(hdrs)
+        if ctrl_token:
+            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs"):
+                return _json_response({"ok": False, "error": "forbidden_endpoint_for_controller"}, status_code=403)
+            ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
+            if not ok_ctrl:
+                append_log("controller_auth_failed", {"path": clean_path, "reason": reason, "client_ip": client_ip, **(meta or {})}, level="warn")
+                sc = 403 if reason == "ip_not_allowed" else 401
+                return _json_response({"ok": False, "error": reason}, status_code=sc)
+        elif not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
             rooms = [device_row_to_ui_dict(r) for r in store.list_device_states()]
@@ -547,4 +636,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261227T1507Z-42ccf0b8 | suppress noisy ConnectionResetError/BrokenPipeError socket tracebacks
+# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/runner.py | expose instance_uuid/host_id/runtime_mode in /health and add Ed25519 pair/handoff/controller auth

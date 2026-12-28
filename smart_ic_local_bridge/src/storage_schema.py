@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _parse_json_dict, _utc_iso, _utc_now
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -228,6 +228,39 @@ class _SchemaMixin:
             """
             CREATE INDEX IF NOT EXISTS idx_ic_room_sensor_telemetry_expires
                 ON ic_room_sensor_telemetry(expires_at)
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS trusted_controllers (
+                kid TEXT PRIMARY KEY,
+                pubkey_b64 TEXT NOT NULL,
+                allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
+                label TEXT NOT NULL DEFAULT '',
+                expires_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS auth_jti_replay (
+                jti TEXT PRIMARY KEY,
+                expires_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS auth_handoff_tickets (
+                ticket_hash TEXT PRIMARY KEY,
+                kid TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS auth_pair_codes (
+                code_hash TEXT PRIMARY KEY,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 3,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
             """,
         ]
         for stmt in ddl_statements:
@@ -582,6 +615,9 @@ class _SchemaMixin:
 
     def _migrate_v5_to_v6_locked(self) -> None:
         self._create_base_tables_locked()
+
+    def _migrate_v6_to_v7_locked(self) -> None:
+        self._create_base_tables_locked()
         cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(ic_room_sensors)").fetchall()}
         if "rules_json" not in cols:
             self._conn.execute("ALTER TABLE ic_room_sensors ADD COLUMN rules_json TEXT NOT NULL DEFAULT '{}'")
@@ -630,6 +666,7 @@ class _SchemaMixin:
                 4: self._migrate_v3_to_v4_locked,
                 5: self._migrate_v4_to_v5_locked,
                 6: self._migrate_v5_to_v6_locked,
+                7: self._migrate_v6_to_v7_locked,
             }
             self._conn.execute("PRAGMA foreign_keys=OFF;")
             try:
@@ -724,4 +761,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261225T1058Z-4e8a1c9d | smart_ic_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 6 and add rules_json to ic_room_sensors
+# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 7 with trusted_controllers and auth replay/ticket/pair tables
