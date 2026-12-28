@@ -1,10 +1,11 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/Dockerfile
+# FILE_BUILD: bld-20261228T1620Z-9a4e1c7b | smart_ic_local_bridge/Dockerfile
 FROM python:3.12-alpine
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-RUN apk add --no-cache tzdata py3-cryptography
+RUN apk add --no-cache tzdata \
+    && pip install --no-cache-dir cryptography
 
 WORKDIR /app
 COPY config.yaml /app/config.yaml
@@ -16,4 +17,4 @@ RUN chmod a+x /run.sh
 EXPOSE 8098
 
 CMD ["/run.sh"]
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/Dockerfile | add py3-cryptography for Ed25519 controller auth
+# BUILD_END: bld-20261228T1620Z-9a4e1c7b | smart_ic_local_bridge/Dockerfile | install cryptography via pip for python3.12-alpine

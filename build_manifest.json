@@ -1,20 +1,11 @@
 {
-  "build_id": "bld-20261228T0810Z-6c4e2a9d",
+  "build_id": "bld-20261228T1620Z-9a4e1c7b",
   "version": "2.0.56",
   "branch": "local",
-  "commit_message": "bld-20261228T0810Z-6c4e2a9d: v2.0.56 Stage 2 security (Ed25519 + allowed_cidrs, handoff, pair code, instance_uuid/host_id, system-admin OAuth)",
+  "commit_message": "bld-20261228T1620Z-9a4e1c7b: v2.0.56 fix cryptography install in CI gate and Dockerfile",
   "files": [
+    ".github/workflows/deploy.yml",
     "smart_ic_local_bridge/Dockerfile",
-    "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/config.py",
-    "smart_ic_local_bridge/src/storage_schema.py",
-    "smart_ic_local_bridge/src/local_storage.py",
-    "smart_ic_local_bridge/src/local_auth.py",
-    "smart_ic_local_bridge/src/runner.py",
-    "smart_ic_local_bridge/src/ui_settings.py",
-    "smart_ic_local_bridge/src/web_ui.py",
-    "tests/test_techdebt_v5.py",
-    "tests/test_smoke.py",
     "build_manifest.json"
   ],
   "post_deploy": ""
