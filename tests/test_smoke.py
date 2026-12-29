@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0910Z-5e2b7a4c | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1454Z-8d4e2a1f | tests/test_smoke.py
 import json
 import re
 import sys
@@ -189,6 +189,58 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         ctrl2 = self.store.get_control_state("bedroom")
         self.assertFalse(ctrl2["pending_window_off"])
         self.assertEqual(len(self.gw.calls), 1)
+
+
+    def test_v257_controller_pair_code_and_cidr_flash_messages(self) -> None:
+        import urllib.parse
+
+        res_gen = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "section": "system"},
+            headers=self._auth_headers(),
+            body_text="action=gen_pair_code",
+        )
+        self.assertEqual(res_gen["statusCode"], 302)
+        loc_gen = res_gen["headers"]["Location"]
+        q_gen = urllib.parse.parse_qs(urllib.parse.urlparse(loc_gen).query)
+        self.assertIn("msg", q_gen)
+        self.assertIn("Одноразовый код привязки", q_gen["msg"][0])
+        self.assertEqual(q_gen.get("lvl"), ["ok"])
+
+        page_gen = self._req(
+            "GET",
+            "/settings",
+            query_params={"tab": "settings", "section": "system", "msg": q_gen["msg"][0], "lvl": "ok"},
+            headers=self._auth_headers(),
+        )
+        self.assertEqual(page_gen["statusCode"], 200)
+        self.assertIn(q_gen["msg"][0], page_gen["body"])
+
+        res_rev = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "section": "system"},
+            headers=self._auth_headers(),
+            body_text="action=revoke_controller&kid=missing_kid",
+        )
+        self.assertEqual(res_rev["statusCode"], 302)
+        q_rev = urllib.parse.parse_qs(urllib.parse.urlparse(res_rev["headers"]["Location"]).query)
+        self.assertEqual(q_rev.get("lvl"), ["err"])
+        self.assertIn("не найден", q_rev.get("msg", [""])[0])
+
+        self.store.upsert_trusted_controller(kid="kid-v257", pubkey_b64="pub-b64", allowed_cidrs=[{"cidr": "172.18.0.0/16", "enabled": True}], label="Test")
+        res_bad_cidr = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "section": "system"},
+            headers=self._auth_headers(),
+            body_text="action=save_controller_cidrs&kid=kid-v257&new_cidr=bad_cidr",
+        )
+        self.assertEqual(res_bad_cidr["statusCode"], 302)
+        q_bad = urllib.parse.parse_qs(urllib.parse.urlparse(res_bad_cidr["headers"]["Location"]).query)
+        self.assertEqual(q_bad.get("lvl"), ["err"])
+        self.assertIn("Некорректный CIDR", q_bad.get("msg", [""])[0])
 
     def test_validator_and_http_onboarding(self) -> None:
         r_health = self._req("GET", "/health")
@@ -1967,4 +2019,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T0910Z-5e2b7a4c | tests/test_smoke.py | test /health listen_ports and Supervisor port mapping
+# BUILD_END: bld-20261229T1454Z-8d4e2a1f | tests/test_smoke.py | add test_v257_controller_pair_code_and_cidr_flash_messages

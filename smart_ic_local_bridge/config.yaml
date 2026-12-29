@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20261229T1454Z-8d4e2a1f | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
-version: "2.0.56"
+version: "2.0.57"
 slug: "smart_ic_local_bridge"
 description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
 arch:
@@ -29,4 +29,4 @@ schema:
   instance_name: str?
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/config.yaml | add hassio_api for Supervisor port mapping in /health
+# BUILD_END: bld-20261229T1454Z-8d4e2a1f | smart_ic_local_bridge/config.yaml | bump version to 2.0.57

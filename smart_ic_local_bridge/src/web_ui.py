@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1454Z-8d4e2a1f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -994,22 +994,22 @@ def _post_save_weather(ctx: _PostCtx) -> None:
 
 def _post_gen_pair_code(ctx: _PostCtx) -> None:
     code, _exp = ctx.store.create_pair_code(ttl_sec=120)
-    ctx.msg_txt = f"Одноразовый код привязки (2 мин): {code}"
+    ctx.msg = f"Одноразовый код привязки (2 мин): {code}"
 
 
 def _post_revoke_controller(ctx: _PostCtx) -> None:
     kid = str(ctx.form.get("kid") or "").strip()
     if ctx.store.delete_trusted_controller(kid):
-        ctx.msg_txt = f"Контроллер {kid} отозван."
+        ctx.msg = f"Контроллер {kid} отозван."
     else:
-        ctx.msg_txt, ctx.msg_kind = f"Контроллер {kid} не найден.", "err"
+        ctx.msg, ctx.lvl = f"Контроллер {kid} не найден.", "err"
 
 
 def _post_save_controller_cidrs(ctx: _PostCtx) -> None:
     kid = str(ctx.form.get("kid") or "").strip()
     ctrl = ctx.store.get_trusted_controller(kid)
     if not ctrl:
-        ctx.msg_txt, ctx.msg_kind = f"Контроллер {kid} не найден.", "err"
+        ctx.msg, ctx.lvl = f"Контроллер {kid} не найден.", "err"
         return
     del_cidr = str(ctx.form.get("del_cidr") or "").strip()
     enabled_vals = set(ctx.form.get_list("cidr_enabled") if hasattr(ctx.form, "get_list") else [])
@@ -1033,10 +1033,10 @@ def _post_save_controller_cidrs(ctx: _PostCtx) -> None:
             if not any(x["cidr"] == norm for x in updated):
                 updated.append({"cidr": norm, "enabled": True})
         except ValueError:
-            ctx.msg_txt, ctx.msg_kind = f"Некорректный CIDR: {new_cidr}", "err"
+            ctx.msg, ctx.lvl = f"Некорректный CIDR: {new_cidr}", "err"
             return
     ctx.store.update_controller_cidrs(kid, updated)
-    ctx.msg_txt = "Доверенные сети контроллера обновлены."
+    ctx.msg = "Доверенные сети контроллера обновлены."
 
 
 def _post_save_season_dates(ctx: _PostCtx) -> None:
@@ -1360,4 +1360,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/web_ui.py | add POST handlers for pair code generation and trusted controller allowed_cidrs
+# BUILD_END: bld-20261229T1454Z-8d4e2a1f | smart_ic_local_bridge/src/web_ui.py | use ctx.msg and ctx.lvl in controller pair/cidr/revoke handlers
