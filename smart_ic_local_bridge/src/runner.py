@@ -1,7 +1,8 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
+import os
 import signal
 import sys
 import threading
@@ -48,6 +49,54 @@ from web_ui import handle_settings_get, handle_settings_post
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 PROCESS_STARTED_MONO = time.monotonic()
+
+_LISTEN_PORTS_CACHE: dict[str, Any] = {"ts": 0.0, "ports": None}
+
+
+def resolve_listen_ports(*, force_refresh: bool = False) -> list[str]:
+    base_port = int(LOCAL_HTTP_PORT)
+    out = [str(base_port)]
+    sup_token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+    if not sup_token:
+        return out
+    now_m = time.monotonic()
+    if not force_refresh and _LISTEN_PORTS_CACHE["ports"] is not None and (now_m - float(_LISTEN_PORTS_CACHE["ts"])) < 60.0:
+        return list(_LISTEN_PORTS_CACHE["ports"])
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            "http://supervisor/addons/self/info",
+            headers={"Authorization": f"Bearer {sup_token}", "Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(raw)
+        data = parsed.get("data") if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict) else parsed
+        net = data.get("network") if isinstance(data, dict) else None
+        if isinstance(net, dict):
+            key = f"{base_port}/tcp"
+            ext_val = net.get(key)
+            if ext_val is None:
+                for k, v in net.items():
+                    if str(k).split("/")[0].strip() == str(base_port) and v is not None:
+                        ext_val = v
+                        break
+            if ext_val is not None:
+                try:
+                    ext_int = int(ext_val)
+                    if 1 <= ext_int <= 65535:
+                        mapping = f"{base_port}:{ext_int}"
+                        if mapping not in out:
+                            out.append(mapping)
+                except (TypeError, ValueError):
+                    pass
+    except Exception:
+        pass
+    _LISTEN_PORTS_CACHE["ts"] = now_m
+    _LISTEN_PORTS_CACHE["ports"] = list(out)
+    return out
+
 
 
 def _build_manifest_json(base_path: str = "") -> str:
@@ -142,6 +191,8 @@ def dispatch_http_request(
                 "instance_uuid": resolve_instance_uuid(store.db_path),
                 "host_id": resolve_host_id(store.db_path),
                 "runtime_mode": resolve_runtime_mode(),
+                "listen_port": int(LOCAL_HTTP_PORT),
+                "listen_ports": resolve_listen_ports(),
                 "instance_name": inst_info["instance_name"],
                 "ha_location_name": inst_info["ha_location_name"],
                 "rooms": rooms_cnt,
@@ -636,4 +687,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/runner.py | expose instance_uuid/host_id/runtime_mode in /health and add Ed25519 pair/handoff/controller auth
+# BUILD_END: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/src/runner.py | expose listen_port and listen_ports (including Supervisor mapping) in /health

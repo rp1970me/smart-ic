@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -158,4 +158,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/config.py | auto-generate persistent SECRET_KEY in /data when env is absent
+# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/config.py | auto-generate persistent SECRET_KEY in /data when env is absent

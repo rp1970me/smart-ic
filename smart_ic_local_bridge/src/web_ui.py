@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -1360,4 +1360,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/web_ui.py | add POST handlers for pair code generation and trusted controller allowed_cidrs
+# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/web_ui.py | add POST handlers for pair code generation and trusted controller allowed_cidrs

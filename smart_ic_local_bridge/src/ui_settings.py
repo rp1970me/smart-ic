@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -1182,4 +1182,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/ui_settings.py | add trusted controllers and allowed_cidrs management card in System settings
+# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/ui_settings.py | add trusted controllers and allowed_cidrs management card in System settings

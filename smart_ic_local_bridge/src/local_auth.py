@@ -1,8 +1,7 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261229T0920Z-4a8e2c1b | smart_ic_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
-import hashlib
 import html
 import ipaddress
 import json
@@ -489,4 +488,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/local_auth.py | add Ed25519 + allowed_cidrs controller verification and HA system-admin group check
+# BUILD_END: bld-20261229T0920Z-4a8e2c1b | smart_ic_local_bridge/src/local_auth.py | Stage 2 Ed25519 auth, system-admin check, remove duplicate import

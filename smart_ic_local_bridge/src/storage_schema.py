@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -761,4 +761,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 7 with trusted_controllers and auth replay/ticket/pair tables
+# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 7 with trusted_controllers and auth replay/ticket/pair tables

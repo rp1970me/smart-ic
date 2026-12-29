@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T0910Z-5e2b7a4c | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1926,6 +1926,45 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             self.assertFalse(local_auth.exchange_ha_auth_code("c1", "http://ha:8098/", ha_base_url="http://ha:8123"))
 
 
+
+    def test_v256_health_listen_ports_and_supervisor_mapping(self) -> None:
+        import io
+        import runner
+        import runner
+        import os
+        from unittest.mock import patch
+        import runner
+        runner._LISTEN_PORTS_CACHE["ts"] = 0.0
+        runner._LISTEN_PORTS_CACHE["ports"] = None
+        r_plain = runner.dispatch_http_request(self.store, self.gw, "GET", "/health")
+        self.assertEqual(r_plain["statusCode"], 200)
+        d_plain = json.loads(r_plain["body"])
+        self.assertEqual(d_plain["listen_port"], 8098)
+        self.assertEqual(d_plain["listen_ports"], ["8098"])
+
+        class _FakeCtx:
+            def __init__(self, payload: dict):
+                self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+            def __enter__(self):
+                return self._buf
+            def __exit__(self, *args):
+                return False
+
+        def _fake_urlopen(req, timeout=2.0):
+            url = getattr(req, "full_url", str(req))
+            if "addons/self/info" in url:
+                return _FakeCtx({"result": "ok", "data": {"network": {"8098/tcp": 18098}}})
+            return _FakeCtx({})
+
+        runner._LISTEN_PORTS_CACHE["ts"] = 0.0
+        runner._LISTEN_PORTS_CACHE["ports"] = None
+        with patch.dict(os.environ, {"SUPERVISOR_TOKEN": "sup-tok-test"}):
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                r_sup = runner.dispatch_http_request(self.store, self.gw, "GET", "/health")
+        d_sup = json.loads(r_sup["body"])
+        self.assertEqual(d_sup["listen_ports"], ["8098", "8098:18098"])
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | tests/test_smoke.py | add v2.0.56 Stage 2 security tests (Ed25519, allowed_cidrs, handoff, pair code, system-admin)
+# BUILD_END: bld-20261229T0910Z-5e2b7a4c | tests/test_smoke.py | test /health listen_ports and Supervisor port mapping

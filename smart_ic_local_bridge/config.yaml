@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
 version: "2.0.56"
 slug: "smart_ic_local_bridge"
@@ -11,6 +11,7 @@ startup: services
 boot: auto
 init: false
 homeassistant_api: true
+hassio_api: true
 ingress: true
 ingress_port: 8098
 panel_icon: mdi:air-conditioner
@@ -28,4 +29,4 @@ schema:
   instance_name: str?
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/config.yaml | bump version to 2.0.56 for Stage 2 security
+# BUILD_END: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/config.yaml | add hassio_api for Supervisor port mapping in /health

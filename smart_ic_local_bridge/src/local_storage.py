@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/local_storage.py
 import hashlib
 import ipaddress
 import json
@@ -780,4 +780,4 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "ha_location_name": ha_loc,
         "default_name": default_name,
     }
-# BUILD_END: bld-20261228T0810Z-6c4e2a9d | smart_ic_local_bridge/src/local_storage.py | add trusted_controllers, auth replay/ticket/pair store methods, and instance_uuid/host_id/runtime_mode
+# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/local_storage.py | add trusted_controllers, auth replay/ticket/pair store methods, and instance_uuid/host_id/runtime_mode
