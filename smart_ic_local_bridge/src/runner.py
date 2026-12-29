@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -297,6 +297,7 @@ def dispatch_http_request(
                 pubkey_b64=pub_b64,
                 allowed_cidrs=payload.get("allowed_cidrs"),
                 label=label,
+                controller_ip=client_ip,
             )
             append_log("controller_paired", {"kid": kid, "label": label, "client_ip": client_ip})
             return _json_response(
@@ -687,4 +688,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T0910Z-5e2b7a4c | smart_ic_local_bridge/src/runner.py | expose listen_port and listen_ports (including Supervisor mapping) in /health
+# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/runner.py | save controller_ip on pair

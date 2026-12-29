@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -13,6 +13,7 @@ from local_storage import (
 )
 from ui_common import (
     _IR_BUTTONS,
+    _fmt_local_ts,
     _format_pair_short,
     _month_select_opts,
     _render_validation_box,
@@ -1010,25 +1011,24 @@ def _render_system_section(
 
 
 def _render_controllers_card(store: StateStore) -> str:
-    inst_uuid = resolve_instance_uuid(store.db_path)
-    host_id = resolve_host_id(store.db_path)
-    rt_mode = resolve_runtime_mode()
     ctrls = store.list_trusted_controllers()
+    tz = store.get_active_tz()
     ctrl_blocks: list[str] = []
     for c in ctrls:
         kid = str(c.get("kid") or "")
         kid_q = html.escape(kid, quote=True)
-        lbl = html.escape(str(c.get("label") or kid))
-        pub_short = html.escape(str(c.get("pubkey_b64") or "")[:18] + "…")
+        lbl = html.escape(str(c.get("label") or "Контроллер"))
+        ctrl_ip = html.escape(str(c.get("controller_ip") or "—"))
+        auth_dt = html.escape(_fmt_local_ts(c.get("created_at"), tz))
         cidrs = c.get("allowed_cidrs") or []
         cidr_rows = []
-        for idx, item in enumerate(cidrs):
+        for item in cidrs:
             c_val = str(item.get("cidr") or "")
             c_on = bool(item.get("enabled", False))
             c_esc = html.escape(c_val, quote=True)
             cidr_rows.append(
-                f"""<div class="inline-row" style="gap:8px;margin-top:4px;flex-wrap:wrap;">
-                  <label style="display:flex;align-items:center;gap:6px;margin:0;font-weight:400;">
+                f"""<div class="inline-row" style="gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center;">
+                  <label style="display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-weight:400;">
                     <input type="checkbox" name="cidr_enabled" value="{c_esc}" {"checked" if c_on else ""}>
                     <code>{html.escape(c_val)}</code>
                   </label>
@@ -1039,7 +1039,7 @@ def _render_controllers_card(store: StateStore) -> str:
         ctrl_blocks.append(
             f"""<div style="border:1px solid #d0d7de;border-radius:8px;padding:10px;margin-top:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div><strong>{lbl}</strong> <span class="muted" style="font-size:12px;">(kid: <code>{html.escape(kid)}</code>, key: <code>{pub_short}</code>)</span></div>
+                <div><strong>{lbl}</strong> <span class="muted" style="font-size:12px;">· IP: <code>{ctrl_ip}</code> · авторизован: {auth_dt}</span></div>
                 <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
                   <input type="hidden" name="action" value="revoke_controller">
                   <input type="hidden" name="kid" value="{kid_q}">
@@ -1061,11 +1061,7 @@ def _render_controllers_card(store: StateStore) -> str:
     ctrls_html = "".join(ctrl_blocks) if ctrl_blocks else '<p class="muted" style="margin-top:8px;font-size:12px;">Привязанных контроллеров пока нет.</p>'
     return f"""
     <div class="card" style="margin-top:12px;">
-      <h3>Суперадминка и доверенные контроллеры</h3>
-      <div class="muted" style="font-size:12px;line-height:1.5;">
-        <div><code>instance_uuid</code>: <strong>{html.escape(inst_uuid)}</strong></div>
-        <div><code>host_id</code>: <strong>{html.escape(host_id)}</strong> | режим: <strong>{html.escape(rt_mode)}</strong></div>
-      </div>
+      <h3>Администрирование</h3>
       <form method="post" action="/settings?tab=settings&section=system" style="margin-top:10px;">
         <input type="hidden" name="action" value="gen_pair_code">
         <button type="submit" class="btn primary">Сгенерировать код привязки (2 мин)</button>
@@ -1182,4 +1178,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/ui_settings.py | add trusted controllers and allowed_cidrs management card in System settings
+# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/ui_settings.py | clean Administration card, show controller IP and auth date, fix CIDR row layout

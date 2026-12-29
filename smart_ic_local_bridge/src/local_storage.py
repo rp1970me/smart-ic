@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/local_storage.py
 import hashlib
 import ipaddress
 import json
@@ -488,7 +488,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
     def list_trusted_controllers(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT kid, pubkey_b64, allowed_cidrs_json, label, expires_at, created_at FROM trusted_controllers ORDER BY created_at DESC, kid"
+                "SELECT kid, pubkey_b64, allowed_cidrs_json, label, controller_ip, expires_at, created_at FROM trusted_controllers ORDER BY created_at DESC, kid"
             ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
@@ -503,6 +503,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                     "pubkey_b64": str(r["pubkey_b64"]),
                     "allowed_cidrs": cidrs,
                     "label": str(r["label"] or ""),
+                    "controller_ip": str(r["controller_ip"] or ""),
                     "expires_at": r["expires_at"],
                     "created_at": str(r["created_at"] or ""),
                 }
@@ -515,7 +516,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             return None
         with self._lock:
             r = self._conn.execute(
-                "SELECT kid, pubkey_b64, allowed_cidrs_json, label, expires_at, created_at FROM trusted_controllers WHERE kid = ?",
+                "SELECT kid, pubkey_b64, allowed_cidrs_json, label, controller_ip, expires_at, created_at FROM trusted_controllers WHERE kid = ?",
                 (clean_kid,),
             ).fetchone()
         if not r:
@@ -529,6 +530,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             "pubkey_b64": str(r["pubkey_b64"]),
             "allowed_cidrs": normalize_cidr_entries(raw_cidrs),
             "label": str(r["label"] or ""),
+            "controller_ip": str(r["controller_ip"] or ""),
             "expires_at": r["expires_at"],
             "created_at": str(r["created_at"] or ""),
         }
@@ -540,6 +542,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         pubkey_b64: str,
         allowed_cidrs: Any = None,
         label: str = "",
+        controller_ip: str = "",
         expires_at: str | None = None,
     ) -> dict[str, Any]:
         clean_kid = str(kid or "").strip()
@@ -553,15 +556,16 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         with self._lock, self._conn:
             self._conn.execute(
                 """
-                INSERT INTO trusted_controllers (kid, pubkey_b64, allowed_cidrs_json, label, expires_at, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO trusted_controllers (kid, pubkey_b64, allowed_cidrs_json, label, controller_ip, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(kid) DO UPDATE SET
                     pubkey_b64 = excluded.pubkey_b64,
                     allowed_cidrs_json = excluded.allowed_cidrs_json,
                     label = excluded.label,
+                    controller_ip = CASE WHEN excluded.controller_ip != '' THEN excluded.controller_ip ELSE trusted_controllers.controller_ip END,
                     expires_at = excluded.expires_at
                 """,
-                (clean_kid, clean_pub, json.dumps(cidrs, ensure_ascii=False), str(label or "").strip(), expires_at, now_s),
+                (clean_kid, clean_pub, json.dumps(cidrs, ensure_ascii=False), str(label or "").strip(), str(controller_ip or "").strip(), expires_at, now_s),
             )
         return self.get_trusted_controller(clean_kid) or {}
 
@@ -780,4 +784,4 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "ha_location_name": ha_loc,
         "default_name": default_name,
     }
-# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/local_storage.py | add trusted_controllers, auth replay/ticket/pair store methods, and instance_uuid/host_id/runtime_mode
+# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/local_storage.py | store and return controller_ip for trusted_controllers

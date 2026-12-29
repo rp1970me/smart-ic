@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -235,6 +235,7 @@ class _SchemaMixin:
                 pubkey_b64 TEXT NOT NULL,
                 allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
                 label TEXT NOT NULL DEFAULT '',
+                controller_ip TEXT NOT NULL DEFAULT '',
                 expires_at TEXT,
                 created_at TEXT NOT NULL
             )
@@ -650,6 +651,10 @@ class _SchemaMixin:
                 return
 
             if current_ver == SCHEMA_VERSION:
+                tc_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
+                if tc_cols and "controller_ip" not in tc_cols:
+                    self._conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT NOT NULL DEFAULT ''")
+                    self._conn.commit()
                 return
 
             bak_path = self._backup_before_migration_locked(current_ver)
@@ -761,4 +766,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 7 with trusted_controllers and auth replay/ticket/pair tables
+# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/storage_schema.py | add controller_ip column to trusted_controllers

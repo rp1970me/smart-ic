@@ -1,11 +1,14 @@
 {
-  "build_id": "bld-20261229T1454Z-8d4e2a1f",
-  "version": "2.0.57",
+  "build_id": "bld-20261229T1525Z-8a3f1d2e",
+  "version": "2.0.58",
   "branch": "local",
-  "commit_message": "bld-20261229T1454Z-8d4e2a1f: v2.0.57 fix pair code and controller CIDR flash messages in web_ui",
+  "commit_message": "bld-20261229T1525Z-8a3f1d2e: v2.0.58 clean Administration card with controller IP, auth date, and CIDR row layout",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/web_ui.py",
+    "smart_ic_local_bridge/src/storage_schema.py",
+    "smart_ic_local_bridge/src/local_storage.py",
+    "smart_ic_local_bridge/src/runner.py",
+    "smart_ic_local_bridge/src/ui_settings.py",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],

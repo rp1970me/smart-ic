@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1454Z-8d4e2a1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2017,6 +2017,27 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(d_sup["listen_ports"], ["8098", "8098:18098"])
 
 
+
+    def test_v258_admin_card_layout_controller_ip_and_clean_labels(self) -> None:
+        self.store.upsert_trusted_controller(
+            kid="kid-v258",
+            pubkey_b64="pub-b64",
+            allowed_cidrs=[{"cidr": "172.18.0.0/16", "enabled": True}],
+            label="Climate Superadmin",
+            controller_ip="172.18.0.5",
+        )
+        r = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=self._auth_headers())
+        self.assertEqual(r["statusCode"], 200)
+        body = r["body"]
+        self.assertIn("<h3>Администрирование</h3>", body)
+        self.assertIn("172.18.0.5", body)
+        self.assertIn("авторизован:", body)
+        self.assertIn("flex-direction:row", body)
+        self.assertNotIn("instance_uuid", body)
+        self.assertNotIn("host_id", body)
+        self.assertNotIn("kid-v258", body.replace('value="kid-v258"', ""))
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1454Z-8d4e2a1f | tests/test_smoke.py | add test_v257_controller_pair_code_and_cidr_flash_messages
+# BUILD_END: bld-20261229T1525Z-8a3f1d2e | tests/test_smoke.py | add v2.0.58 Administration card tests
