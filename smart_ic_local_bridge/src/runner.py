@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261230T1240Z-b2c3d4e5 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -41,7 +41,7 @@ from local_storage import (
     resolve_instance_uuid,
     resolve_runtime_mode,
 )
-from report import build_markdown_report, build_report_filename, build_rooms_telemetry_report
+from report import build_logs_filename, build_markdown_report, build_report_filename, build_rooms_telemetry_report
 from utils import extract_ingress_path
 from validator import validate_room_settings
 from settings_ui import render_room_sensor_day_svg
@@ -516,7 +516,7 @@ def dispatch_http_request(
                     "statusCode": 200,
                     "headers": {
                         "Content-Type": "application/x-ndjson; charset=utf-8",
-                        "Content-Disposition": 'attachment; filename="smart_ic.jsonl"',
+                        "Content-Disposition": f'attachment; filename="{build_logs_filename(store)}"',
                     },
                     "body": read_raw_log_text(),
                 }
@@ -688,4 +688,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/runner.py | allow /api/v1/rooms for controller and debug log resolve_listen_ports
+# BUILD_END: bld-20261230T1240Z-b2c3d4e5 | smart_ic_local_bridge/src/runner.py | include project id in downloaded log filename

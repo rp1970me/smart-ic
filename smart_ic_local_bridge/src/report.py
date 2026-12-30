@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261230T1240Z-b2c3d4e5 | smart_ic_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -35,6 +35,11 @@ def _opt_finite(val: Any) -> float | None:
 def build_report_filename(store: StateStore, now_utc: datetime | None = None) -> str:
     dt = (now_utc or datetime.now(timezone.utc)).astimezone(store.get_active_tz())
     return f"smart-ic_local_{dt.strftime('%Y-%m-%d-%H%M')}_telemetry.md"
+
+
+def build_logs_filename(store: StateStore, now_utc: datetime | None = None) -> str:
+    dt = (now_utc or datetime.now(timezone.utc)).astimezone(store.get_active_tz())
+    return f"smart-ic_local_{dt.strftime('%Y-%m-%d-%H%M')}_logs.jsonl"
 
 
 def _point_step_minutes(parsed_ts: list[datetime | None], idx: int) -> float:
@@ -460,4 +465,4 @@ def build_rooms_telemetry_report(
 
     return "\n".join(lines)
 
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/report.py | include instance_name in markdown telemetry and rooms reports
+# BUILD_END: bld-20261230T1240Z-b2c3d4e5 | smart_ic_local_bridge/src/report.py | add build_logs_filename with project id

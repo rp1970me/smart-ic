@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1240Z-b2c3d4e5 | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2183,12 +2183,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertTrue(json.loads(rooms_r["body"]).get("ok"))
 
 
-if __name__ == "__main__":
-    unittest.main()
     def test_v261_pair_code_modal_and_logs_download_button(self) -> None:
         r_sys = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=self._auth_headers())
         self.assertEqual(r_sys["statusCode"], 200)
         self.assertIn('href="/api/v1/logs?download=1"', r_sys["body"])
         self.assertIn("Скачать журнал (.jsonl)", r_sys["body"])
+        dl_logs = self._req("GET", "/api/v1/logs", query_params={"download": "1"}, headers=self._auth_headers())
+        self.assertEqual(dl_logs["statusCode"], 200)
+        self.assertIn("smart-ic_local_", dl_logs["headers"]["Content-Disposition"])
+        self.assertIn("_logs.jsonl", dl_logs["headers"]["Content-Disposition"])
 
-# BUILD_END: bld-20261230T1150Z-7e2c9a1f | tests/test_smoke.py | add v2.0.62 controller /api/v1/rooms test
+
+if __name__ == "__main__":
+    unittest.main()
+
+# BUILD_END: bld-20261230T1240Z-b2c3d4e5 | tests/test_smoke.py | move test_v261 into class and assert project id in logs filename
