@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_common.py
+# FILE_BUILD: bld-20261230T1300Z-e2e2c3d4 | smart_ic_local_bridge/src/ui_common.py
 import html
 import json
 from pathlib import Path
@@ -153,8 +153,8 @@ def _render_pair_code_modal(code: str) -> str:
         "}else{try{document.execCommand('copy');ok();}catch(e){}}"
     )
     close_js = (
-        "var m=document.getElementById('pairCodeModal');if(m&&m.parentNode)m.parentNode.removeChild(m);"
         "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){}"
+        "var m=document.getElementById('pairCodeModal');if(m&&m.parentNode)m.parentNode.removeChild(m);"
     )
     return f"""
         <div id="pairCodeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Одноразовый код привязки">
@@ -203,4 +203,4 @@ def _month_select_opts(selected_month: int | None) -> str:
         sel = "selected" if selected_month == m_num else ""
         parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
     return "".join(parts)
-# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_common.py | add _render_pair_code_modal helper
+# BUILD_END: bld-20261230T1300Z-e2e2c3d4 | smart_ic_local_bridge/src/ui_common.py | run history.replaceState before removing pairCodeModal

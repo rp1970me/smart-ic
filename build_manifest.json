@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261230T1240Z-b2c3d4e5",
+  "build_id": "bld-20261230T1300Z-e2e2c3d4",
   "version": "2.0.62",
   "branch": "local",
-  "commit_message": "bld-20261230T1240Z-b2c3d4e5: fix E2E clipboard wait, project-scoped CI/log filenames (v2.0.62)",
+  "commit_message": "bld-20261230T1300Z-e2e2c3d4: fix pairCodeModal URL cleanup race in UI E2E (v2.0.62)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/runner.py",
@@ -13,6 +13,7 @@
     ".github/workflows/e2e.yml",
     "tests/ui_e2e.py",
     "smart_ic_local_bridge/src/report.py",
+    "smart_ic_local_bridge/src/ui_common.py",
     "build_manifest.json"
   ],
   "post_deploy": ""
