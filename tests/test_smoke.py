@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1892,15 +1892,15 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(ok_p["statusCode"], 200)
         ctrl = self.store.get_trusted_controller(kid)
         self.assertIsNotNone(ctrl)
-        self.assertEqual(ctrl["allowed_cidrs"], [{"cidr": "192.168.1.0/24", "enabled": False}])
+        self.assertEqual(ctrl["allowed_cidrs"], [{"cidr": "192.168.1.50/32", "enabled": True, "auto_kid": kid}])
 
-        # 4. Untrusted network (192.168.1.0/24 is disabled by default) -> 403 ip_not_allowed even with valid Ed25519
+        # 4. Untrusted IP (outside auto-added 192.168.1.50/32) -> 403 ip_not_allowed even with valid Ed25519
         tok1 = _sign_token(priv, kid, inst_uuid, "jti-1")
         r_denied = self._req(
             "POST",
             "/api/v1/auth/handoff",
             headers={"Authorization": f"Bearer {tok1}"},
-            client_ip="192.168.1.50",
+            client_ip="10.0.0.99",
         )
         self.assertEqual(r_denied["statusCode"], 403)
         self.assertIn("ip_not_allowed", r_denied["body"])
@@ -1911,7 +1911,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             "/settings",
             query_params={"tab": "settings", "section": "system"},
             headers=self._auth_headers(),
-            body_text=urllib.parse.urlencode({"action": "save_controller_cidrs", "kid": kid, "cidr_enabled": "192.168.1.0/24"}),
+            body_text=urllib.parse.urlencode({"action": "save_controller_cidrs", "kid": kid, "new_cidr": "192.168.1.0/24"}),
         )
         self.assertEqual(res_en["statusCode"], 302)
 
@@ -2038,6 +2038,66 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertNotIn("kid-v258", body.replace('value="kid-v258"', ""))
 
 
+    def test_v259_auto_kid_cidr_on_pair_and_multi_controller(self) -> None:
+        import base64
+        import time as _t
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        def _sign_tok(priv_k: Ed25519PrivateKey, kid_v: str, aud: str, jti: str) -> str:
+            now_i = int(_t.time())
+            h_s = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": kid_v}, separators=(",", ":")).encode("utf-8"))
+            p_s = _b64u(json.dumps({"aud": aud, "iat": now_i, "exp": now_i + 60, "jti": jti}, separators=(",", ":")).encode("utf-8"))
+            s_s = _b64u(priv_k.sign(f"{h_s}.{p_s}".encode("ascii")))
+            return f"{h_s}.{p_s}.{s_s}"
+
+        def _pair_from(ip: str, kid: str) -> tuple[Ed25519PrivateKey, str]:
+            code, _ = self.store.create_pair_code(ttl_sec=120)
+            priv = Ed25519PrivateKey.generate()
+            pub_raw = priv.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+            r_p = self._req(
+                "POST", "/api/v1/auth/pair",
+                body_text=json.dumps({
+                    "code": code, "kid": kid, "pubkey_b64": _b64u(pub_raw),
+                    "allowed_cidrs": [{"cidr": "192.168.1.0/24", "enabled": False}],
+                }),
+                client_ip=ip,
+            )
+            self.assertEqual(r_p["statusCode"], 200)
+            return priv, json.loads(r_p["body"])["instance_uuid"]
+
+        priv1, inst_uuid = _pair_from("172.19.0.1", "sa-ic-1")
+        priv2, _ = _pair_from("10.8.0.5", "sa-ic-2")
+
+        c1 = self.store.get_trusted_controller("sa-ic-1")
+        self.assertTrue(any(x["cidr"] == "172.19.0.1/32" and x["enabled"] and x.get("auto_kid") == "sa-ic-1" for x in c1["allowed_cidrs"]))
+        c2 = self.store.get_trusted_controller("sa-ic-2")
+        self.assertTrue(any(x["cidr"] == "10.8.0.5/32" and x["enabled"] and x.get("auto_kid") == "sa-ic-2" for x in c2["allowed_cidrs"]))
+
+        tok1 = _sign_tok(priv1, "sa-ic-1", inst_uuid, "jti-259-1")
+        r_ho1 = self._req(
+            "POST", "/api/v1/auth/handoff",
+            headers={"Authorization": f"Bearer {tok1}"}, client_ip="172.19.0.1",
+        )
+        self.assertEqual(r_ho1["statusCode"], 200)
+
+        r_sys = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=self._auth_headers())
+        self.assertIn("(авто)", r_sys["body"])
+        self.assertIn("sa-ic-1", r_sys["body"])
+
+        self._req("POST", "/settings", query_params={"tab": "settings", "section": "system"}, headers=self._auth_headers(), body_text="action=revoke_controller&kid=sa-ic-1")
+        self.assertIsNone(self.store.get_trusted_controller("sa-ic-1"))
+        self.assertIsNotNone(self.store.get_trusted_controller("sa-ic-2"))
+        tok2 = _sign_tok(priv2, "sa-ic-2", inst_uuid, "jti-259-2")
+        r_ho2 = self._req(
+            "POST", "/api/v1/auth/handoff",
+            headers={"Authorization": f"Bearer {tok2}"}, client_ip="10.8.0.5",
+        )
+        self.assertEqual(r_ho2["statusCode"], 200)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1525Z-8a3f1d2e | tests/test_smoke.py | add v2.0.58 Administration card tests
+# BUILD_END: bld-20261230T0955Z-5a9c3e2b | tests/test_smoke.py | test v2.0.59 auto_kid CIDR and multi-controller revoke

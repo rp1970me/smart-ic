@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -1026,11 +1026,13 @@ def _render_controllers_card(store: StateStore) -> str:
             c_val = str(item.get("cidr") or "")
             c_on = bool(item.get("enabled", False))
             c_esc = html.escape(c_val, quote=True)
+            auto_kid = str(item.get("auto_kid") or "").strip()
+            auto_tag = f' <span class="muted" style="font-size:11px;" title="Автоматически добавлен для ключа {html.escape(auto_kid, quote=True)}">(авто)</span>' if auto_kid else ""
             cidr_rows.append(
                 f"""<div class="inline-row" style="gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center;">
                   <label style="display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-weight:400;">
                     <input type="checkbox" name="cidr_enabled" value="{c_esc}" {"checked" if c_on else ""}>
-                    <code>{html.escape(c_val)}</code>
+                    <code>{html.escape(c_val)}</code>{auto_tag}
                   </label>
                   <button type="submit" name="del_cidr" value="{c_esc}" class="btn" style="padding:2px 8px;font-size:12px;">Удалить</button>
                 </div>"""
@@ -1178,4 +1180,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/ui_settings.py | clean Administration card, show controller IP and auth date, fix CIDR row layout
+# BUILD_END: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/ui_settings.py | show controller kid and auto_kid CIDR tag in UI

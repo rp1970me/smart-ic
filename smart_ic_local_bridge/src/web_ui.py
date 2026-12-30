@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1454Z-8d4e2a1f | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -1024,7 +1024,10 @@ def _post_save_controller_cidrs(ctx: _PostCtx) -> None:
         c_str = str(item.get("cidr") or "").strip()
         if not c_str or (del_cidr and c_str == del_cidr):
             continue
-        updated.append({"cidr": c_str, "enabled": c_str in enabled_vals})
+        entry_u: dict[str, Any] = {"cidr": c_str, "enabled": c_str in enabled_vals}
+        if item.get("auto_kid"):
+            entry_u["auto_kid"] = str(item["auto_kid"]).strip()
+        updated.append(entry_u)
     new_cidr = str(ctx.form.get("new_cidr") or "").strip()
     if new_cidr:
         import ipaddress
@@ -1360,4 +1363,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261229T1454Z-8d4e2a1f | smart_ic_local_bridge/src/web_ui.py | use ctx.msg and ctx.lvl in controller pair/cidr/revoke handlers
+# BUILD_END: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/web_ui.py | preserve auto_kid when saving controller CIDRs
