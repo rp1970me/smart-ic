@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1020Z-b2c3d4e5 | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -91,8 +91,8 @@ def resolve_listen_ports(*, force_refresh: bool = False) -> list[str]:
                             out.append(mapping)
                 except (TypeError, ValueError):
                     pass
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log("resolve_listen_ports_error", {"error": str(exc)}, level="debug")
     _LISTEN_PORTS_CACHE["ts"] = now_m
     _LISTEN_PORTS_CACHE["ports"] = list(out)
     return out
@@ -321,7 +321,7 @@ def dispatch_http_request(
 
         ctrl_token = extract_controller_token(hdrs)
         if ctrl_token:
-            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs", "/api/v1/report"):
+            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs", "/api/v1/rooms", "/api/v1/report"):
                 return _json_response({"ok": False, "error": "forbidden_endpoint_for_controller"}, status_code=403)
             ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
             if not ok_ctrl:
@@ -688,4 +688,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261230T1020Z-b2c3d4e5 | smart_ic_local_bridge/src/runner.py | allow /api/v1/report for trusted controller
+# BUILD_END: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/runner.py | allow /api/v1/rooms for controller and debug log resolve_listen_ports

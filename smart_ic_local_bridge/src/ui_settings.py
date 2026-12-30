@@ -1,16 +1,11 @@
-# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
 
 from config import SUPPORTED_TIMEZONES
 from ha_client import resolve_ir_b64
-from local_storage import (
-    StateStore,
-    resolve_host_id,
-    resolve_instance_uuid,
-    resolve_runtime_mode,
-)
+from local_storage import StateStore
 from ui_common import (
     _IR_BUTTONS,
     _fmt_local_ts,
@@ -1183,4 +1178,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_settings.py | add log download button in Administration card
+# BUILD_END: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/ui_settings.py | remove unused imports from local_storage

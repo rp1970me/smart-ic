@@ -1,18 +1,14 @@
 {
-  "build_id": "bld-20261230T1040Z-6c4e8a1b",
-  "version": "2.0.61",
+  "build_id": "bld-20261230T1130Z-4a7e9c2b",
+  "version": "2.0.62",
   "branch": "local",
-  "commit_message": "bld-20261230T1040Z-6c4e8a1b: pairCodeModal on pair code generation and log download button (v2.0.61)",
+  "commit_message": "bld-20261230T1130Z-4a7e9c2b: allow /api/v1/rooms for controller, clean unused imports and silent excepts (v2.0.62)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/storage_schema.py",
-    "smart_ic_local_bridge/src/local_storage.py",
     "smart_ic_local_bridge/src/runner.py",
     "smart_ic_local_bridge/src/ui_settings.py",
+    "smart_ic_local_bridge/src/automation.py",
     "tests/test_smoke.py",
-    "smart_ic_local_bridge/src/web_ui.py",
-    "smart_ic_local_bridge/src/ui_common.py",
-    "smart_ic_local_bridge/src/settings_ui.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

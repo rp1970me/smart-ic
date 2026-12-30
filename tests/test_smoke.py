@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1130Z-4a7e9c2b | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1804,7 +1804,6 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             super_err.assert_called_once()
 
     def test_v255_call_service_retry_and_window_override_log(self) -> None:
-        import ha_client
         import local_storage
 
         gw = DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", timeout=1.0)
@@ -2137,6 +2136,53 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         )
         self.assertEqual(r_ho2["statusCode"], 200)
 
+
+    def test_v262_controller_can_read_rooms(self) -> None:
+        import base64
+        import time as _t
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        code_r = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "section": "system"},
+            headers=self._auth_headers(),
+            body_text="action=gen_pair_code",
+        )
+        self.assertEqual(code_r["statusCode"], 302)
+        pair_code = urllib.parse.parse_qs(urllib.parse.urlparse(code_r["headers"]["Location"]).query)["pair_code"][0]
+
+        priv = Ed25519PrivateKey.generate()
+        pub_b64 = _b64u(priv.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw))
+        pair_r = self._req(
+            "POST",
+            "/api/v1/auth/pair",
+            body_text=json.dumps({"code": pair_code, "kid": "sa-rooms", "pubkey_b64": pub_b64}),
+            client_ip="172.19.0.1",
+        )
+        self.assertEqual(pair_r["statusCode"], 200)
+        inst_uuid = json.loads(pair_r["body"])["instance_uuid"]
+
+        now_i = int(_t.time())
+        h_s = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": "sa-rooms"}, separators=(",", ":")).encode("utf-8"))
+        p_s = _b64u(json.dumps({"aud": inst_uuid, "iat": now_i, "exp": now_i + 60, "jti": "jti-rooms-1"}, separators=(",", ":")).encode("utf-8"))
+        s_s = _b64u(priv.sign(f"{h_s}.{p_s}".encode("ascii")))
+        tok = f"{h_s}.{p_s}.{s_s}"
+
+        rooms_r = self._req(
+            "GET",
+            "/api/v1/rooms",
+            headers={"Authorization": f"Bearer {tok}"},
+            client_ip="172.19.0.1",
+        )
+        self.assertEqual(rooms_r["statusCode"], 200)
+        self.assertTrue(json.loads(rooms_r["body"]).get("ok"))
+
+
 if __name__ == "__main__":
     unittest.main()
     def test_v261_pair_code_modal_and_logs_download_button(self) -> None:
@@ -2145,4 +2191,4 @@ if __name__ == "__main__":
         self.assertIn('href="/api/v1/logs?download=1"', r_sys["body"])
         self.assertIn("Скачать журнал (.jsonl)", r_sys["body"])
 
-# BUILD_END: bld-20261230T1040Z-6c4e8a1b | tests/test_smoke.py | add v2.0.61 pairCodeModal and log download button tests
+# BUILD_END: bld-20261230T1130Z-4a7e9c2b | tests/test_smoke.py | add v2.0.62 controller /api/v1/rooms test
