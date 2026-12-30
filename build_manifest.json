@@ -1,5 +1,5 @@
 {
-  "build_id": "bld-20261230T1325Z-e2e2d3e4",
+  "build_id": "bld-20261230T1345Z-e2e2e5f6",
   "version": "2.0.62",
   "files": [
     "smart_ic_local_bridge/config.yaml",
@@ -14,7 +14,7 @@
     ".github/workflows/e2e.yml",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261230T1325Z-e2e2d3e4: log pairCodeModal close_js errors and dump E2E browser diagnostics on failure (v2.0.62)",
+  "commit_message": "bld-20261230T1345Z-e2e2e5f6: use window.URL in pairCodeModal close_js (v2.0.62)",
   "branch": "local",
   "post_deploy": ""
 }
