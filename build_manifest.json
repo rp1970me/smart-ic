@@ -1,20 +1,20 @@
 {
-  "build_id": "bld-20261230T1300Z-e2e2c3d4",
+  "build_id": "bld-20261230T1325Z-e2e2d3e4",
   "version": "2.0.62",
-  "branch": "local",
-  "commit_message": "bld-20261230T1300Z-e2e2c3d4: fix pairCodeModal URL cleanup race in UI E2E (v2.0.62)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/runner.py",
+    "smart_ic_local_bridge/src/ui_common.py",
     "smart_ic_local_bridge/src/ui_settings.py",
+    "smart_ic_local_bridge/src/runner.py",
+    "smart_ic_local_bridge/src/report.py",
     "smart_ic_local_bridge/src/automation.py",
     "tests/test_smoke.py",
+    "tests/ui_e2e.py",
     ".github/workflows/deploy.yml",
     ".github/workflows/e2e.yml",
-    "tests/ui_e2e.py",
-    "smart_ic_local_bridge/src/report.py",
-    "smart_ic_local_bridge/src/ui_common.py",
     "build_manifest.json"
   ],
+  "commit_message": "bld-20261230T1325Z-e2e2d3e4: log pairCodeModal close_js errors and dump E2E browser diagnostics on failure (v2.0.62)",
+  "branch": "local",
   "post_deploy": ""
 }

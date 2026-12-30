@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1300Z-e2e2c3d4 | tests/ui_e2e.py
+# FILE_BUILD: bld-20261230T1325Z-e2e2d3e4 | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -75,76 +75,100 @@ def run_e2e() -> None:
                     page_errors: list[str] = []
                     console_errors: list[str] = []
                     bad_responses: list[str] = []
+                    recent_requests: list[str] = []
                     asset_checks: dict[str, dict[str, str]] = {}
+                    close_onclick = ""
                     page.on("pageerror", lambda err: page_errors.append(str(err)))
                     page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
                     def _on_response(resp: Any) -> None:
                         u = resp.url
+                        recent_requests.append(f"{resp.request.method} {resp.status} {u}")
+                        if len(recent_requests) > 15:
+                            recent_requests.pop(0)
                         if resp.status >= 400:
                             bad_responses.append(f"{resp.status} {u}")
                         if "/assets/app.js" in u or "/assets/app.css" in u:
                             asset_checks[u] = {"status": str(resp.status), "cache_control": str(resp.headers.get("cache-control") or "")}
                     page.on("response", _on_response)
-                    page.goto(f"{base_url}/settings?tab=control&device_id=dev1", wait_until="networkidle")
-                    assert asset_checks, "No app.js/app.css requests captured"
-                    for u, meta in asset_checks.items():
-                        assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
-                        assert "v=dev" not in u, f"Unexpected v=dev in {u}"
-                        assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
-                    for tab_href in ("tab=history", "tab=settings"):
-                        page.locator(f"nav.tabs a[href*='{tab_href}']").first.click()
+                    try:
+                        page.goto(f"{base_url}/settings?tab=control&device_id=dev1", wait_until="networkidle")
+                        assert asset_checks, "No app.js/app.css requests captured"
+                        for u, meta in asset_checks.items():
+                            assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
+                            assert "v=dev" not in u, f"Unexpected v=dev in {u}"
+                            assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
+                        for tab_href in ("tab=history", "tab=settings"):
+                            page.locator(f"nav.tabs a[href*='{tab_href}']").first.click()
+                            page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='section=profiles']").first.click()
                         page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='section=profiles']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("button:has-text('Создать профиль')").click()
-                    page.locator("#create-prof-box input[name='new_profile_name']").fill("E2E Зима")
-                    page.locator("#create-prof-box input[name='new_profile_description']").fill("")
-                    page.locator("#create-prof-box button:has-text('Сохранить как новый профиль')").click()
-                    page.wait_for_load_state("networkidle")
-                    desc_text = page.locator("#ctrl_profile_desc").inner_text()
-                    assert "Таргет:" in desc_text and "Окно:" in desc_text, f"Auto-description broken: {desc_text}"
-                    page.locator("#btn-prof-delete").click()
-                    page.locator("#appConfirmModal").wait_for(state="visible", timeout=3000)
-                    page.locator("#appConfirmOkBtn").click()
-                    page.wait_for_load_state("networkidle")
-                    assert store.list_room_profiles() == [], "Profile was not deleted via UI modal"
-                    page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='section=smart_acs']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='pair_id=dev1']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    assert page.locator("#smart-ac-summary").is_visible()
-                    page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='section=acs']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='ac_alias=ac_living']:not([href*='view=ir'])").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("#btn-ac-detail").click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    page.locator("a[href*='section=system']").first.click()
-                    page.wait_for_load_state("networkidle")
-                    dl_link = page.locator("a[href*='/api/v1/logs?download=1']")
-                    assert dl_link.is_visible(), "Logs download link missing"
-                    dl_resp = page.request.get(f"{base_url}/api/v1/logs?download=1")
-                    assert dl_resp.status == 200, f"Logs download failed: {dl_resp.status}"
-                    page.locator("form button:has-text('Сгенерировать код привязки')").click()
-                    page.locator("#pairCodeModal").wait_for(state="visible", timeout=3000)
-                    page.locator("#copyPairCodeBtn").click()
-                    page.wait_for_function(
-                        "() => (document.getElementById('copyPairCodeBtn')?.textContent || '').trim() === 'Скопировано'",
-                        timeout=3000,
-                    )
-                    page.locator("#pairCodeModal button:has-text('Закрыть')").click()
-                    page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
-                    page.wait_for_function("() => !window.location.search.includes('pair_code=')", timeout=3000)
-                    assert not page_errors, f"Uncaught page errors: {page_errors}"
-                    assert not console_errors, f"Console errors: {console_errors}"
-                    assert not bad_responses, f"HTTP >= 400 responses: {bad_responses}"
-                    browser.close()
+                        page.locator("button:has-text('Создать профиль')").click()
+                        page.locator("#create-prof-box input[name='new_profile_name']").fill("E2E Зима")
+                        page.locator("#create-prof-box input[name='new_profile_description']").fill("")
+                        page.locator("#create-prof-box button:has-text('Сохранить как новый профиль')").click()
+                        page.wait_for_load_state("networkidle")
+                        desc_text = page.locator("#ctrl_profile_desc").inner_text()
+                        assert "Таргет:" in desc_text and "Окно:" in desc_text, f"Auto-description broken: {desc_text}"
+                        page.locator("#btn-prof-delete").click()
+                        page.locator("#appConfirmModal").wait_for(state="visible", timeout=3000)
+                        page.locator("#appConfirmOkBtn").click()
+                        page.wait_for_load_state("networkidle")
+                        assert store.list_room_profiles() == [], "Profile was not deleted via UI modal"
+                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='section=smart_acs']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='pair_id=dev1']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        assert page.locator("#smart-ac-summary").is_visible()
+                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='section=acs']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='ac_alias=ac_living']:not([href*='view=ir'])").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("#btn-ac-detail").click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='section=system']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        dl_link = page.locator("a[href*='/api/v1/logs?download=1']")
+                        assert dl_link.is_visible(), "Logs download link missing"
+                        dl_resp = page.request.get(f"{base_url}/api/v1/logs?download=1")
+                        assert dl_resp.status == 200, f"Logs download failed: {dl_resp.status}"
+                        page.locator("form button:has-text('Сгенерировать код привязки')").click()
+                        page.locator("#pairCodeModal").wait_for(state="visible", timeout=3000)
+                        page.locator("#copyPairCodeBtn").click()
+                        page.wait_for_function(
+                            "() => (document.getElementById('copyPairCodeBtn')?.textContent || '').trim() === 'Скопировано'",
+                            timeout=3000,
+                        )
+                        close_onclick = page.locator("#pairCodeModal button:has-text('Закрыть')").get_attribute("onclick") or ""
+                        page.locator("#pairCodeModal button:has-text('Закрыть')").click()
+                        page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
+                        page.wait_for_function("() => !window.location.search.includes('pair_code=')", timeout=3000)
+                        assert not page_errors, f"Uncaught page errors: {page_errors}"
+                        assert not console_errors, f"Console errors: {console_errors}"
+                        assert not bad_responses, f"HTTP >= 400 responses: {bad_responses}"
+                    except Exception:
+                        try:
+                            loc_href = page.evaluate('() => window.location.href')
+                            modal_cnt = page.locator('#pairCodeModal').count()
+                            body_txt = page.evaluate("() => (document.body?.innerText || '').slice(0, 400)")
+                        except Exception as diag_exc:
+                            loc_href, modal_cnt, body_txt = f'<eval err: {diag_exc}>', -1, ''
+                        print('=== SMART-IC E2E FAILURE DIAGNOSTICS ===', flush=True)
+                        print(f'page.url={page.url} window.location.href={loc_href} pairCodeModal_count={modal_cnt}', flush=True)
+                        print(f'close_onclick={close_onclick!r}', flush=True)
+                        print(f'page_errors={page_errors}', flush=True)
+                        print(f'console_errors={console_errors}', flush=True)
+                        print(f'bad_responses={bad_responses}', flush=True)
+                        print(f'recent_requests={recent_requests}', flush=True)
+                        print(f'body_snippet={body_txt!r}', flush=True)
+                        raise
+                    finally:
+                        browser.close()
             finally:
                 server.shutdown()
                 server.server_close()
@@ -154,4 +178,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261230T1300Z-e2e2c3d4 | tests/ui_e2e.py | wait for window.location.search cleanup after closing pairCodeModal
+# BUILD_END: bld-20261230T1325Z-e2e2d3e4 | tests/ui_e2e.py | add browser diagnostics dump on E2E failure

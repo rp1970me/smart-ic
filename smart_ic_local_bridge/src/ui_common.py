@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1300Z-e2e2c3d4 | smart_ic_local_bridge/src/ui_common.py
+# FILE_BUILD: bld-20261230T1325Z-e2e2d3e4 | smart_ic_local_bridge/src/ui_common.py
 import html
 import json
 from pathlib import Path
@@ -153,7 +153,7 @@ def _render_pair_code_modal(code: str) -> str:
         "}else{try{document.execCommand('copy');ok();}catch(e){}}"
     )
     close_js = (
-        "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){}"
+        "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){console.error('pairCodeModal close_js error:',e);}"
         "var m=document.getElementById('pairCodeModal');if(m&&m.parentNode)m.parentNode.removeChild(m);"
     )
     return f"""
@@ -203,4 +203,4 @@ def _month_select_opts(selected_month: int | None) -> str:
         sel = "selected" if selected_month == m_num else ""
         parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
     return "".join(parts)
-# BUILD_END: bld-20261230T1300Z-e2e2c3d4 | smart_ic_local_bridge/src/ui_common.py | run history.replaceState before removing pairCodeModal
+# BUILD_END: bld-20261230T1325Z-e2e2d3e4 | smart_ic_local_bridge/src/ui_common.py | log pairCodeModal close_js errors instead of silent catch
