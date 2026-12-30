@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1020Z-b2c3d4e5 | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | tests/test_smoke.py
 import json
 import re
 import sys
@@ -204,18 +204,19 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(res_gen["statusCode"], 302)
         loc_gen = res_gen["headers"]["Location"]
         q_gen = urllib.parse.parse_qs(urllib.parse.urlparse(loc_gen).query)
-        self.assertIn("msg", q_gen)
-        self.assertIn("Одноразовый код привязки", q_gen["msg"][0])
-        self.assertEqual(q_gen.get("lvl"), ["ok"])
+        self.assertIn("pair_code", q_gen)
+        pair_code_v = q_gen["pair_code"][0]
 
         page_gen = self._req(
             "GET",
             "/settings",
-            query_params={"tab": "settings", "section": "system", "msg": q_gen["msg"][0], "lvl": "ok"},
+            query_params={"tab": "settings", "section": "system", "pair_code": pair_code_v},
             headers=self._auth_headers(),
         )
         self.assertEqual(page_gen["statusCode"], 200)
-        self.assertIn(q_gen["msg"][0], page_gen["body"])
+        self.assertIn('id="pairCodeModal"', page_gen["body"])
+        self.assertIn(pair_code_v, page_gen["body"])
+        self.assertIn("Скопировать", page_gen["body"])
 
         res_rev = self._req(
             "POST",
@@ -2138,4 +2139,10 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T1020Z-b2c3d4e5 | tests/test_smoke.py | add v2.0.60 controller /api/v1/report download test
+    def test_v261_pair_code_modal_and_logs_download_button(self) -> None:
+        r_sys = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=self._auth_headers())
+        self.assertEqual(r_sys["statusCode"], 200)
+        self.assertIn('href="/api/v1/logs?download=1"', r_sys["body"])
+        self.assertIn("Скачать журнал (.jsonl)", r_sys["body"])
+
+# BUILD_END: bld-20261230T1040Z-6c4e8a1b | tests/test_smoke.py | add v2.0.61 pairCodeModal and log download button tests

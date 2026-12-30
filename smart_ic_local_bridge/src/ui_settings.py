@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -1064,10 +1064,13 @@ def _render_controllers_card(store: StateStore) -> str:
     return f"""
     <div class="card" style="margin-top:12px;">
       <h3>Администрирование</h3>
-      <form method="post" action="/settings?tab=settings&section=system" style="margin-top:10px;">
-        <input type="hidden" name="action" value="gen_pair_code">
-        <button type="submit" class="btn primary">Сгенерировать код привязки (2 мин)</button>
-      </form>
+      <div class="inline-row" style="margin-top:10px;gap:8px;flex-wrap:wrap;">
+        <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
+          <input type="hidden" name="action" value="gen_pair_code">
+          <button type="submit" class="btn primary">Сгенерировать код привязки (2 мин)</button>
+        </form>
+        <a class="btn muted-btn" href="/api/v1/logs?download=1">Скачать журнал (.jsonl)</a>
+      </div>
       {ctrls_html}
     </div>
     """
@@ -1180,4 +1183,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/ui_settings.py | show controller kid and auto_kid CIDR tag in UI
+# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_settings.py | add log download button in Administration card

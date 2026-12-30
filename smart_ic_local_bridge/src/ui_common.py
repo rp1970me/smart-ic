@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_common.py
+# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_common.py
 import html
 import json
 from pathlib import Path
@@ -142,6 +142,37 @@ def _render_device_selector(
     )
 
 
+def _render_pair_code_modal(code: str) -> str:
+    esc_code = html.escape(code, quote=True)
+    copy_js = (
+        "var inp=document.getElementById('pairCodeInput'),btn=this;"
+        "if(inp){inp.focus();inp.select();}"
+        "var ok=function(){btn.textContent='Скопировано';};"
+        "if(navigator.clipboard&&navigator.clipboard.writeText){"
+        "navigator.clipboard.writeText(inp?inp.value:'').then(ok,function(){try{document.execCommand('copy');ok();}catch(e){}});"
+        "}else{try{document.execCommand('copy');ok();}catch(e){}}"
+    )
+    close_js = (
+        "var m=document.getElementById('pairCodeModal');if(m&&m.parentNode)m.parentNode.removeChild(m);"
+        "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){}"
+    )
+    return f"""
+        <div id="pairCodeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Одноразовый код привязки">
+          <div class="modal-box">
+            <h3 style="margin-top:0;">Одноразовый код привязки</h3>
+            <p class="muted" style="margin-top:0;font-size:13px;">Скопируйте код и вставьте его в суперадминке. Код одноразовый и действует 2 минуты.</p>
+            <div class="inline-row" style="margin:12px 0;gap:8px;align-items:center;">
+              <input id="pairCodeInput" type="text" readonly value="{esc_code}" onclick="this.select();" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:18px;font-weight:700;letter-spacing:0.06em;text-align:center;flex:1;min-width:0;">
+              <button type="button" id="copyPairCodeBtn" class="btn primary" style="white-space:nowrap;" onclick="{html.escape(copy_js, quote=True)}">Скопировать</button>
+            </div>
+            <div style="margin-top:12px;text-align:right;">
+              <button type="button" class="btn muted-btn" onclick="{html.escape(close_js, quote=True)}">Закрыть</button>
+            </div>
+          </div>
+        </div>
+        """
+
+
 def _render_onboarding_modal_if_needed(is_empty: bool, onboarding_dismissed: bool, show_help: bool) -> str:
     if not ((is_empty and not onboarding_dismissed) or show_help):
         return ""
@@ -172,4 +203,4 @@ def _month_select_opts(selected_month: int | None) -> str:
         sel = "selected" if selected_month == m_num else ""
         parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
     return "".join(parts)
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_common.py | shared UI constants, breadcrumbs, presets loader, and selectors
+# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/ui_common.py | add _render_pair_code_modal helper

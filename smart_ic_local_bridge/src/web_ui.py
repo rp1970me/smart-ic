@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -176,6 +176,7 @@ def handle_settings_get(
         interval=interval,
         extra_sensors=extra_sensors,
         show_help=show_help,
+        pair_code=str(q.get("pair_code") or "").strip(),
         ha_catalog=cat,
         flash_msg=str(q.get("msg") or ""),
         flash_level=str(q.get("lvl") or "ok"),
@@ -208,6 +209,7 @@ class _PostCtx:
     remote_alias: str = ""
     msg: str = ""
     lvl: str = "ok"
+    pair_code: str = ""
     val_res: dict[str, Any] | None = None
 
 
@@ -994,7 +996,7 @@ def _post_save_weather(ctx: _PostCtx) -> None:
 
 def _post_gen_pair_code(ctx: _PostCtx) -> None:
     code, _exp = ctx.store.create_pair_code(ttl_sec=120)
-    ctx.msg = f"Одноразовый код привязки (2 мин): {code}"
+    ctx.pair_code = code
 
 
 def _post_revoke_controller(ctx: _PostCtx) -> None:
@@ -1267,6 +1269,8 @@ def _build_post_redirect(ctx: _PostCtx) -> dict[str, Any]:
     if ctx.msg:
         redir_params["msg"] = ctx.msg
         redir_params["lvl"] = ctx.lvl
+    if ctx.pair_code:
+        redir_params["pair_code"] = ctx.pair_code
     return _redirect_response(f"{ctx.base_path}/settings?{urllib.parse.urlencode(redir_params)}")
 
 
@@ -1363,4 +1367,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/web_ui.py | preserve auto_kid when saving controller CIDRs
+# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/web_ui.py | redirect with pair_code for modal display

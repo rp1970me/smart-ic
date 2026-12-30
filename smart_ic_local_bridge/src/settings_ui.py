@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -9,6 +9,7 @@ from ui_common import (
     _format_pair_short,
     _render_breadcrumbs,
     _render_onboarding_modal_if_needed,
+    _render_pair_code_modal,
     load_builtin_ir_presets,
     load_builtin_ir_presets_grouped,
 )
@@ -49,6 +50,7 @@ def render_settings_page(
     open_remote_box: bool = False,
     open_ac_box: bool = False,
     show_help: bool = False,
+    pair_code: str = "",
     ha_catalog: dict[str, Any] | None = None,
     flash_msg: str = "",
     flash_level: str = "ok",
@@ -96,6 +98,8 @@ def render_settings_page(
     onboarding_modal_html = _render_onboarding_modal_if_needed(
         store.is_empty_setup(), store.get_setting("onboarding_dismissed", "0") == "1", show_help
     )
+    if pair_code and not show_help:
+        onboarding_modal_html = _render_pair_code_modal(pair_code)
 
     if active_tab == "control":
         body_html = _render_control_tab(store, devices, sel_dev, tz)
@@ -189,4 +193,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261227T1108Z-9e4b2c7a | smart_ic_local_bridge/src/settings_ui.py | render addon version badge in header
+# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/settings_ui.py | render pairCodeModal when pair_code is provided

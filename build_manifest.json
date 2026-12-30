@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261230T1020Z-b2c3d4e5",
-  "version": "2.0.60",
+  "build_id": "bld-20261230T1040Z-6c4e8a1b",
+  "version": "2.0.61",
   "branch": "local",
-  "commit_message": "bld-20261230T1020Z-b2c3d4e5: allow /api/v1/report for trusted controller (v2.0.60)",
+  "commit_message": "bld-20261230T1040Z-6c4e8a1b: pairCodeModal on pair code generation and log download button (v2.0.61)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/storage_schema.py",
@@ -11,6 +11,8 @@
     "smart_ic_local_bridge/src/ui_settings.py",
     "tests/test_smoke.py",
     "smart_ic_local_bridge/src/web_ui.py",
+    "smart_ic_local_bridge/src/ui_common.py",
+    "smart_ic_local_bridge/src/settings_ui.py",
     "build_manifest.json"
   ],
   "post_deploy": ""
