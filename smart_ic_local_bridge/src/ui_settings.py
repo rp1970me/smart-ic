@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -1178,4 +1178,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/ui_settings.py | remove unused imports from local_storage
+# BUILD_END: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/ui_settings.py | remove unused imports from local_storage

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -610,7 +610,7 @@ def _verify_reaction(run: _ControlRun, hold_active: bool) -> dict[str, Any] | No
                     if not mismatch:
                         after["retry_count"] = 0
             except (TypeError, ValueError) as exc:
-                append_log("command_mismatch_check_error", {"device_id": device_id, "error": str(exc)}, level="debug")
+                append_log("command_mismatch_check_error", {"device_id": dev_id, "error": str(exc)}, level="debug")
         after["hold_started_at"] = None
         after["hold_start_temp_c"] = None
         after["hold_until"] = None
@@ -1555,4 +1555,4 @@ def poll_room_sensors_cycle(
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261230T1130Z-4a7e9c2b | smart_ic_local_bridge/src/automation.py | log command_mismatch parse error in debug level
+# BUILD_END: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/automation.py | log command_mismatch parse error in debug level

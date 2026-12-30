@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261230T1130Z-4a7e9c2b",
+  "build_id": "bld-20261230T1150Z-7e2c9a1f",
   "version": "2.0.62",
   "branch": "local",
-  "commit_message": "bld-20261230T1130Z-4a7e9c2b: allow /api/v1/rooms for controller, clean unused imports and silent excepts (v2.0.62)",
+  "commit_message": "bld-20261230T1150Z-7e2c9a1f: fix dev_id in automation.py, allow /api/v1/rooms for controller, clean unused imports (v2.0.62)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/runner.py",

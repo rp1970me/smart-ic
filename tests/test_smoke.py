@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1130Z-4a7e9c2b | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2191,4 +2191,4 @@ if __name__ == "__main__":
         self.assertIn('href="/api/v1/logs?download=1"', r_sys["body"])
         self.assertIn("Скачать журнал (.jsonl)", r_sys["body"])
 
-# BUILD_END: bld-20261230T1130Z-4a7e9c2b | tests/test_smoke.py | add v2.0.62 controller /api/v1/rooms test
+# BUILD_END: bld-20261230T1150Z-7e2c9a1f | tests/test_smoke.py | add v2.0.62 controller /api/v1/rooms test
