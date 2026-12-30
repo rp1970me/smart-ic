@@ -1,20 +1,11 @@
 {
-  "build_id": "bld-20261230T1345Z-e2e2e5f6",
-  "version": "2.0.62",
+  "build_id": "bld-20261230T1400Z-b2c3d4e5",
+  "version": "2.0.63",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/ui_common.py",
-    "smart_ic_local_bridge/src/ui_settings.py",
-    "smart_ic_local_bridge/src/runner.py",
-    "smart_ic_local_bridge/src/report.py",
-    "smart_ic_local_bridge/src/automation.py",
-    "tests/test_smoke.py",
-    "tests/ui_e2e.py",
-    ".github/workflows/deploy.yml",
-    ".github/workflows/e2e.yml",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261230T1345Z-e2e2e5f6: use window.URL in pairCodeModal close_js (v2.0.62)",
+  "commit_message": "bld-20261230T1400Z-b2c3d4e5: bump addon version to 2.0.63 for HA Supervisor update",
   "branch": "local",
   "post_deploy": ""
 }
