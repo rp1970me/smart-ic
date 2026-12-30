@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261230T1020Z-b2c3d4e5 | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import json
@@ -321,7 +321,7 @@ def dispatch_http_request(
 
         ctrl_token = extract_controller_token(hdrs)
         if ctrl_token:
-            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs"):
+            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs", "/api/v1/report"):
                 return _json_response({"ok": False, "error": "forbidden_endpoint_for_controller"}, status_code=403)
             ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
             if not ok_ctrl:
@@ -688,4 +688,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/runner.py | save controller_ip on pair
+# BUILD_END: bld-20261230T1020Z-b2c3d4e5 | smart_ic_local_bridge/src/runner.py | allow /api/v1/report for trusted controller

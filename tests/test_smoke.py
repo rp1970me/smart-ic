@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1020Z-b2c3d4e5 | tests/test_smoke.py
 import json
 import re
 import sys
@@ -241,6 +241,44 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         q_bad = urllib.parse.parse_qs(urllib.parse.urlparse(res_bad_cidr["headers"]["Location"]).query)
         self.assertEqual(q_bad.get("lvl"), ["err"])
         self.assertIn("Некорректный CIDR", q_bad.get("msg", [""])[0])
+
+
+    def test_v260_controller_can_download_report(self) -> None:
+        import base64
+        import time as _t
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        priv = Ed25519PrivateKey.generate()
+        pub_raw = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        code, _ = self.store.create_pair_code(ttl_sec=120)
+        p_res = self._req(
+            "POST",
+            "/api/v1/auth/pair",
+            body_text=json.dumps({"code": code, "kid": "sa-ic-rep", "pubkey_b64": _b64u(pub_raw), "allowed_cidrs": []}),
+            client_ip="172.19.0.1",
+        )
+        self.assertEqual(p_res["statusCode"], 200)
+        inst_uuid = json.loads(p_res["body"])["instance_uuid"]
+        now_i = int(_t.time())
+        hb = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": "sa-ic-rep"}).encode("utf-8"))
+        pb = _b64u(json.dumps({"iat": now_i, "exp": now_i + 60, "aud": inst_uuid, "jti": "jti-ic-rep-1"}).encode("utf-8"))
+        tok = f"{hb}.{pb}.{_b64u(priv.sign(f'{hb}.{pb}'.encode('ascii')))}"
+
+        rep = self._req(
+            "GET",
+            "/api/v1/report",
+            query_params={"download": "1", "hours": "24"},
+            headers={"Authorization": f"Bearer {tok}"},
+            client_ip="172.19.0.1",
+        )
+        self.assertEqual(rep["statusCode"], 200)
+        self.assertIn("text/markdown", rep["headers"].get("Content-Type", ""))
+        self.assertIn("attachment; filename=", rep["headers"].get("Content-Disposition", ""))
+        self.assertIn("Smart-IC Local Bridge", rep["body"])
 
     def test_validator_and_http_onboarding(self) -> None:
         r_health = self._req("GET", "/health")
@@ -2100,4 +2138,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T0955Z-5a9c3e2b | tests/test_smoke.py | test v2.0.59 auto_kid CIDR and multi-controller revoke
+# BUILD_END: bld-20261230T1020Z-b2c3d4e5 | tests/test_smoke.py | add v2.0.60 controller /api/v1/report download test
