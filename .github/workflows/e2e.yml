@@ -1,0 +1,40 @@
+# FILE_BUILD: bld-20261230T1215Z-e2e2b2c2 | .github/workflows/e2e.yml
+name: UI E2E (Playwright)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ui-e2e:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache pip and Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-pw-chromium-${{ hashFiles('.github/workflows/e2e.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-pw-chromium-
+
+      - name: Install dependencies & run UI E2E
+        env:
+          PYTHONPATH: smart_ic_local_bridge/src
+          DEBUG: 'false'
+          TZ_NAME: 'Europe/Podgorica'
+        run: |
+          python3 -m pip install --quiet cryptography playwright
+          python3 -m playwright install chromium
+          python3 -m playwright install-deps chromium
+          python3 tests/ui_e2e.py
+# BUILD_END: bld-20261230T1215Z-e2e2b2c2 | .github/workflows/e2e.yml | dedicated manual Playwright UI E2E workflow

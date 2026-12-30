@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261230T1215Z-e2e2b2c2 | .github/workflows/deploy.yml
 name: Local CI Gate (smart-ic)
 
 on:
@@ -230,25 +230,4 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-
-      - name: Cache pip and Playwright Chromium
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/pip
-            ~/.cache/ms-playwright
-          key: ${{ runner.os }}-pw-chromium-${{ hashFiles('.github/workflows/deploy.yml') }}
-          restore-keys: |
-            ${{ runner.os }}-pw-chromium-
-
-      - name: Install Playwright & run UI E2E
-        env:
-          PYTHONPATH: smart_ic_local_bridge/src
-          DEBUG: 'false'
-          TZ_NAME: 'Europe/Podgorica'
-        run: |
-          python3 -m pip install --quiet playwright
-          python3 -m playwright install chromium
-          python3 -m playwright install-deps chromium
-          python3 tests/ui_e2e.py
-# BUILD_END: bld-20261229T0845Z-3c7f1a9d | .github/workflows/deploy.yml | install cryptography before running offline smoke tests
+# BUILD_END: bld-20261230T1215Z-e2e2b2c2 | .github/workflows/deploy.yml | move Playwright UI E2E to dedicated e2e.yml workflow

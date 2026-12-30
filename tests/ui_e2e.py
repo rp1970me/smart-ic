@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1336Z-9b3e1f4d | tests/ui_e2e.py
+# FILE_BUILD: bld-20261230T1215Z-e2e2b2c2 | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -123,6 +123,21 @@ def run_e2e() -> None:
                     page.wait_for_load_state("networkidle")
                     page.locator("#btn-ac-detail").click()
                     page.wait_for_load_state("networkidle")
+                    page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                    page.wait_for_load_state("networkidle")
+                    page.locator("a[href*='section=system']").first.click()
+                    page.wait_for_load_state("networkidle")
+                    dl_link = page.locator("a[href*='/api/v1/logs?download=1']")
+                    assert dl_link.is_visible(), "Logs download link missing"
+                    dl_resp = page.request.get(f"{base_url}/api/v1/logs?download=1")
+                    assert dl_resp.status == 200, f"Logs download failed: {dl_resp.status}"
+                    page.locator("form button:has-text('Сгенерировать код привязки')").click()
+                    page.locator("#pairCodeModal").wait_for(state="visible", timeout=3000)
+                    page.locator("#copyPairCodeBtn").click()
+                    assert page.locator("#copyPairCodeBtn").inner_text().strip() == "Скопировано"
+                    page.locator("#pairCodeModal button:has-text('Закрыть')").click()
+                    page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
+                    assert "pair_code=" not in page.url, f"pair_code not cleaned from URL: {page.url}"
                     assert not page_errors, f"Uncaught page errors: {page_errors}"
                     assert not console_errors, f"Console errors: {console_errors}"
                     assert not bad_responses, f"HTTP >= 400 responses: {bad_responses}"
@@ -136,4 +151,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261225T1336Z-9b3e1f4d | tests/ui_e2e.py | click AC edit link (exclude view=ir) before #btn-ac-detail
+# BUILD_END: bld-20261230T1215Z-e2e2b2c2 | tests/ui_e2e.py | add pairCodeModal and logs download E2E checks

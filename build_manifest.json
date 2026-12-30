@@ -1,14 +1,17 @@
 {
-  "build_id": "bld-20261230T1150Z-7e2c9a1f",
+  "build_id": "bld-20261230T1215Z-e2e2b2c2",
   "version": "2.0.62",
   "branch": "local",
-  "commit_message": "bld-20261230T1150Z-7e2c9a1f: fix dev_id in automation.py, allow /api/v1/rooms for controller, clean unused imports (v2.0.62)",
+  "commit_message": "bld-20261230T1215Z-e2e2b2c2: expand UI E2E and move Playwright to dedicated e2e.yml workflow",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/runner.py",
     "smart_ic_local_bridge/src/ui_settings.py",
     "smart_ic_local_bridge/src/automation.py",
     "tests/test_smoke.py",
+    ".github/workflows/deploy.yml",
+    ".github/workflows/e2e.yml",
+    "tests/ui_e2e.py",
     "build_manifest.json"
   ],
   "post_deploy": ""
