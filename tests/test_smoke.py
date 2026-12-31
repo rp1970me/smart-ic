@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1240Z-b2c3d4e5 | tests/test_smoke.py
+# FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1350,6 +1350,63 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 
 
 
+    def test_v266_ir_codes_pair_link_top_remote_prefill_and_validation(self) -> None:
+        self.gw.states["remote.test_room"] = {"entity_id": "remote.test_room", "state": "on"}
+        self.store.upsert_air_conditioner({"ac_alias": "ac_test", "ac_name": "AC Test", "ir_vendor": "LG"})
+        self.store.upsert_remote({
+            "remote_alias": "rem_test",
+            "remote_name": "Remote Test",
+            "remote_entity": "remote.test_room",
+        })
+
+        # 1. Without pair: top remote selector shown, no remote prefilled, test without remote returns err
+        r_no_pair = self._req("GET", "/settings", query_params={"tab": "settings", "section": "acs", "view": "ir", "ac_alias": "ac_test"})
+        self.assertEqual(r_no_pair["statusCode"], 200)
+        self.assertIn('id="ir-top-remote-select"', r_no_pair["body"])
+        self.assertIn("— выберите пульт —", r_no_pair["body"])
+
+        r_fail = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_test"},
+            body_text="action=ir_button_test&ac_alias=ac_test&cmd_name=on_winter&learn_remote_entity=",
+        )
+        self.assertEqual(r_fail["statusCode"], 302)
+        self.assertIn("lvl=err", r_fail["headers"]["Location"])
+        self.assertEqual(self.gw.calls, [])
+
+        # 2. After creating a single pair with ac_test: pair card has IR codes link, and AC view prefills remote
+        self.store.upsert_device({
+            "device_id": "pair_test",
+            "device_name": "AC Test",
+            "remote_alias": "rem_test",
+            "ac_alias": "ac_test",
+        })
+        r_pair = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs", "pair_id": "pair_test"})
+        self.assertEqual(r_pair["statusCode"], 200)
+        self.assertIn('id="btn-pair-ir-codes"', r_pair["body"])
+        self.assertIn("pair_id=pair_test", r_pair["body"])
+
+        r_prefill = self._req("GET", "/settings", query_params={"tab": "settings", "section": "acs", "view": "ir", "ac_alias": "ac_test"})
+        self.assertEqual(r_prefill["statusCode"], 200)
+        self.assertIn('id="ir-top-remote-select"', r_prefill["body"])
+        self.assertIn('<option value="remote.test_room" selected>', r_prefill["body"])
+
+        # 3. Opened from pair (with pair_id): top selector hidden, test uses pair remote
+        r_from_pair = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs", "view": "ir", "ac_alias": "ac_test", "pair_id": "pair_test"})
+        self.assertEqual(r_from_pair["statusCode"], 200)
+        self.assertNotIn('id="ir-top-remote-select"', r_from_pair["body"])
+
+        r_ok = self._req(
+            "POST",
+            "/settings",
+            query_params={"tab": "settings", "view": "ir", "ac_alias": "ac_test", "pair_id": "pair_test"},
+            body_text="action=ir_button_test&ac_alias=ac_test&pair_id=pair_test&cmd_name=on_winter",
+        )
+        self.assertEqual(r_ok["statusCode"], 302)
+        self.assertIn("lvl=ok", r_ok["headers"]["Location"])
+        self.assertEqual(self.gw.calls[-1][2]["entity_id"], "remote.test_room")
+
     def test_v228_save_pair_remote_entity_ir_preset_single_select_and_update_profile(self) -> None:
         import re
         # 1) save_pair updates remote_entity on existing remote
@@ -2197,4 +2254,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20261230T1240Z-b2c3d4e5 | tests/test_smoke.py | move test_v261 into class and assert project id in logs filename
+# BUILD_END: bld-20261231T1010Z-7a3e9c4b | tests/test_smoke.py | add test_v266_ir_codes_pair_link_top_remote_prefill_and_validation

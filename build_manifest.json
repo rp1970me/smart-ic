@@ -1,12 +1,15 @@
 {
-  "build_id": "bld-20261231T0916Z-3c7e9a2d",
-  "version": "2.0.65",
+  "build_id": "bld-20261231T1010Z-7a3e9c4b",
+  "version": "2.0.66",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/ui_history.py",
+    "smart_ic_local_bridge/src/ui_settings.py",
+    "smart_ic_local_bridge/src/web_ui.py",
+    "smart_ic_local_bridge/src/assets/app.js",
+    "tests/test_smoke.py",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261231T0916Z-3c7e9a2d: render extra sensor overlay as clean translucent solid line",
+  "commit_message": "bld-20261231T1010Z-7a3e9c4b: add IR codes link in pair form, top remote selector with pair prefill, and server remote validation (v2.0.66)",
   "branch": "local",
   "post_deploy": ""
 }

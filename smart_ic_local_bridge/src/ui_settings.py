@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -26,6 +26,7 @@ def _render_ir_config_view(
     *,
     pair_id: str = "",
     pair_remote_eid: str = "",
+    prefill_remote_eid: str = "",
 ) -> str:
     ac_alias = str(ac_obj.get("ac_alias") or "").strip()
     ac_name = str(ac_obj.get("ac_name") or ac_alias).strip()
@@ -39,13 +40,14 @@ def _render_ir_config_view(
         cmd_modes = {}
 
     cat = ha_catalog or {"ir_remotes": []}
+    eff_remote_eid = pair_remote_eid or prefill_remote_eid
     remote_choices: list[tuple[str, str]] = []
-    if pair_remote_eid:
-        remote_choices.append((pair_remote_eid, f"{pair_remote_eid} (пульт пары)"))
+    if eff_remote_eid:
+        remote_choices.append((eff_remote_eid, f"{eff_remote_eid} (пульт пары)"))
     for r in cat.get("ir_remotes") or []:
         r_name = str(r.get("name") or "")
         for reid in r.get("remote_entities") or []:
-            if reid and reid != pair_remote_eid:
+            if reid and reid != eff_remote_eid:
                 remote_choices.append((reid, f"{r_name} ({reid})"))
 
     pronto_sources: list[tuple[str, str]] = []
@@ -89,10 +91,14 @@ def _render_ir_config_view(
         cur_pronto = str(ac_obj.get(pf) or "")
         cur_b64 = str(ac_obj.get(bf) or "")
 
-        rem_opts = "".join(
-            f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == pair_remote_eid else ""}>{html.escape(lbl)}</option>'
+        rem_opts_items = "".join(
+            f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == eff_remote_eid else ""}>{html.escape(lbl)}</option>'
             for eid, lbl in remote_choices
-        ) or '<option value="">— нет доступных пультов —</option>'
+        )
+        if not pair_id:
+            rem_opts = '<option value="">— выберите пульт —</option>' + rem_opts_items
+        else:
+            rem_opts = rem_opts_items or '<option value="">— нет доступных пультов —</option>'
 
         selected_preset_val = ""
         for val, _lbl, p_pronto, p_b64 in preset_items:
@@ -213,6 +219,22 @@ def _render_ir_config_view(
         if prof_opts
         else ""
     )
+    top_rem_opts = '<option value="">— выберите пульт —</option>' + "".join(
+        f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == eff_remote_eid else ""}>{html.escape(lbl)}</option>'
+        for eid, lbl in remote_choices
+    )
+    top_remote_html = (
+        f"""
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid #d0d7de;">
+          <div class="inline-row">
+            <span class="inline-lbl">Пульт для проверки и обучения:</span>
+            <select id="ir-top-remote-select" style="width:auto;min-width:260px;" onchange="syncIrTopRemote(this.value);">{top_rem_opts}</select>
+          </div>
+        </div>
+        """
+        if not pair_id
+        else ""
+    )
     return f"""
     <div class="card">
       <div class="card-head">
@@ -221,6 +243,7 @@ def _render_ir_config_view(
           <div class="muted">Кондиционер: <strong>{html.escape(ac_name)}</strong> · Алиас: <code>{ac_q}</code></div>
         </div>
       </div>
+      {top_remote_html}
       {apply_all_html}
     </div>
     {"".join(blocks_html)}
@@ -531,10 +554,18 @@ def _render_pair_form(
           </label>
         </div>
 
+        {f'''
+        <div class="inline-row" style="gap:10px;">
+          <button type="submit" class="btn primary"{save_dis}>Сохранить</button>
+          <a class="btn" id="btn-pair-ir-codes" href="/settings?tab=settings&section=smart_acs&view=ir&ac_alias={html.escape(cur_ac_alias, quote=True)}&pair_id={did_q}">Настроить ИК-коды</a>
+          <a class="btn" href="/settings?tab=settings&section=smart_acs">Отмена</a>
+        </div>
+        ''' if (not is_new and cur_did and cur_ac_alias) else f'''
         <div class="inline-row" style="gap:10px;">
           <button type="submit" class="btn primary"{save_dis}>Сохранить</button>
           <a class="btn" href="/settings?tab=settings&section=smart_acs">Отмена</a>
         </div>
+        '''}
       </form>
     </div>
     """
@@ -1116,8 +1147,20 @@ def _render_settings_tab_body(
         else:
             bc_items.append(("Кондиционеры и команды управления", "/settings?tab=settings&section=acs"))
             bc_items.append((ac_title, f"/settings?tab=settings&section=acs&ac_alias={target_ac_alias}"))
+        prefill_rem_eid = ""
+        if not pair_id:
+            matching_rem_eids = [
+                str((d.get("entity_mapping") or {}).get("remote_entity") or "").strip()
+                for d in devices
+                if str(d.get("ac_alias") or d.get("ir_device_name") or "").strip() == target_ac_alias
+                and str((d.get("entity_mapping") or {}).get("remote_entity") or "").strip()
+            ]
+            if len(matching_rem_eids) == 1:
+                prefill_rem_eid = matching_rem_eids[0]
         bc_items.append((f"ИК-коды: {ac_title}", ""))
-        return _render_ir_config_view(ac_obj, saved_acs, cat, pair_id=pair_id, pair_remote_eid=pair_rem_eid), bc_items
+        return _render_ir_config_view(
+            ac_obj, saved_acs, cat, pair_id=pair_id, pair_remote_eid=pair_rem_eid, prefill_remote_eid=prefill_rem_eid
+        ), bc_items
 
     if pair_id == "__new__":
         return _render_pair_form(
@@ -1178,4 +1221,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/ui_settings.py | remove unused imports from local_storage
+# BUILD_END: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/ui_settings.py | add IR codes link to pair form and top remote selector when opened without pair_id

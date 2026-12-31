@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -607,9 +607,18 @@ def _post_save_ir_button(ctx: _PostCtx) -> None:
 def _post_ir_button_learn(ctx: _PostCtx) -> None:
     cmd_name = str(ctx.form.get("cmd_name") or "").strip()
     target_ac = _resolve_target_ac(ctx)
-    rem_eid = str(ctx.form.get("learn_remote_entity") or "").strip()
-    res = ctx.gateway.learn_ir_command(rem_eid, target_ac, cmd_name)
     _set_ir_view(ctx, target_ac)
+    rem_eid = ""
+    if ctx.pair_id:
+        pdev = ctx.store.get_device_state(ctx.pair_id) or {}
+        rem_eid = str((device_row_to_ui_dict(pdev).get("entity_mapping") or {}).get("remote_entity") or "").strip()
+    if not rem_eid:
+        rem_eid = str(ctx.form.get("learn_remote_entity") or "").strip()
+    if not rem_eid:
+        ctx.msg = "Выберите пульт для обучения команды."
+        ctx.lvl = "err"
+        return
+    res = ctx.gateway.learn_ir_command(rem_eid, target_ac, cmd_name)
     if res.get("ok"):
         ac_obj = ctx.store.get_air_conditioner(target_ac) or {}
         modes = _parse_json_dict_safe(ac_obj.get("ir_cmd_modes_json"))
@@ -630,10 +639,16 @@ def _post_ir_button_test(ctx: _PostCtx) -> None:
         ctx.msg = "Неизвестная команда или кондиционер не найден."
         ctx.lvl = "err"
         return
-    rem_eid = str(ctx.form.get("learn_remote_entity") or "").strip()
-    if not rem_eid and ctx.pair_id:
+    rem_eid = ""
+    if ctx.pair_id:
         pdev = ctx.store.get_device_state(ctx.pair_id) or {}
-        rem_eid = str((device_row_to_ui_dict(pdev).get("entity_mapping") or {}).get("remote_entity") or "")
+        rem_eid = str((device_row_to_ui_dict(pdev).get("entity_mapping") or {}).get("remote_entity") or "").strip()
+    if not rem_eid:
+        rem_eid = str(ctx.form.get("learn_remote_entity") or "").strip()
+    if not rem_eid:
+        ctx.msg = "Выберите пульт для проверки команды."
+        ctx.lvl = "err"
+        return
     modes = _parse_json_dict_safe(ac_obj.get("ir_cmd_modes_json"))
     btn_mode = str(ctx.form.get("btn_mode") or modes.get(cmd_name) or "existing").strip().lower()
     pf, bf = _CMD_FIELDS[cmd_name]
@@ -1367,4 +1382,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/web_ui.py | redirect with pair_code for modal display
+# BUILD_END: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/web_ui.py | validate remote_entity in ir_button_test and ir_button_learn

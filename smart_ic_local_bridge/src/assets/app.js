@@ -1,4 +1,9 @@
-// FILE_BUILD: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/assets/app.js
+function syncIrTopRemote(val) {
+  document.querySelectorAll('select[name="learn_remote_entity"]').forEach((sel) => {
+    sel.value = val || '';
+  });
+}
 function toggleIrBtnMode(cmd, mode) {
   const map = {
     existing: 'ir-existing-' + cmd,
@@ -793,4 +798,4 @@ function toggleSensorFailsafeBox() {
   const fsRadio = document.querySelector('input[name="failsafe_mode"][value="failsafe"]');
   if (box && fsRadio) box.style.display = fsRadio.checked ? 'block' : 'none';
 }
-// BUILD_END: bld-20261225T1331Z-4a9c7e2b | smart_ic_local_bridge/src/assets/app.js | replace pair nested editor handlers with dynamic read-only summary updaters
+// BUILD_END: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/assets/app.js | add syncIrTopRemote helper for IR command remote selector
