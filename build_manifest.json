@@ -1,24 +1,12 @@
 {
-  "build_id": "bld-20261231T1030Z-4d8e2b1f",
-  "version": "2.0.68",
+  "build_id": "bld-20261231T1050Z-6c8e2a1f",
+  "version": "2.0.69",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/storage_schema.py",
-    "smart_ic_local_bridge/src/storage_helpers.py",
-    "smart_ic_local_bridge/src/storage_profiles.py",
-    "smart_ic_local_bridge/src/automation.py",
-    "smart_ic_local_bridge/src/web_ui.py",
-    "smart_ic_local_bridge/src/ui_profiles.py",
-    "smart_ic_local_bridge/src/ui_control.py",
-    "smart_ic_local_bridge/src/ui_history.py",
-    "smart_ic_local_bridge/src/ui_settings.py",
-    "smart_ic_local_bridge/src/validator.py",
-    "smart_ic_local_bridge/src/report.py",
-    "tests/test_smoke.py",
     "tests/ui_e2e.py",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261231T1030Z-4d8e2b1f: add manual_run profile mode with window_end forced off, disabled pair remote selector, and expanded E2E",
+  "commit_message": "bld-20261231T1050Z-6c8e2a1f: wait for form navigation on history tab in ui_e2e (v2.0.69)",
   "branch": "local",
   "post_deploy": ""
 }

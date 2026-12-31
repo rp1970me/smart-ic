@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | tests/ui_e2e.py
+# FILE_BUILD: bld-20261231T1050Z-6c8e2a1f | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -148,11 +148,12 @@ def run_e2e() -> None:
                         # 2. History tab, extra sensors overlay & chart zoom
                         page.locator("nav.tabs a[href*='tab=history']").first.click()
                         page.wait_for_load_state("networkidle")
-                        page.locator("select[name='interval']").select_option("last24h")
-                        page.wait_for_load_state("networkidle")
-                        assert page.locator(".hist-chart-wrap svg").is_visible(), "History SVG missing"
-                        page.locator("input[name='extra_sensors']").check()
-                        page.wait_for_load_state("networkidle")
+                        with page.expect_navigation(wait_until="networkidle"):
+                            page.locator("select[name='interval']").select_option("last24h")
+                        page.locator(".hist-chart-wrap svg").wait_for(state="visible", timeout=5000)
+                        with page.expect_navigation(wait_until="networkidle"):
+                            page.locator("input[name='extra_sensors']").check()
+                        page.locator(".hist-chart-wrap svg").wait_for(state="visible", timeout=5000)
                         hist_html = page.locator(".hist-chart-wrap").inner_html()
                         assert 'stroke="#1f6feb"' in hist_html, "Main contour line missing"
                         assert 'stroke="#8250df"' in hist_html, "Extra sensor line missing"
@@ -288,4 +289,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | tests/ui_e2e.py | verify disabled ir-top-remote-select from pair and manual_run checkbox
+# BUILD_END: bld-20261231T1050Z-6c8e2a1f | tests/ui_e2e.py | fix navigation race on history auto-submit controls in E2E
