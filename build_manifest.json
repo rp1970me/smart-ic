@@ -1,11 +1,13 @@
 {
-  "build_id": "bld-20261230T1400Z-b2c3d4e5",
-  "version": "2.0.63",
+  "build_id": "bld-20261231T0910Z-8f4a2c1e",
+  "version": "2.0.64",
+  "branch": "local",
+  "commit_message": "bld-20261231T0910Z-8f4a2c1e: render extra sensor overlay above main line in history chart (v2.0.64)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
+    "smart_ic_local_bridge/src/ui_history.py",
+    "tests/test_rooms_step1.py",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261230T1400Z-b2c3d4e5: bump addon version to 2.0.63 for HA Supervisor update",
-  "branch": "local",
   "post_deploy": ""
 }

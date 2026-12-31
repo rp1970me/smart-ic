@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_history.py
+# FILE_BUILD: bld-20261231T0910Z-8f4a2c1e | smart_ic_local_bridge/src/ui_history.py
 import html
 import math
 from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinfo
@@ -216,7 +216,14 @@ def _render_history_svg(
     for ser in norm_extras:
         col = html.escape(ser["color"], quote=True)
         e_poly = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv in ser["points"])
-        extra_layers.append(f'<polyline fill="none" stroke="{col}" stroke-width="1.3" opacity="0.85" points="{e_poly}"/>')
+        e_dots = "".join(
+            f'<circle cx="{_x(dt_v):.1f}" cy="{_y(tv):.1f}" r="1.8" fill="{col}" opacity="0.9"/>'
+            for dt_v, tv in ser["points"]
+        )
+        extra_layers.append(
+            f'<polyline fill="none" stroke="{col}" stroke-width="1.5" stroke-dasharray="4,2" opacity="0.9" points="{e_poly}"/>'
+            + e_dots
+        )
 
     poly_pts = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv, _ in local_pts)
     dots = "".join(
@@ -232,8 +239,8 @@ def _render_history_svg(
         f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;height:auto">'
         + "".join(on_bands)
         + axes_svg
-        + "".join(extra_layers)
         + main_layer
+        + "".join(extra_layers)
         + "</svg>"
     )
 
@@ -374,4 +381,4 @@ def _render_history_tab(
               </div>
             </div>
             """
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/ui_history.py | history tab and SVG temperature overlay renderer
+# BUILD_END: bld-20261231T0910Z-8f4a2c1e | smart_ic_local_bridge/src/ui_history.py | render extra sensor layer above main temperature layer with dots

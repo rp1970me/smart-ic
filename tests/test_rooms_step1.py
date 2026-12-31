@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | tests/test_rooms_step1.py
+# FILE_BUILD: bld-20261231T0910Z-8f4a2c1e | tests/test_rooms_step1.py
 import os
 import sqlite3
 import tempfile
@@ -517,7 +517,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertEqual(payload["stats"]["count"], "2")
         self.assertIn("<polyline", payload["svg"])
 
-        # 3. History tab checkbox & overlay order (extra sensor drawn before/under main sensor)
+        # 3. History tab checkbox & overlay order (extra sensor drawn after/above main sensor)
         r_hist_off = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "ac_bed"})
         self.assertEqual(r_hist_off["statusCode"], 200)
         self.assertIn('name="extra_sensors"', r_hist_off["body"])
@@ -529,7 +529,7 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
         self.assertIn('stroke="#8250df"', body_on)
         self.assertIn('stroke="#1f6feb"', body_on)
         self.assertIn("AirQuality Bedroom Temperature", body_on)
-        self.assertLess(body_on.index('stroke="#8250df"'), body_on.index('stroke="#1f6feb"'))
+        self.assertGreater(body_on.index('stroke="#8250df"'), body_on.index('stroke="#1f6feb"'))
 
 
     def test_rooms_ui_linked_pair_warning_and_used_sensor_filter(self) -> None:
@@ -954,4 +954,4 @@ class SmartIcRoomsStep1Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | tests/test_rooms_step1.py | add test_v243_settings_hub_all_sections_and_breadcrumbs
+# BUILD_END: bld-20261231T0910Z-8f4a2c1e | tests/test_rooms_step1.py | verify extra sensor layer renders above main temperature layer
