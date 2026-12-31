@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_history.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ui_history.py
 import html
 import math
 from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinfo
@@ -9,9 +9,19 @@ from ui_common import _format_pair_short
 from utils import normalize_hhmm, parse_hhmm_tuple, parse_utc_dt, safe_float
 
 
-def _telemetry_dt_to_interval_date(local_dt: datetime, win_start: str, win_end: str) -> date:
+def _telemetry_dt_to_interval_date(
+    local_dt: datetime,
+    win_start: str,
+    win_end: str,
+    *,
+    manual_run: bool = False,
+) -> date:
     st = parse_hhmm_tuple(normalize_hhmm(win_start))
     en = parse_hhmm_tuple(normalize_hhmm(win_end))
+    if manual_run:
+        if en and local_dt.time() >= dt_time(en[0], en[1]):
+            return local_dt.date() + timedelta(days=1)
+        return local_dt.date()
     if st and en and st > en and local_dt.time() >= dt_time(st[0], st[1]):
         return local_dt.date() + timedelta(days=1)
     return local_dt.date()
@@ -22,10 +32,15 @@ def _interval_bounds_for_date(
     win_start: str,
     win_end: str,
     active_tz: tzinfo,
+    *,
+    manual_run: bool = False,
 ) -> tuple[datetime, datetime, str]:
     st = parse_hhmm_tuple(normalize_hhmm(win_start))
     en = parse_hhmm_tuple(normalize_hhmm(win_end))
-    if st and en and st > en:
+    if manual_run and en:
+        end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
+        start_local = end_local - timedelta(days=1)
+    elif st and en and st > en:
         start_local = datetime.combine(target_date - timedelta(days=1), dt_time(st[0], st[1]), tzinfo=active_tz)
         end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
     elif st and en and st < en:
@@ -45,10 +60,12 @@ def _build_available_intervals(
     win_end: str,
     active_tz: tzinfo,
     max_items: int = 8,
+    *,
+    manual_run: bool = False,
 ) -> list[dict[str, Any]]:
     if min_ts is not None and max_ts is not None:
-        min_d = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end)
-        max_d = _telemetry_dt_to_interval_date(max_ts.astimezone(active_tz), win_start, win_end)
+        min_d = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end, manual_run=manual_run)
+        max_d = _telemetry_dt_to_interval_date(max_ts.astimezone(active_tz), win_start, win_end, manual_run=manual_run)
         if max_d < min_d:
             max_d = min_d
     else:
@@ -70,7 +87,7 @@ def _build_available_intervals(
     cur_d = max_d
     win_items = 0
     while cur_d >= min_d and win_items < max(1, int(max_items)):
-        win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz)
+        win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz, manual_run=manual_run)
         items.append({
             "key": cur_d.isoformat(),
             "label": label,
@@ -118,11 +135,10 @@ def _build_history_svg_axes(
     parts: list[str] = [
         f'<rect x="{ml:.1f}" y="{min(y_low, y_high):.1f}" width="{pw:.1f}" height="{abs(y_low - y_high):.1f}" fill="#dafbe1" opacity="0.65"/>'
     ]
-    if win_start_local is not None and win_end_local is not None:
-        for b_dt in (win_start_local, win_end_local):
-            if start_local <= b_dt <= end_local:
-                bx = _x(b_dt)
-                parts.append(f'<line x1="{bx:.1f}" y1="{mt:.1f}" x2="{bx:.1f}" y2="{mt + ph:.1f}" stroke="#0969da" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>')
+    for b_dt in (win_start_local, win_end_local):
+        if b_dt is not None and start_local <= b_dt <= end_local:
+            bx = _x(b_dt)
+            parts.append(f'<line x1="{bx:.1f}" y1="{mt:.1f}" x2="{bx:.1f}" y2="{mt + ph:.1f}" stroke="#0969da" stroke-width="1" stroke-dasharray="3,3" opacity="0.6"/>')
 
     for i in range(5):
         yv = y_min + (y_max - y_min) * (i / 4.0)
@@ -282,7 +298,7 @@ def _render_history_tab(
     low_thr, high_thr = round(target_t - hyst, 2), round(target_t + hyst, 2)
 
     min_ts, max_ts = store.query_telemetry_bounds(did)
-    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, tz, max_items=8)
+    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, tz, max_items=8, manual_run=manual_run)
     rolling_iv = next((iv for iv in intervals if iv.get("is_rolling")), intervals[0])
     default_iv = next((iv for iv in intervals if not iv.get("is_rolling")), rolling_iv)
     active_iv = next((iv for iv in intervals if iv["key"] == interval), default_iv)
@@ -384,4 +400,4 @@ def _render_history_tab(
               </div>
             </div>
             """
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_history.py | hide window_start marker in history chart for manual_run
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ui_history.py | render window_end marker and 24h intervals for manual_run

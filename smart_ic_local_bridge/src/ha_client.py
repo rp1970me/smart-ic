@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ha_client.py
 import base64
+import contextlib
 import json
 import math
 import os
@@ -313,10 +314,8 @@ class DeviceGateway:
                         break
             return results
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 sock.close()
-            except OSError:
-                pass
 
     def fetch_registries(self) -> dict[str, Any]:
         devices, entities, areas = self.ws_commands(
@@ -628,4 +627,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261228T0630Z-8b4d1f2e | smart_ic_local_bridge/src/ha_client.py | add short retry on 5xx and timeout in call_service
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ha_client.py | use contextlib.suppress on socket close

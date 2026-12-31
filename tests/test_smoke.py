@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | tests/test_smoke.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1497,6 +1497,49 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertFalse(res_end["assumed_is_on"])
         self.assertFalse(self.store.get_device_state("cab_dev")["assumed_is_on"])
 
+    def test_v272_schema_migration_v6_to_v7_adds_manual_run_and_controller_ip(self) -> None:
+        import sqlite3
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            db_p = Path(td) / "v6.db"
+            conn = sqlite3.connect(str(db_p))
+            conn.executescript(
+                """
+                CREATE TABLE ic_rooms (room_alias TEXT PRIMARY KEY, room_name TEXT NOT NULL DEFAULT '', ha_area_id TEXT NOT NULL DEFAULT '', ha_area_name TEXT NOT NULL DEFAULT '', area_m2 REAL, height_m REAL, updated_at TEXT NOT NULL);
+                CREATE TABLE ic_room_sensors (sensor_id TEXT PRIMARY KEY, room_alias TEXT NOT NULL, sensor_type TEXT NOT NULL, ha_device_id TEXT NOT NULL DEFAULT '', entity_id TEXT NOT NULL, ha_name TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
+                CREATE TABLE ic_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT NOT NULL DEFAULT '', profile_id TEXT NOT NULL DEFAULT 'custom', auto_enabled INTEGER NOT NULL DEFAULT 1, predictive_enabled INTEGER NOT NULL DEFAULT 1, hysteresis_c REAL NOT NULL DEFAULT 1.0, overshoot_margin_c REAL NOT NULL DEFAULT 2.0, temp_offset_c REAL NOT NULL DEFAULT 0.0, window_start TEXT NOT NULL DEFAULT '22:00', window_end TEXT NOT NULL DEFAULT '10:00', min_hold_minutes INTEGER NOT NULL DEFAULT 15, startup_delay_minutes INTEGER NOT NULL DEFAULT 5, max_on_minutes INTEGER NOT NULL DEFAULT 90, max_off_minutes INTEGER NOT NULL DEFAULT 0, plateau_check_minutes INTEGER NOT NULL DEFAULT 45, plateau_slope_c_h REAL NOT NULL DEFAULT 0.08, plateau_rest_minutes INTEGER NOT NULL DEFAULT 35, ols_window_minutes INTEGER NOT NULL DEFAULT 30, look_ahead_minutes INTEGER NOT NULL DEFAULT 15, min_r2 REAL NOT NULL DEFAULT 0.55, min_slope_c_h REAL NOT NULL DEFAULT 0.15, min_points INTEGER NOT NULL DEFAULT 5, smooth_points INTEGER NOT NULL DEFAULT 3, gradient_check_min_delta_c REAL NOT NULL DEFAULT 0.1, max_retry_count INTEGER NOT NULL DEFAULT 3, updated_at TEXT NOT NULL);
+                CREATE TABLE trusted_controllers (kid TEXT PRIMARY KEY, public_key_b64 TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', allowed_cidrs_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT, last_used_at TEXT);
+                PRAGMA user_version = 6;
+                """
+            )
+            conn.commit()
+            conn.close()
+            st = StateStore(db_p)
+            try:
+                st.upsert_regulation_rule({"device_id": "d_mig", "device_name": "Mig", "manual_run": True, "window_end": "21:00"})
+                r = st.get_regulation_rule("d_mig")
+                self.assertTrue(r["manual_run"])
+                cols_tc = {str(x["name"]) for x in st._conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
+                self.assertIn("controller_ip", cols_tc)
+            finally:
+                st.close()
+
+    def test_v272_history_svg_renders_window_end_marker_in_manual_run(self) -> None:
+        from zoneinfo import ZoneInfo
+        self.store.upsert_device({"device_id": "cab_hist", "device_name": "Кабинет", "season_mode": "winter", "target_temp_c": 21.0})
+        self.store.upsert_regulation_rule({"device_id": "cab_hist", "device_name": "Кабинет", "manual_run": True, "window_start": "22:00", "window_end": "21:00"})
+        tz = ZoneInfo("Europe/Podgorica")
+        dt_pt = datetime(2026, 12, 30, 15, 0, tzinfo=tz).astimezone(timezone.utc)
+        self.store.write_telemetry_point_if_needed(
+            device_id="cab_hist", device_name="Кабинет", raw_temp_c=19.5, t_eff=19.5,
+            humidity_pct=45.0, assumed_is_on=True, fsm_state="ACTIVE_ON", season_mode="winter",
+            slope_c_h=0.2, now_utc=dt_pt,
+        )
+        r = self._req("GET", "/settings", query_params={"tab": "history", "device_id": "cab_hist", "interval": "2026-12-30"})
+        self.assertEqual(r["statusCode"], 200)
+        self.assertIn("29.12 21:00 - 30.12 21:00", r["body"])
+        self.assertEqual(r["body"].count('stroke="#0969da" stroke-width="1" stroke-dasharray="3,3"'), 1)
+
     def test_v271_ui_e2e_selector_contracts(self) -> None:
         self.store.upsert_room({"room_alias": "living", "room_name": "Гостиная", "ha_area_id": "living", "ha_area_name": "Гостиная"})
         rs = self.store.upsert_room_sensor({
@@ -2393,4 +2436,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20261231T1105Z-3f9b2e1c | tests/test_smoke.py | add test_v271_ui_e2e_selector_contracts
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | tests/test_smoke.py | add v272 tests for v6->v7 manual_run migration and history window_end marker

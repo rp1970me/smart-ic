@@ -1,7 +1,9 @@
-# FILE_BUILD: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/local_storage.py
 import hashlib
 import ipaddress
+import contextlib
 import json
+import sys
 import os
 import secrets
 import socket
@@ -94,8 +96,8 @@ def _read_log_health_unlocked() -> dict[str, Any]:
             raw = json.loads(hp.read_text(encoding="utf-8", errors="replace"))
             if isinstance(raw, dict):
                 return raw
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            sys.stderr.write(f"[log_health] failed to read cache: {exc}\n")
     fp = _log_file_path()
     health: dict[str, Any] = {}
     if fp.exists():
@@ -116,8 +118,8 @@ def _read_log_health_unlocked() -> dict[str, Any]:
                     health["last_error"] = obj
                 elif sev == "warn":
                     health["last_warn"] = obj
-        except OSError:
-            pass
+        except OSError as exc:
+            sys.stderr.write(f"[log_health] failed to scan log file: {exc}\n")
     return health
 
 
@@ -126,8 +128,8 @@ def _write_log_health_unlocked(health: dict[str, Any]) -> None:
     try:
         hp.parent.mkdir(parents=True, exist_ok=True)
         hp.write_text(json.dumps(health, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+    except OSError as exc:
+        sys.stderr.write(f"[log_health] failed to write cache: {exc}\n")
 
 
 def get_daily_log_health(tz: tzinfo) -> dict[str, Any]:
@@ -177,8 +179,8 @@ def append_log(event: str, data: dict[str, Any] | None = None, level: str = "inf
                 health = _read_log_health_unlocked()
                 health["last_error" if sev == "error" else "last_warn"] = entry
                 _write_log_health_unlocked(health)
-        except OSError:
-            pass
+        except OSError as exc:
+            sys.stderr.write(f"[log] failed to write log entry: {exc}\n")
 
 
 def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
@@ -275,10 +277,8 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                     dead.append(conn)
                     del self._conns[tid]
         for conn in dead:
-            try:
+            with contextlib.suppress(sqlite3.Error):
                 conn.close()
-            except sqlite3.Error:
-                pass
 
     def _open_connection(self) -> sqlite3.Connection:
         self._prune_dead_connections()
@@ -294,10 +294,8 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             old = self._conns.get(tid)
             self._conns[tid] = (thr, conn)
         if old is not None and old[1] is not conn:
-            try:
+            with contextlib.suppress(sqlite3.Error):
                 old[1].close()
-            except sqlite3.Error:
-                pass
         return conn
 
     @property
@@ -323,10 +321,8 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             cur = self._conns.get(tid)
             if cur is not None and cur[1] is conn:
                 del self._conns[tid]
-        try:
+        with contextlib.suppress(sqlite3.Error):
             conn.close()
-        except sqlite3.Error:
-            pass
 
     def close(self) -> None:
         with self._lock:
@@ -339,12 +335,10 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                     try:
                         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                         checkpointed = True
-                    except sqlite3.Error:
-                        pass
-                try:
+                    except sqlite3.Error as exc:
+                        self._append_log("sqlite_wal_checkpoint_error", {"error": str(exc)}, level="warn")
+                with contextlib.suppress(sqlite3.Error):
                     conn.close()
-                except sqlite3.Error:
-                    pass
             self._mem_conn = None
             if hasattr(self._local, "conn"):
                 delattr(self._local, "conn")
@@ -574,8 +568,8 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                         existing["auto_kid"] = clean_kid
                     else:
                         cidrs.append({"cidr": host_cidr, "enabled": True, "auto_kid": clean_kid})
-            except ValueError:
-                pass
+            except ValueError as exc:
+                self._append_log("controller_cidr_parse_error", {"kid": clean_kid, "ip": clean_ip, "error": str(exc)}, level="debug")
         if not cidrs:
             cidrs = [{"cidr": "192.168.1.0/24", "enabled": False}]
         now_s = _utc_iso()
@@ -772,16 +766,16 @@ def resolve_host_id(db_path: str = LOCAL_DB_PATH) -> str:
             opts = json.loads(opts_path.read_text(encoding="utf-8"))
             if isinstance(opts, dict) and str(opts.get("host_id") or "").strip():
                 return str(opts["host_id"]).strip()
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            sys.stderr.write(f"[host_uuid] failed to read options.json: {exc}\n")
     mid_path = Path("/etc/machine-id")
     if mid_path.is_file():
         try:
             mid = mid_path.read_text(encoding="utf-8").strip()
             if mid:
                 return f"machine-{mid[:16]}"
-        except OSError:
-            pass
+        except OSError as exc:
+            sys.stderr.write(f"[host_uuid] failed to read machine-id: {exc}\n")
     if db_path == ":memory:":
         return _MEM_HOST_UUID
     return _read_or_create_uuid_file(Path(db_path).parent, "host_uuid", _MEM_HOST_UUID)
@@ -815,4 +809,4 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "ha_location_name": ha_loc,
         "default_name": default_name,
     }
-# BUILD_END: bld-20261230T0955Z-5a9c3e2b | smart_ic_local_bridge/src/local_storage.py | auto-add controller_ip CIDR tagged with auto_kid
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/local_storage.py | replace silent except pass with explicit logging and contextlib.suppress

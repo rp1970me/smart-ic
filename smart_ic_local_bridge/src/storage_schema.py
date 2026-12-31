@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -293,8 +293,8 @@ class _SchemaMixin:
         for old_bak in existing_baks[SCHEMA_BACKUP_KEEP:]:
             try:
                 old_bak.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                self._append_log("db_backup_prune_error", {"file": str(old_bak.name), "error": str(exc)}, level="debug")
         return bak_path
 
     def _migrate_v0_to_v1_locked(self) -> None:
@@ -652,14 +652,7 @@ class _SchemaMixin:
                 return
 
             if current_ver == SCHEMA_VERSION:
-                tc_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
-                if tc_cols and "controller_ip" not in tc_cols:
-                    self._conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT NOT NULL DEFAULT ''")
-                    self._conn.commit()
-                rule_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_regulation_rules)").fetchall()}
-                if rule_cols and "manual_run" not in rule_cols:
-                    self._conn.execute("ALTER TABLE ic_regulation_rules ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0")
-                    self._conn.commit()
+                self._ensure_post_migration_columns_locked()
                 return
 
             bak_path = self._backup_before_migration_locked(current_ver)
@@ -705,6 +698,17 @@ class _SchemaMixin:
                         raise
             finally:
                 self._conn.execute("PRAGMA foreign_keys=ON;")
+            self._ensure_post_migration_columns_locked()
+
+    def _ensure_post_migration_columns_locked(self) -> None:
+        tc_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
+        if tc_cols and "controller_ip" not in tc_cols:
+            self._conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT NOT NULL DEFAULT ''")
+            self._conn.commit()
+        rule_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_regulation_rules)").fetchall()}
+        if rule_cols and "manual_run" not in rule_cols:
+            self._conn.execute("ALTER TABLE ic_regulation_rules ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0")
+            self._conn.commit()
 
     def _migrate_split_objects_locked(self) -> None:
         now_iso = _utc_iso()
@@ -771,4 +775,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_schema.py | add manual_run column to ic_regulation_rules with migration
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/storage_schema.py | ensure post-migration columns manual_run and controller_ip for older DBs

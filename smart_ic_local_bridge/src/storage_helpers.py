@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -170,7 +170,7 @@ def _parse_json_dict(raw: Any) -> dict[str, Any]:
             if isinstance(obj, dict):
                 return obj
         except (json.JSONDecodeError, TypeError, ValueError):
-            pass
+            return {}
     return {}
 
 
@@ -213,7 +213,7 @@ def _parse_ndjson_or_json_rows(raw_text: str) -> list[dict[str, Any]]:
             if isinstance(arr, list):
                 return [x for x in arr if isinstance(x, dict)]
         except json.JSONDecodeError:
-            pass
+            arr = None
     rows: list[dict[str, Any]] = []
     for line in text.splitlines():
         s = line.strip()
@@ -427,4 +427,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return out
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_helpers.py | support manual_run in window logic, diffs, and profile descriptions
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/storage_helpers.py | remove silent except pass in JSON helpers

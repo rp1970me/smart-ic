@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T0920Z-4a8e2c1b | smart_ic_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -441,8 +441,9 @@ def verify_controller_request(
             exp_dt = datetime.fromisoformat(str(ctrl["expires_at"]).replace("Z", "+00:00"))
             if exp_dt < datetime.now(timezone.utc):
                 return False, "controller_expired", {"kid": kid}
-        except ValueError:
-            pass
+        except ValueError as exc:
+            from local_storage import append_log
+            append_log("controller_expires_parse_error", {"kid": kid, "error": str(exc)}, level="debug")
 
     if not is_ip_in_cidrs(client_ip, ctrl.get("allowed_cidrs") or []):
         return False, "ip_not_allowed", {"kid": kid, "client_ip": client_ip}
@@ -488,4 +489,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261229T0920Z-4a8e2c1b | smart_ic_local_bridge/src/local_auth.py | Stage 2 Ed25519 auth, system-admin check, remove duplicate import
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/local_auth.py | log controller expires_at parse errors

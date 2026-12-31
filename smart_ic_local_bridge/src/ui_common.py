@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_common.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ui_common.py
 import html
 import json
 from pathlib import Path
@@ -22,8 +22,8 @@ def _load_onboarding_html() -> str:
     if _ONBOARDING_HTML_PATH.exists():
         try:
             return _ONBOARDING_HTML_PATH.read_text(encoding="utf-8")
-        except OSError:
-            pass
+        except OSError as exc:
+            return f"<p>Ошибка загрузки памятки ({html.escape(str(exc))}). Добавьте первую пару «пульт + кондиционер» на вкладке «Настройки».</p>" 
     return "<p>Добавьте первую пару «пульт + кондиционер» на вкладке «Настройки».</p>"
 
 
@@ -203,4 +203,4 @@ def _month_select_opts(selected_month: int | None) -> str:
         sel = "selected" if selected_month == m_num else ""
         parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
     return "".join(parts)
-# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_common.py | add closePairCodeBtn id to pairCodeModal
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ui_common.py | surface onboarding.html read error instead of silent pass

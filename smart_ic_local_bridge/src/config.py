@@ -1,7 +1,9 @@
-# FILE_BUILD: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/config.py
+# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/config.py
 import hashlib
 import json
+import contextlib
 import os
+import sys
 import re
 import secrets
 from pathlib import Path
@@ -27,10 +29,8 @@ def resolve_or_create_secret_key(db_path: str = LOCAL_DB_PATH) -> str:
         base_dir.mkdir(parents=True, exist_ok=True)
         generated = secrets.token_hex(32)
         key_file.write_text(generated, encoding="utf-8")
-        try:
+        with contextlib.suppress(OSError):
             os.chmod(key_file, 0o600)
-        except OSError:
-            pass
         return generated
     except OSError:
         return ""
@@ -57,8 +57,8 @@ def _read_ha_public_url() -> str:
             opts = json.loads(opts_path.read_text(encoding="utf-8"))
             if isinstance(opts, dict) and opts.get("ha_public_url"):
                 return str(opts["ha_public_url"]).strip().rstrip("/")
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            sys.stderr.write(f"[config] failed to read ha_public_url from options.json: {exc}\n")
     return ""
 
 
@@ -75,8 +75,8 @@ def _read_instance_name() -> str:
             opts = json.loads(opts_path.read_text(encoding="utf-8"))
             if isinstance(opts, dict) and opts.get("instance_name"):
                 return str(opts["instance_name"]).strip()
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            sys.stderr.write(f"[config] failed to read instance_name from options.json: {exc}\n")
     return ""
 
 
@@ -129,8 +129,8 @@ def _assets_fingerprint() -> str:
             try:
                 h.update(fp.read_bytes())
                 any_file = True
-            except OSError:
-                pass
+            except OSError as exc:
+                sys.stderr.write(f"[config] failed to hash asset {fp}: {exc}\n")
     return f"h-{h.hexdigest()[:8]}" if any_file else "h-0"
 
 
@@ -158,4 +158,4 @@ ADDON_VERSION = _read_addon_version()
 
 SETTINGS_COOKIE_NAME = "smart_ic_local_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261229T0845Z-3c7f1a9d | smart_ic_local_bridge/src/config.py | auto-generate persistent SECRET_KEY in /data when env is absent
+# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/config.py | replace silent except pass with stderr logging and contextlib.suppress
