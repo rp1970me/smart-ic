@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_profiles.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_profiles.py
 import html
 import json
 from typing import Any
@@ -151,7 +151,7 @@ def _render_profiles_tab(
         <div class="row" style="margin-top:12px;">
           <button type="submit" class="btn primary" onclick="document.getElementById('params-sub-action').value='save';">Сохранить</button>
           <button id="btn-prof-update" type="submit" class="btn" {'' if matched_prof else 'disabled title="Сначала примените профиль ниже"'} onclick="document.getElementById('params-sub-action').value='update_profile';">Обновить профиль</button>
-          <button type="button" class="btn" onclick="var b=document.getElementById('create-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Создать профиль</button>
+          <button type="button" id="btn-prof-create-toggle" class="btn" onclick="var b=document.getElementById('create-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Создать профиль</button>
         </div>
         <div id="create-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px;">
           <div class="grid2">
@@ -159,7 +159,7 @@ def _render_profiles_tab(
             <label>Описание: <input type="text" name="new_profile_description" maxlength="400" placeholder="Необязательно"></label>
           </div>
           <div class="row" style="margin-top:10px;">
-            <button type="submit" class="btn primary" onclick="document.getElementById('params-sub-action').value='create_profile';">Сохранить как новый профиль</button>
+            <button type="submit" id="btn-prof-create-submit" class="btn primary" onclick="document.getElementById('params-sub-action').value='create_profile';">Сохранить как новый профиль</button>
           </div>
         </div>
       </form>
@@ -237,4 +237,4 @@ def _render_profiles_tab(
     )
 
     return selector_html + params_card + profiles_card + backup_restore_footer
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_profiles.py | add manual_run checkbox and disable win_start when active
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_profiles.py | add id attributes to profile creation buttons

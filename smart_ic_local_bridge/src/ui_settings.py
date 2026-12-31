@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -192,7 +192,7 @@ def _render_ir_config_view(
 
                 <div class="row" style="margin-top:8px;">
                   <button type="submit" class="btn primary" onclick="document.getElementById('ir-act-{cmd_alias}').value='save_ir_button';">Сохранить</button>
-                  <button type="submit" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
+                  <button type="submit" id="btn-ir-test-{cmd_alias}" class="btn" onclick="document.getElementById('ir-act-{cmd_alias}').value='ir_button_test';">Проверить</button>
                 </div>
               </form>
             </div>
@@ -611,7 +611,7 @@ def _render_settings_hub(store: StateStore) -> str:
         ),
     ]
     links_html = "".join(
-        f'<a class="settings-menu-item" href="/settings?tab=settings&section={html.escape(sec, quote=True)}">'
+        f'<a class="settings-menu-item" data-testid="settings-sec-{html.escape(sec, quote=True)}" href="/settings?tab=settings&section={html.escape(sec, quote=True)}">'
         f'<div><div class="settings-menu-title">{html.escape(title)}</div>'
         f'<div class="settings-menu-desc">{html.escape(desc)}</div></div>'
         f'<span class="settings-menu-arrow">&rarr;</span>'
@@ -870,8 +870,8 @@ def _render_acs_section(
                 f'<div class="muted"><code>{html.escape(sub)}</code></div></div>'
                 f'</div>'
                 f'<div class="pair-acts">'
-                f'<a class="btn sm" href="/settings?tab=settings&section=acs&view=ir&ac_alias={aa_q}">ИК-коды</a>'
-                f'<a class="btn sm" href="/settings?tab=settings&section=acs&ac_alias={aa_q}">Редактировать</a>'
+                f'<a class="btn sm" data-testid="ac-ir-{aa_q}" href="/settings?tab=settings&section=acs&view=ir&ac_alias={aa_q}">ИК-коды</a>'
+                f'<a class="btn sm" data-testid="ac-edit-{aa_q}" href="/settings?tab=settings&section=acs&ac_alias={aa_q}">Редактировать</a>'
                 f'</div>'
                 f'</div>'
             )
@@ -956,7 +956,7 @@ def _render_smart_acs_section(devices: list[dict[str, Any]]) -> tuple[str, list[
             f'<div class="pair-item">'
             f'<div class="pair-title">{pair_title}</div>'
             f'<div class="pair-acts">'
-            f'<a class="btn sm pair-row-link" href="/settings?tab=settings&section=smart_acs&pair_id={did_q}">Редактировать</a>'
+            f'<a class="btn sm pair-row-link" data-testid="pair-edit-{did_q}" href="/settings?tab=settings&section=smart_acs&pair_id={did_q}">Редактировать</a>'
             f'<button type="button" class="btn sm danger" onclick="confirmDeletePair({did_js});">Удалить</button>'
             f'</div>'
             f'</div>'
@@ -1095,9 +1095,9 @@ def _render_controllers_card(store: StateStore) -> str:
       <div class="inline-row" style="margin-top:10px;gap:8px;flex-wrap:wrap;">
         <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
           <input type="hidden" name="action" value="gen_pair_code">
-          <button type="submit" class="btn primary">Сгенерировать код привязки (2 мин)</button>
+          <button type="submit" id="btn-gen-pair-code" class="btn primary">Сгенерировать код привязки (2 мин)</button>
         </form>
-        <a class="btn muted-btn" href="/api/v1/logs?download=1">Скачать журнал (.jsonl)</a>
+        <a class="btn muted-btn" id="btn-download-logs" href="/api/v1/logs?download=1">Скачать журнал (.jsonl)</a>
       </div>
       {ctrls_html}
     </div>
@@ -1223,4 +1223,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_settings.py | show ir-top-remote-select as disabled when opened from pair
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_settings.py | add stable data-testid and id attributes for UI elements

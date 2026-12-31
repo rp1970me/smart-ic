@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1497,6 +1497,54 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertFalse(res_end["assumed_is_on"])
         self.assertFalse(self.store.get_device_state("cab_dev")["assumed_is_on"])
 
+    def test_v271_ui_e2e_selector_contracts(self) -> None:
+        self.store.upsert_room({"room_alias": "living", "room_name": "Гостиная", "ha_area_id": "living", "ha_area_name": "Гостиная"})
+        rs = self.store.upsert_room_sensor({
+            "room_alias": "living",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.living_extra_temp",
+            "ha_name": "Extra Living Temp",
+        })
+        self.store.upsert_remote({"remote_alias": "rem_living", "remote_name": "Пульт", "remote_entity": "remote.living_ir", "temperature_sensor": "sensor.living_temp", "humidity_sensor": "sensor.living_hum"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_living", "ac_name": "Кондиционер", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "dev1", "device_name": "Гостиная", "remote_alias": "rem_living", "ac_alias": "ac_living", "room_alias": "living"})
+
+        r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "dev1"})
+        for tid in ("nav-tab-control", "nav-tab-history", "nav-tab-settings"):
+            self.assertIn(f'data-testid="{tid}"', r_ctrl["body"])
+
+        r_hub = self._req("GET", "/settings", query_params={"tab": "settings"})
+        for sec in ("rooms", "profiles", "smart_acs", "acs", "system"):
+            self.assertIn(f'data-testid="settings-sec-{sec}"', r_hub["body"])
+
+        self.store.upsert_room_profile("p1", "Test", {"target_temp_c": 21.0})
+        r_prof = self._req("GET", "/settings", query_params={"tab": "settings", "section": "profiles", "device_id": "dev1"})
+        for pid in ("chk-manual-run", "inp-win-start", "btn-prof-create-toggle", "btn-prof-create-submit", "btn-prof-delete"):
+            self.assertIn(f'id="{pid}"', r_prof["body"])
+
+        r_rooms = self._req("GET", "/settings", query_params={"tab": "settings", "section": "rooms"})
+        self.assertIn('id="sel-room-view"', r_rooms["body"])
+        self.assertIn(f'data-testid="room-sensor-chart-{rs["sensor_id"]}"', r_rooms["body"])
+
+        r_pairs = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs"})
+        self.assertIn('data-testid="pair-edit-dev1"', r_pairs["body"])
+
+        r_acs = self._req("GET", "/settings", query_params={"tab": "settings", "section": "acs"})
+        self.assertIn('data-testid="ac-edit-ac_living"', r_acs["body"])
+
+        r_ir = self._req("GET", "/settings", query_params={"tab": "settings", "section": "acs", "view": "ir", "ac_alias": "ac_living"})
+        self.assertIn('id="ir-top-remote-select"', r_ir["body"])
+        self.assertIn('id="btn-ir-test-on_winter"', r_ir["body"])
+
+        r_sys = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system"})
+        self.assertIn('id="btn-download-logs"', r_sys["body"])
+        self.assertIn('id="btn-gen-pair-code"', r_sys["body"])
+
+        r_pc = self._req("GET", "/settings", query_params={"tab": "settings", "section": "system", "pair_code": "1234-5678"})
+        self.assertIn('id="pairCodeModal"', r_pc["body"])
+        self.assertIn('id="copyPairCodeBtn"', r_pc["body"])
+        self.assertIn('id="closePairCodeBtn"', r_pc["body"])
+
 
     def test_v228_save_pair_remote_entity_ir_preset_single_select_and_update_profile(self) -> None:
         import re
@@ -2345,4 +2393,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | tests/test_smoke.py | update ir selector assertion and add manual_run tests
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | tests/test_smoke.py | add test_v271_ui_e2e_selector_contracts

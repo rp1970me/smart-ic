@@ -1,10 +1,16 @@
 {
-  "build_id": "bld-20261231T1055Z-8a3c4e2d",
-  "version": "2.0.70",
+  "build_id": "bld-20261231T1105Z-3f9b2e1c",
+  "version": "2.0.71",
   "branch": "local",
-  "commit_message": "bld-20261231T1055Z-8a3c4e2d: exclude sensor_id links when selecting room in ui_e2e (v2.0.70)",
+  "commit_message": "bld-20261231T1105Z-3f9b2e1c: harden ui_e2e with expect(), data-testid, and selector contract tests (v2.0.71)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
+    "smart_ic_local_bridge/src/settings_ui.py",
+    "smart_ic_local_bridge/src/ui_settings.py",
+    "smart_ic_local_bridge/src/ui_rooms.py",
+    "smart_ic_local_bridge/src/ui_profiles.py",
+    "smart_ic_local_bridge/src/ui_common.py",
+    "tests/test_smoke.py",
     "tests/ui_e2e.py",
     "build_manifest.json"
   ],

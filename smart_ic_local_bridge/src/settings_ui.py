@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/settings_ui.py
 import html
 from typing import Any
 
@@ -82,7 +82,7 @@ def render_settings_page(
         ("settings", "Настройки", True),
     ]
     nav_html = "".join(
-        f'<a class="tab {"active" if k == active_tab else ""}"{" data-pwa-hide=\"1\"" if pwa_hide else ""} href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
+        f'<a class="tab {"active" if k == active_tab else ""}" data-testid="nav-tab-{k}"{" data-pwa-hide=\"1\"" if pwa_hide else ""} href="/settings?tab={k}&device_id={html.escape(selected_device_id, quote=True)}">{label}</a>'
         for k, label, pwa_hide in nav_items
     ) + '<a class="tab" data-pwa-hide="1" title="Справка" href="/settings?tab=settings&help=1">?</a>'
 
@@ -193,4 +193,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261230T1040Z-6c4e8a1b | smart_ic_local_bridge/src/settings_ui.py | render pairCodeModal when pair_code is provided
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/settings_ui.py | add data-testid to top nav tabs

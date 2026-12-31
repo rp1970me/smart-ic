@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_rooms.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_rooms.py
 import html
 import math
 import urllib.parse
@@ -468,7 +468,7 @@ def _render_rooms_tab(
                 f'</td>'
                 f'<td class="inline-row" style="gap:6px;flex-wrap:nowrap;">'
                 f'{rules_btn_html}'
-                f'<button type="button" class="btn-icon" title="График за текущие сутки" aria-label="График за текущие сутки" onclick="openRoomSensorChart(&#39;{sid_q}&#39;);">&#128200;</button>'
+                f'<button type="button" class="btn-icon" data-testid="room-sensor-chart-{sid_q}" title="График за текущие сутки" aria-label="График за текущие сутки" onclick="openRoomSensorChart(&#39;{sid_q}&#39;);">&#128200;</button>'
                 f'<form method="post" action="/settings?tab=settings&section=rooms&room_alias={cur_alias_q}" style="margin:0;" id="del-rs-{sid_q}">'
                 f'<input type="hidden" name="action" value="delete_room_sensor">'
                 f'<input type="hidden" name="room_alias" value="{cur_alias_q}">'
@@ -598,4 +598,4 @@ def _render_rooms_tab(
     </div>
     {sensors_card_html}
     """, [("Настройки", "/settings?tab=settings"), ("Комнаты", "")]
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_rooms.py | route rooms UI and breadcrumbs under settings&section=rooms
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_rooms.py | add data-testid to room sensor chart button

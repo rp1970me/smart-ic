@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1055Z-8a3c4e2d | tests/ui_e2e.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ if str(SRC_DIR) not in sys.path:
 os.environ.setdefault("DEBUG", "false")
 os.environ.setdefault("TZ_NAME", "Europe/Podgorica")
 
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import Page, expect, sync_playwright  # noqa: E402
 
 import config  # noqa: E402
 import ha_client  # noqa: E402
@@ -67,6 +67,27 @@ class _MockGateway(ha_client.DeviceGateway):
         return list(self.states.values())
 
 
+def _click_and_wait_nav(page: Page, selector: str) -> None:
+    loc = page.locator(selector).first
+    expect(loc).to_be_visible(timeout=5000)
+    with page.expect_navigation(wait_until="networkidle", timeout=10000):
+        loc.click()
+
+
+def _select_and_wait_nav(page: Page, selector: str, value: str) -> None:
+    loc = page.locator(selector).first
+    expect(loc).to_be_visible(timeout=5000)
+    with page.expect_navigation(wait_until="networkidle", timeout=10000):
+        loc.select_option(value)
+
+
+def _check_and_wait_nav(page: Page, selector: str) -> None:
+    loc = page.locator(selector).first
+    expect(loc).to_be_visible(timeout=5000)
+    with page.expect_navigation(wait_until="networkidle", timeout=10000):
+        loc.check()
+
+
 def run_e2e() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         store = local_storage.StateStore(Path(tmpdir) / "e2e.db")
@@ -104,189 +125,165 @@ def run_e2e() -> None:
         ], now_utc=now_utc)
 
         cron_status: dict[str, Any] = {"last_cron_at": None, "last_cron_ok": None}
-        if True:
-            handler_cls = runner.make_http_handler(store, gw, cron_status)
-            server = ThreadingHTTPServer(("localhost", 0), handler_cls)
-            port = server.server_address[1]
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            try:
-                base_url = f"http://localhost:{port}"
-                with sync_playwright() as p:
-                    browser = p.chromium.launch(headless=True)
-                    ctx = browser.new_context(permissions=["clipboard-write"])
-                    ctx.add_cookies([{"name": config.SETTINGS_COOKIE_NAME, "value": local_auth.create_session_token(), "url": base_url}])
-                    page = ctx.new_page()
-                    page_errors: list[str] = []
-                    console_errors: list[str] = []
-                    bad_responses: list[str] = []
-                    recent_requests: list[str] = []
-                    asset_checks: dict[str, dict[str, str]] = {}
-                    close_onclick = ""
-                    page.on("pageerror", lambda err: page_errors.append(str(err)))
-                    page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-                    def _on_response(resp: Any) -> None:
-                        u = resp.url
-                        recent_requests.append(f"{resp.request.method} {resp.status} {u}")
-                        if len(recent_requests) > 15:
-                            recent_requests.pop(0)
-                        if resp.status >= 400:
-                            bad_responses.append(f"{resp.status} {u}")
-                        if "/assets/app.js" in u or "/assets/app.css" in u:
-                            asset_checks[u] = {"status": str(resp.status), "cache_control": str(resp.headers.get("cache-control") or "")}
-                    page.on("response", _on_response)
+        handler_cls = runner.make_http_handler(store, gw, cron_status)
+        server = ThreadingHTTPServer(("localhost", 0), handler_cls)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            base_url = f"http://localhost:{port}"
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                ctx = browser.new_context(permissions=["clipboard-write"])
+                ctx.add_cookies([{"name": config.SETTINGS_COOKIE_NAME, "value": local_auth.create_session_token(), "url": base_url}])
+                page = ctx.new_page()
+                page_errors: list[str] = []
+                console_errors: list[str] = []
+                bad_responses: list[str] = []
+                recent_requests: list[str] = []
+                asset_checks: dict[str, dict[str, str]] = {}
+                close_onclick = ""
+                page.on("pageerror", lambda err: page_errors.append(str(err)))
+                page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+
+                def _on_response(resp: Any) -> None:
+                    u = resp.url
+                    recent_requests.append(f"{resp.request.method} {resp.status} {u}")
+                    if len(recent_requests) > 15:
+                        recent_requests.pop(0)
+                    if resp.status >= 400:
+                        bad_responses.append(f"{resp.status} {u}")
+                    if "/assets/app.js" in u or "/assets/app.css" in u:
+                        asset_checks[u] = {"status": str(resp.status), "cache_control": str(resp.headers.get("cache-control") or "")}
+
+                page.on("response", _on_response)
+                try:
+                    # 1. Control tab & assets check
+                    page.goto(f"{base_url}/settings?tab=control&device_id=dev1", wait_until="networkidle")
+                    assert asset_checks, "No app.js/app.css requests captured"
+                    for u, meta in asset_checks.items():
+                        assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
+                        assert "v=dev" not in u, f"Unexpected v=dev in {u}"
+                        assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
+                    expect(page.locator("select[name='season_mode']")).to_be_visible()
+                    expect(page.locator("input[name='target_temp_c']")).to_be_visible()
+
+                    # 2. History tab, extra sensors overlay & chart zoom
+                    _click_and_wait_nav(page, "[data-testid='nav-tab-history']")
+                    _select_and_wait_nav(page, "select[name='interval']", "last24h")
+                    expect(page.locator(".hist-chart-wrap svg")).to_be_visible(timeout=5000)
+                    _check_and_wait_nav(page, "input[name='extra_sensors']")
+                    expect(page.locator(".hist-chart-wrap svg")).to_be_visible(timeout=5000)
+                    hist_html = page.locator(".hist-chart-wrap").inner_html()
+                    assert 'stroke="#1f6feb"' in hist_html, "Main contour line missing"
+                    assert 'stroke="#8250df"' in hist_html, "Extra sensor line missing"
+                    assert hist_html.index('stroke="#8250df"') > hist_html.index('stroke="#1f6feb"'), "Extra sensor should be drawn above main line"
+                    assert "Extra Living Temp" in hist_html, "Extra sensor legend missing"
+                    page.locator(".hist-chart-wrap svg").click()
+                    expect(page.locator("#histZoomOverlay.open")).to_be_visible(timeout=3000)
+                    page.locator("#histZoomClose").click()
+                    expect(page.locator("#histZoomOverlay.open")).to_be_hidden(timeout=3000)
+
+                    # 3. Settings -> Profiles CRUD & manual_run toggle
+                    _click_and_wait_nav(page, "[data-testid='nav-tab-settings']")
+                    _click_and_wait_nav(page, "[data-testid='settings-sec-profiles']")
+                    chk_mr = page.locator("#chk-manual-run")
+                    inp_ws = page.locator("#inp-win-start")
+                    expect(chk_mr).to_be_visible()
+                    expect(inp_ws).to_be_enabled()
+                    chk_mr.check()
+                    expect(inp_ws).to_be_disabled()
+                    chk_mr.uncheck()
+                    expect(inp_ws).to_be_enabled()
+                    page.locator("#btn-prof-create-toggle").click()
+                    page.locator("#create-prof-box input[name='new_profile_name']").fill("E2E Зима")
+                    page.locator("#create-prof-box input[name='new_profile_description']").fill("")
+                    _click_and_wait_nav(page, "#btn-prof-create-submit")
+                    expect(page.locator("#ctrl_profile_desc")).to_contain_text("Таргет:")
+                    expect(page.locator("#ctrl_profile_desc")).to_contain_text("Окно:")
+                    page.locator("#btn-prof-delete").click()
+                    expect(page.locator("#appConfirmModal")).to_be_visible(timeout=3000)
+                    _click_and_wait_nav(page, "#appConfirmOkBtn")
+                    assert store.list_room_profiles() == [], "Profile was not deleted via UI modal"
+
+                    # 4. Settings -> Rooms & room sensor day chart modal
+                    _click_and_wait_nav(page, "[data-testid='nav-tab-settings']")
+                    _click_and_wait_nav(page, "[data-testid='settings-sec-rooms']")
+                    expect(page.locator("#sel-room-view")).to_have_value("living")
+                    page.locator(f"[data-testid='room-sensor-chart-{rs['sensor_id']}']").click()
+                    expect(page.locator("#histZoomOverlay.open")).to_be_visible(timeout=3000)
+                    expect(page.locator("#histZoomStage svg polyline")).to_be_attached(timeout=3000)
+                    page.locator("#histZoomClose").click()
+                    expect(page.locator("#histZoomOverlay.open")).to_be_hidden(timeout=3000)
+
+                    # 5. Settings -> Smart ACs -> pair form & IR codes from pair (disabled top selector)
+                    _click_and_wait_nav(page, "[data-testid='nav-tab-settings']")
+                    _click_and_wait_nav(page, "[data-testid='settings-sec-smart_acs']")
+                    _click_and_wait_nav(page, "[data-testid='pair-edit-dev1']")
+                    expect(page.locator("#smart-ac-summary")).to_be_visible()
+                    _click_and_wait_nav(page, "#btn-pair-ir-codes")
+                    pair_top_sel = page.locator("#ir-top-remote-select")
+                    expect(pair_top_sel).to_be_visible()
+                    expect(pair_top_sel).to_be_disabled()
+                    expect(pair_top_sel).to_have_value("remote.living_ir")
+
+                    # 6. Settings -> ACs -> IR codes without pair_id: prefilled top selector, sync & server validation
+                    _click_and_wait_nav(page, "[data-testid='nav-tab-settings']")
+                    _click_and_wait_nav(page, "[data-testid='settings-sec-acs']")
+                    _click_and_wait_nav(page, "[data-testid='ac-edit-ac_living']")
+                    _click_and_wait_nav(page, "#btn-ac-detail")
+                    top_sel = page.locator("#ir-top-remote-select")
+                    expect(top_sel).to_be_visible()
+                    expect(top_sel).to_be_enabled()
+                    expect(top_sel).to_have_value("remote.living_ir")
+                    top_sel.select_option("")
+                    expect(page.locator("#ir-form-on_winter select[name='learn_remote_entity']")).to_have_value("")
+                    _click_and_wait_nav(page, "#btn-ir-test-on_winter")
+                    expect(page.locator(".alert.err")).to_contain_text("Выберите пульт для проверки команды")
+                    assert gw.service_calls == [], f"Unexpected service calls on missing remote: {gw.service_calls}"
+
+                    # 7. Settings -> System -> logs download & pair code modal
+                    _click_and_wait_nav(page, "[data-testid='nav-tab-settings']")
+                    _click_and_wait_nav(page, "[data-testid='settings-sec-system']")
+                    expect(page.locator("#btn-download-logs")).to_be_visible()
+                    dl_resp = page.request.get(f"{base_url}/api/v1/logs?download=1")
+                    assert dl_resp.status == 200, f"Logs download failed: {dl_resp.status}"
+                    _click_and_wait_nav(page, "#btn-gen-pair-code")
+                    expect(page.locator("#pairCodeModal")).to_be_visible(timeout=3000)
+                    page.locator("#copyPairCodeBtn").click()
+                    expect(page.locator("#copyPairCodeBtn")).to_have_text("Скопировано", timeout=3000)
+                    close_onclick = page.locator("#closePairCodeBtn").get_attribute("onclick") or ""
+                    page.locator("#closePairCodeBtn").click()
+                    expect(page.locator("#pairCodeModal")).to_have_count(0, timeout=3000)
+                    page.wait_for_function("() => !window.location.search.includes('pair_code=')", timeout=3000)
+
+                    assert not page_errors, f"Uncaught page errors: {page_errors}"
+                    assert not console_errors, f"Console errors: {console_errors}"
+                    assert not bad_responses, f"HTTP >= 400 responses: {bad_responses}"
+                except Exception:
                     try:
-                        # 1. Control tab & assets check
-                        page.goto(f"{base_url}/settings?tab=control&device_id=dev1", wait_until="networkidle")
-                        assert asset_checks, "No app.js/app.css requests captured"
-                        for u, meta in asset_checks.items():
-                            assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
-                            assert "v=dev" not in u, f"Unexpected v=dev in {u}"
-                            assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
-                        assert page.locator("select[name='season_mode']").is_visible(), "Season selector missing on control tab"
-                        assert page.locator("input[name='target_temp_c']").is_visible(), "Target temp input missing on control tab"
-
-                        # 2. History tab, extra sensors overlay & chart zoom
-                        page.locator("nav.tabs a[href*='tab=history']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        with page.expect_navigation(wait_until="networkidle"):
-                            page.locator("select[name='interval']").select_option("last24h")
-                        page.locator(".hist-chart-wrap svg").wait_for(state="visible", timeout=5000)
-                        with page.expect_navigation(wait_until="networkidle"):
-                            page.locator("input[name='extra_sensors']").check()
-                        page.locator(".hist-chart-wrap svg").wait_for(state="visible", timeout=5000)
-                        hist_html = page.locator(".hist-chart-wrap").inner_html()
-                        assert 'stroke="#1f6feb"' in hist_html, "Main contour line missing"
-                        assert 'stroke="#8250df"' in hist_html, "Extra sensor line missing"
-                        assert hist_html.index('stroke="#8250df"') > hist_html.index('stroke="#1f6feb"'), "Extra sensor should be drawn above main line"
-                        assert "Extra Living Temp" in hist_html, "Extra sensor legend missing"
-                        page.locator(".hist-chart-wrap svg").click()
-                        page.locator("#histZoomOverlay.open").wait_for(state="visible", timeout=3000)
-                        page.locator("#histZoomClose").click()
-                        page.locator("#histZoomOverlay.open").wait_for(state="detached", timeout=3000)
-
-                        # 3. Settings -> Profiles CRUD
-                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='section=profiles']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        chk_mr = page.locator("#chk-manual-run")
-                        inp_ws = page.locator("#inp-win-start")
-                        assert chk_mr.is_visible() and not inp_ws.is_disabled(), "Manual run checkbox or win_start state invalid"
-                        chk_mr.check()
-                        assert inp_ws.is_disabled(), "win_start should be disabled when manual_run is checked"
-                        chk_mr.uncheck()
-                        assert not inp_ws.is_disabled(), "win_start should re-enable when manual_run is unchecked"
-                        page.locator("button:has-text('Создать профиль')").click()
-                        page.locator("#create-prof-box input[name='new_profile_name']").fill("E2E Зима")
-                        page.locator("#create-prof-box input[name='new_profile_description']").fill("")
-                        page.locator("#create-prof-box button:has-text('Сохранить как новый профиль')").click()
-                        page.wait_for_load_state("networkidle")
-                        desc_text = page.locator("#ctrl_profile_desc").inner_text()
-                        assert "Таргет:" in desc_text and "Окно:" in desc_text, f"Auto-description broken: {desc_text}"
-                        page.locator("#btn-prof-delete").click()
-                        page.locator("#appConfirmModal").wait_for(state="visible", timeout=3000)
-                        page.locator("#appConfirmOkBtn").click()
-                        page.wait_for_load_state("networkidle")
-                        assert store.list_room_profiles() == [], "Profile was not deleted via UI modal"
-
-                        # 4. Settings -> Rooms & room sensor day chart modal
-                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='section=rooms']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='room_alias=living']:not([href*='sensor_id='])").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("button[onclick*='openRoomSensorChart']").first.click()
-                        page.locator("#histZoomOverlay.open").wait_for(state="visible", timeout=3000)
-                        page.locator("#histZoomStage svg polyline").wait_for(state="attached", timeout=3000)
-                        page.locator("#histZoomClose").click()
-                        page.locator("#histZoomOverlay.open").wait_for(state="detached", timeout=3000)
-
-                        # 5. Settings -> Smart ACs -> pair form & IR codes from pair (no top remote selector)
-                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='section=smart_acs']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='pair_id=dev1']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        assert page.locator("#smart-ac-summary").is_visible()
-                        assert page.locator("#btn-pair-ir-codes").is_visible(), "Pair IR codes link missing"
-                        page.locator("#btn-pair-ir-codes").click()
-                        page.wait_for_load_state("networkidle")
-                        pair_top_sel = page.locator("#ir-top-remote-select")
-                        assert pair_top_sel.is_visible(), "Top remote selector should be visible when opened from pair"
-                        assert pair_top_sel.is_disabled(), "Top remote selector should be disabled when opened from pair"
-                        assert pair_top_sel.input_value() == "remote.living_ir", f"Expected pair remote in disabled selector, got {pair_top_sel.input_value()}"
-
-                        # 6. Settings -> ACs -> IR codes without pair_id: prefilled top selector, sync & server validation
-                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='section=acs']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='ac_alias=ac_living']:not([href*='view=ir'])").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("#btn-ac-detail").click()
-                        page.wait_for_load_state("networkidle")
-                        top_sel = page.locator("#ir-top-remote-select")
-                        assert top_sel.is_visible(), "Top remote selector missing when opened from AC"
-                        assert top_sel.input_value() == "remote.living_ir", f"Expected prefilled remote.living_ir, got {top_sel.input_value()!r}"
-                        top_sel.select_option("")
-                        synced_val = page.locator("#ir-form-on_winter select[name='learn_remote_entity']").input_value()
-                        assert synced_val == "", f"Expected synced empty learn_remote_entity, got {synced_val!r}"
-                        page.locator("#ir-form-on_winter .row button:has-text('Проверить')").click()
-                        page.wait_for_load_state("networkidle")
-                        err_alert = page.locator(".alert.err").inner_text()
-                        assert "Выберите пульт для проверки команды" in err_alert, f"Unexpected validation message: {err_alert}"
-                        assert gw.service_calls == [], f"Unexpected service calls on missing remote: {gw.service_calls}"
-
-                        # 7. Settings -> System -> logs download & pair code modal
-                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='section=system']").first.click()
-                        page.wait_for_load_state("networkidle")
-                        dl_link = page.locator("a[href*='/api/v1/logs?download=1']")
-                        assert dl_link.is_visible(), "Logs download link missing"
-                        dl_resp = page.request.get(f"{base_url}/api/v1/logs?download=1")
-                        assert dl_resp.status == 200, f"Logs download failed: {dl_resp.status}"
-                        page.locator("form button:has-text('Сгенерировать код привязки')").click()
-                        page.locator("#pairCodeModal").wait_for(state="visible", timeout=3000)
-                        page.locator("#copyPairCodeBtn").click()
-                        page.wait_for_function(
-                            "() => (document.getElementById('copyPairCodeBtn')?.textContent || '').trim() === 'Скопировано'",
-                            timeout=3000,
-                        )
-                        close_onclick = page.locator("#pairCodeModal button:has-text('Закрыть')").get_attribute("onclick") or ""
-                        page.locator("#pairCodeModal button:has-text('Закрыть')").click()
-                        page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
-                        page.wait_for_function("() => !window.location.search.includes('pair_code=')", timeout=3000)
-                        assert not page_errors, f"Uncaught page errors: {page_errors}"
-                        assert not console_errors, f"Console errors: {console_errors}"
-                        assert not bad_responses, f"HTTP >= 400 responses: {bad_responses}"
-                    except Exception:
-                        try:
-                            loc_href = page.evaluate('() => window.location.href')
-                            modal_cnt = page.locator('#pairCodeModal').count()
-                            body_txt = page.evaluate("() => (document.body?.innerText || '').slice(0, 400)")
-                        except Exception as diag_exc:
-                            loc_href, modal_cnt, body_txt = f'<eval err: {diag_exc}>', -1, ''
-                        print('=== SMART-IC E2E FAILURE DIAGNOSTICS ===', flush=True)
-                        print(f'page.url={page.url} window.location.href={loc_href} pairCodeModal_count={modal_cnt}', flush=True)
-                        print(f'close_onclick={close_onclick!r}', flush=True)
-                        print(f'page_errors={page_errors}', flush=True)
-                        print(f'console_errors={console_errors}', flush=True)
-                        print(f'bad_responses={bad_responses}', flush=True)
-                        print(f'recent_requests={recent_requests}', flush=True)
-                        print(f'body_snippet={body_txt!r}', flush=True)
-                        raise
-                    finally:
-                        browser.close()
-            finally:
-                server.shutdown()
-                server.server_close()
-                store.close()
+                        loc_href = page.evaluate('() => window.location.href')
+                        modal_cnt = page.locator('#pairCodeModal').count()
+                        body_txt = page.evaluate("() => (document.body?.innerText || '').slice(0, 400)")
+                    except Exception as diag_exc:
+                        loc_href, modal_cnt, body_txt = f'<eval err: {diag_exc}>', -1, ''
+                    print('=== SMART-IC E2E FAILURE DIAGNOSTICS ===', flush=True)
+                    print(f'page.url={page.url} window.location.href={loc_href} pairCodeModal_count={modal_cnt}', flush=True)
+                    print(f'close_onclick={close_onclick!r}', flush=True)
+                    print(f'page_errors={page_errors}', flush=True)
+                    print(f'console_errors={console_errors}', flush=True)
+                    print(f'bad_responses={bad_responses}', flush=True)
+                    print(f'recent_requests={recent_requests}', flush=True)
+                    print(f'body_snippet={body_txt!r}', flush=True)
+                    raise
+                finally:
+                    browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            store.close()
     print("UI E2E Playwright checks passed.")
 
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261231T1055Z-8a3c4e2d | tests/ui_e2e.py | exclude sensor_id links when clicking room_alias in E2E
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | tests/ui_e2e.py | refactor E2E to use Playwright expect(), data-testid, and nav helpers

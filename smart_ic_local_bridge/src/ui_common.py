@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1345Z-e2e2e5f6 | smart_ic_local_bridge/src/ui_common.py
+# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_common.py
 import html
 import json
 from pathlib import Path
@@ -166,7 +166,7 @@ def _render_pair_code_modal(code: str) -> str:
               <button type="button" id="copyPairCodeBtn" class="btn primary" style="white-space:nowrap;" onclick="{html.escape(copy_js, quote=True)}">Скопировать</button>
             </div>
             <div style="margin-top:12px;text-align:right;">
-              <button type="button" class="btn muted-btn" onclick="{html.escape(close_js, quote=True)}">Закрыть</button>
+              <button type="button" id="closePairCodeBtn" class="btn muted-btn" onclick="{html.escape(close_js, quote=True)}">Закрыть</button>
             </div>
           </div>
         </div>
@@ -203,4 +203,4 @@ def _month_select_opts(selected_month: int | None) -> str:
         sel = "selected" if selected_month == m_num else ""
         parts.append(f'<option value="{m_num}" {sel}>{m_name}</option>')
     return "".join(parts)
-# BUILD_END: bld-20261230T1345Z-e2e2e5f6 | smart_ic_local_bridge/src/ui_common.py | use window.URL in pairCodeModal close_js
+# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/ui_common.py | add closePairCodeBtn id to pairCodeModal
