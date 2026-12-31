@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T0910Z-8f4a2c1e | smart_ic_local_bridge/src/ui_history.py
+# FILE_BUILD: bld-20261231T0916Z-3c7e9a2d | smart_ic_local_bridge/src/ui_history.py
 import html
 import math
 from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinfo
@@ -215,15 +215,17 @@ def _render_history_svg(
     extra_layers: list[str] = []
     for ser in norm_extras:
         col = html.escape(ser["color"], quote=True)
-        e_poly = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv in ser["points"])
-        e_dots = "".join(
-            f'<circle cx="{_x(dt_v):.1f}" cy="{_y(tv):.1f}" r="1.8" fill="{col}" opacity="0.9"/>'
-            for dt_v, tv in ser["points"]
-        )
-        extra_layers.append(
-            f'<polyline fill="none" stroke="{col}" stroke-width="1.5" stroke-dasharray="4,2" opacity="0.9" points="{e_poly}"/>'
-            + e_dots
-        )
+        pts_ser = ser["points"]
+        if len(pts_ser) == 1:
+            dt_v, tv = pts_ser[0]
+            extra_layers.append(
+                f'<circle cx="{_x(dt_v):.1f}" cy="{_y(tv):.1f}" r="2.2" fill="{col}" opacity="0.75"/>'
+            )
+        else:
+            e_poly = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv in pts_ser)
+            extra_layers.append(
+                f'<polyline fill="none" stroke="{col}" stroke-width="1.2" opacity="0.7" points="{e_poly}"/>'
+            )
 
     poly_pts = " ".join(f"{_x(dt_v):.1f},{_y(tv):.1f}" for dt_v, tv, _ in local_pts)
     dots = "".join(
@@ -381,4 +383,4 @@ def _render_history_tab(
               </div>
             </div>
             """
-# BUILD_END: bld-20261231T0910Z-8f4a2c1e | smart_ic_local_bridge/src/ui_history.py | render extra sensor layer above main temperature layer with dots
+# BUILD_END: bld-20261231T0916Z-3c7e9a2d | smart_ic_local_bridge/src/ui_history.py | clean solid translucent extra sensor line without dot clutter

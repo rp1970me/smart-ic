@@ -1,13 +1,12 @@
 {
-  "build_id": "bld-20261231T0910Z-8f4a2c1e",
-  "version": "2.0.64",
-  "branch": "local",
-  "commit_message": "bld-20261231T0910Z-8f4a2c1e: render extra sensor overlay above main line in history chart (v2.0.64)",
+  "build_id": "bld-20261231T0916Z-3c7e9a2d",
+  "version": "2.0.65",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "smart_ic_local_bridge/src/ui_history.py",
-    "tests/test_rooms_step1.py",
     "build_manifest.json"
   ],
+  "commit_message": "bld-20261231T0916Z-3c7e9a2d: render extra sensor overlay as clean translucent solid line",
+  "branch": "local",
   "post_deploy": ""
 }
