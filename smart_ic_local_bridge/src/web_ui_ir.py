@@ -1,9 +1,9 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/web_ui_ir.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui_ir.py
 import json
 from typing import Any
 
 from ha_client import resolve_ir_b64
-from local_storage import append_log, device_row_to_ui_dict
+from local_storage import device_row_to_ui_dict
 from settings_ui import load_builtin_ir_presets_grouped
 from web_ui_common import (
     _CMD_FIELDS,
@@ -227,4 +227,4 @@ def _post_clone_ir_button(ctx: _PostCtx) -> None:
         ctx.lvl = "err"
     _set_ir_view(ctx, target_ac)
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/web_ui_ir.py | extract IR button, learn, test and preset POST handlers
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui_ir.py | remove unused import append_log

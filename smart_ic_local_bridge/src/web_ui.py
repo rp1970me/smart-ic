@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui.py
 import urllib.parse
 import uuid
 from datetime import datetime, timezone
@@ -48,13 +48,10 @@ from web_ui_admin import (
     _post_validate_room,
 )
 from web_ui_common import (
-    _CMD_FIELDS,
     _PostCtx,
     _html_response,
     _parse_form,
-    _parse_json_dict_safe,
     _redirect_response,
-    _resolve_target_ac,
 )
 from web_ui_ir import (
     _post_apply_ir_preset_all,
@@ -63,7 +60,6 @@ from web_ui_ir import (
     _post_ir_button_learn,
     _post_ir_button_test,
     _post_save_ir_button,
-    _set_ir_view,
 )
 
 
@@ -843,4 +839,4 @@ def handle_settings_post(
     )
     return _html_response(page)
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/web_ui.py | extract web_ui_common, web_ui_ir and web_ui_admin modules
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui.py | remove unused imports from web_ui_common and web_ui_ir

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/automation_exec.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation_exec.py
 import json
 import math
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ from typing import Any
 
 from ha_client import DeviceGateway
 from local_storage import StateStore, append_log
-from utils import parse_utc_dt as _parse_utc_dt, safe_float as _safe_float, safe_int as _safe_int
+from utils import safe_int as _safe_int
 
 
 def _to_iso_or_none(dt: datetime | None) -> str | None:
@@ -370,4 +370,4 @@ def _evaluate_weather_safety_block(
 
 
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/automation_exec.py | extract IR command execution, reaction check and control commit
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation_exec.py | remove unused imports _parse_utc_dt and _safe_float

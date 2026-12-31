@@ -1,6 +1,5 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/automation_sensors.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation_sensors.py
 import math
-import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -409,4 +408,4 @@ def poll_room_sensors_cycle(
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/automation_sensors.py | extract room sensors guard, fallback and polling cycle
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation_sensors.py | remove unused import statistics

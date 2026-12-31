@@ -1,9 +1,9 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/web_ui_admin.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui_admin.py
 from typing import Any
 
 from config import SUPPORTED_TIMEZONES
 from local_storage import append_log
-from utils import safe_float, safe_int
+from utils import safe_float
 from validator import validate_room_settings
 from web_ui_common import _PostCtx
 
@@ -320,4 +320,4 @@ def _post_save_room_sensor_rules(ctx: _PostCtx) -> None:
         ctx.msg = str(exc)
         ctx.lvl = "err"
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/web_ui_admin.py | extract system, weather, controller and room POST handlers
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui_admin.py | remove unused import safe_int

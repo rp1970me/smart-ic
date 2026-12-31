@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import contextlib
@@ -91,7 +91,7 @@ def resolve_listen_ports(*, force_refresh: bool = False) -> list[str]:
                         if mapping not in out:
                             out.append(mapping)
                 except (TypeError, ValueError) as exc:
-                    append_log("resolve_listen_ports_item_error", {"value": str(ext_port), "error": str(exc)}, level="debug")
+                    append_log("resolve_listen_ports_item_error", {"value": str(ext_val), "error": str(exc)}, level="debug")
     except Exception as exc:
         append_log("resolve_listen_ports_error", {"error": str(exc)}, level="debug")
     _LISTEN_PORTS_CACHE["ts"] = now_m
@@ -685,4 +685,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/runner.py | replace silent except pass with logging and contextlib.suppress
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/runner.py | fix undefined ext_port -> ext_val in port parse log

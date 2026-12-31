@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -8,9 +8,7 @@ from automation_exec import (
     _ControlRun,
     _build_ctrl_snapshot,
     _check_command_reaction,
-    _commit_ctrl_if_needed,
     _compute_retry_backoff_minutes,
-    _ctrl_changed,
     _evaluate_weather_safety_block,
     _resolve_outdoor_temp,
     _resolve_device_ir_payload,
@@ -20,10 +18,15 @@ from automation_exec import (
 from automation_sensors import (
     _evaluate_room_sensor_fallback,
     _evaluate_room_sensors_guard,
-    _read_room_sensor_series,
-    _smooth_median_series,
     poll_room_sensors_cycle,
 )
+
+__all__ = [
+    "evaluate_and_apply_ic_control",
+    "apply_manual_command",
+    "run_cron_cycle",
+    "poll_room_sensors_cycle",
+]
 from config import DEFAULT_TARGET_TEMP_C
 from ha_client import DeviceGateway
 from local_storage import (
@@ -817,4 +820,4 @@ def run_cron_cycle(
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/automation.py | extract execution and room-sensor modules while preserving API
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation.py | clean unused imports and declare __all__ for re-exports

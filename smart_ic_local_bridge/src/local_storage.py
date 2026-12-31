@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/local_storage.py
 import hashlib
 import ipaddress
 import contextlib
@@ -569,7 +569,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                     else:
                         cidrs.append({"cidr": host_cidr, "enabled": True, "auto_kid": clean_kid})
             except ValueError as exc:
-                self._append_log("controller_cidr_parse_error", {"kid": clean_kid, "ip": clean_ip, "error": str(exc)}, level="debug")
+                self._append_log("controller_cidr_parse_error", {"kid": clean_kid, "ip": ip_s, "error": str(exc)}, level="debug")
         if not cidrs:
             cidrs = [{"cidr": "192.168.1.0/24", "enabled": False}]
         now_s = _utc_iso()
@@ -809,4 +809,4 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "ha_location_name": ha_loc,
         "default_name": default_name,
     }
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/local_storage.py | replace silent except pass with explicit logging and contextlib.suppress
+# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/local_storage.py | fix undefined clean_ip -> ip_s in controller CIDR log
