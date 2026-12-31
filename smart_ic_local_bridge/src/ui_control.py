@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ui_control.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_control.py
 import html
 import json
 from datetime import datetime, timezone, tzinfo
@@ -71,7 +71,7 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
     fsm_label = _FSM_STATE_LABELS.get(fsm, fsm)
     now_utc = datetime.now(timezone.utc)
     win_info = resolve_effective_window(
-        now_utc.astimezone(tz), normalize_hhmm(rule.get("window_start")), normalize_hhmm(rule.get("window_end")), ctrl, now_utc=now_utc
+        now_utc.astimezone(tz), normalize_hhmm(rule.get("window_start")), normalize_hhmm(rule.get("window_end")), ctrl, now_utc=now_utc, manual_run=bool(rule.get("manual_run", False))
     )
     ov_badge = ""
     if win_info.get("override_active") and win_info.get("override_until"):
@@ -160,4 +160,4 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
               </form>
             </div>
             """
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/ui_control.py | simplify inactive vacation badge to Отпуск and healthy log badge to ОК
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_control.py | pass manual_run to resolve_effective_window

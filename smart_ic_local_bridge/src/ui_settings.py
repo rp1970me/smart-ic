@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -219,22 +219,24 @@ def _render_ir_config_view(
         if prof_opts
         else ""
     )
-    top_rem_opts = '<option value="">— выберите пульт —</option>' + "".join(
+    top_rem_opts_items = "".join(
         f'<option value="{html.escape(eid, quote=True)}" {"selected" if eid == eff_remote_eid else ""}>{html.escape(lbl)}</option>'
         for eid, lbl in remote_choices
     )
-    top_remote_html = (
-        f"""
+    top_rem_opts = (
+        (top_rem_opts_items or '<option value="">— пульт не задан —</option>')
+        if pair_id
+        else ('<option value="">— выберите пульт —</option>' + top_rem_opts_items)
+    )
+    top_rem_dis = " disabled" if pair_id else ""
+    top_remote_html = f"""
         <div style="margin-top:10px;padding-top:10px;border-top:1px solid #d0d7de;">
           <div class="inline-row">
             <span class="inline-lbl">Пульт для проверки и обучения:</span>
-            <select id="ir-top-remote-select" style="width:auto;min-width:260px;" onchange="syncIrTopRemote(this.value);">{top_rem_opts}</select>
+            <select id="ir-top-remote-select" style="width:auto;min-width:260px;" onchange="syncIrTopRemote(this.value);"{top_rem_dis}>{top_rem_opts}</select>
           </div>
         </div>
         """
-        if not pair_id
-        else ""
-    )
     return f"""
     <div class="card">
       <div class="card-head">
@@ -1221,4 +1223,4 @@ def _render_settings_tab_body(
         return _render_system_section(store, tz_name, instance_info=instance_info)
 
     return _render_settings_hub(store), [("Настройки", "")]
-# BUILD_END: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/ui_settings.py | add IR codes link to pair form and top remote selector when opened without pair_id
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_settings.py | show ir-top-remote-select as disabled when opened from pair

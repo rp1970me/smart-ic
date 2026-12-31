@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_profiles.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_profiles.py
 import html
 import json
 from typing import Any
@@ -82,6 +82,7 @@ def _render_profiles_tab(
     overshoot_m = max(0.2, safe_float(rule.get("overshoot_margin_c"), 2.0))
     pred_on = bool(rule.get("predictive_enabled", True))
     auto_on = bool(rule.get("auto_enabled", True))
+    manual_run = bool(rule.get("manual_run", False))
     look_ahead_m = safe_int(rule.get("look_ahead_minutes"), 15)
     ols_win_m = safe_int(rule.get("ols_window_minutes"), 30)
     min_r2_v = round(safe_float(rule.get("min_r2"), 0.55), 2)
@@ -106,8 +107,9 @@ def _render_profiles_tab(
         <input type="hidden" name="device_id" value="{dev_q}">
         <input type="hidden" name="sub_action" id="params-sub-action" value="save">
         <div class="grid2">
-          <label>Начало окна регулирования: <input type="time" name="win_start" value="{html.escape(win_start)}"></label>
+          <label>Начало окна регулирования: <input type="time" id="inp-win-start" name="win_start" value="{html.escape(win_start)}" {'disabled' if manual_run else ''}></label>
           <label>Конец окна регулирования: <input type="time" name="win_end" value="{html.escape(win_end)}"></label>
+          <label class="chk" style="grid-column:1 / -1;"><input type="checkbox" id="chk-manual-run" name="manual_run" value="1" {'checked' if manual_run else ''} onchange="var ws=document.getElementById('inp-win-start');if(ws)ws.disabled=this.checked;"> Ручной запуск цикла (игнорировать начало окна)</label>
           <label>Сезонный режим:
             <select name="season_mode">
               <option value="winter" {'selected' if season != 'summer' else ''}>Зима (обогрев)</option>
@@ -235,4 +237,4 @@ def _render_profiles_tab(
     )
 
     return selector_html + params_card + profiles_card + backup_restore_footer
-# BUILD_END: bld-20261225T1310Z-8f2d4a9c | smart_ic_local_bridge/src/ui_profiles.py | route profiles tab under settings&section=profiles
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_profiles.py | add manual_run checkbox and disable win_start when active

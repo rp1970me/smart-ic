@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T0916Z-3c7e9a2d | smart_ic_local_bridge/src/ui_history.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_history.py
 import html
 import math
 from datetime import date, datetime, time as dt_time, timedelta, timezone, tzinfo
@@ -274,6 +274,7 @@ def _render_history_tab(
         return '<div class="card"><p class="muted">Нет пар для отображения истории.</p></div>'
     did = str(sel_dev.get("device_id") or "")
     rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, str(sel_dev.get("device_name") or did))
+    manual_run = bool(rule.get("manual_run", False))
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
     hyst = max(0.0, float(rule.get("hysteresis_c") if rule.get("hysteresis_c") is not None else 1.0))
@@ -334,7 +335,7 @@ def _render_history_tab(
         tz,
         low_thr,
         high_thr,
-        win_start_local=None if active_iv.get("is_rolling") else active_iv["win_start"],
+        win_start_local=None if (active_iv.get("is_rolling") or manual_run) else active_iv["win_start"],
         win_end_local=None if active_iv.get("is_rolling") else active_iv["win_end"],
         extra_series=extra_series,
     )
@@ -383,4 +384,4 @@ def _render_history_tab(
               </div>
             </div>
             """
-# BUILD_END: bld-20261231T0916Z-3c7e9a2d | smart_ic_local_bridge/src/ui_history.py | clean solid translucent extra sensor line without dot clutter
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_history.py | hide window_start marker in history chart for manual_run

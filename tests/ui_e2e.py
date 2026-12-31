@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1325Z-e2e2d3e4 | tests/ui_e2e.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,26 @@ import runner  # noqa: E402
 class _MockGateway(ha_client.DeviceGateway):
     def __init__(self) -> None:
         super().__init__(ha_url="http://ha.local:8123", ha_token="mock")
+        self.states: dict[str, dict[str, Any]] = {
+            "remote.living_ir": {"entity_id": "remote.living_ir", "state": "on", "attributes": {}},
+            "sensor.living_temp": {"entity_id": "sensor.living_temp", "state": "20.5", "attributes": {"device_class": "temperature"}},
+            "sensor.living_hum": {"entity_id": "sensor.living_hum", "state": "48.0", "attributes": {"device_class": "humidity"}},
+            "sensor.living_extra_temp": {"entity_id": "sensor.living_extra_temp", "state": "20.1", "attributes": {"device_class": "temperature"}},
+        }
+        self.service_calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def ping(self) -> bool:
+        return True
+
+    def get_states(self) -> list[dict[str, Any]]:
+        return list(self.states.values())
+
+    def get_state(self, entity_id: str) -> dict[str, Any] | None:
+        return self.states.get(entity_id)
+
+    def call_service(self, domain: str, service: str, data: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+        self.service_calls.append((domain, service, data))
+        return True, {"status": 200, "elapsed_ms": 5.0, "resp": {}}
 
     def list_available_devices(self) -> dict[str, Any]:
         return {
@@ -39,15 +60,11 @@ class _MockGateway(ha_client.DeviceGateway):
             "climate_sensors": [{"ha_device_id": "ha_rem_1", "name": "Датчик", "area_name": "Гостиная", "temperature_entities": ["sensor.living_temp"], "humidity_entities": ["sensor.living_hum"], "default_temperature_sensor": "sensor.living_temp", "default_humidity_sensor": "sensor.living_hum", "needs_mapping": False}],
             "areas": [{"area_id": "living", "name": "Гостиная"}],
             "remote_states": {"remote.living_ir": "on"},
-            "sensor_states": {"sensor.living_temp": "20.5", "sensor.living_hum": "48.0"},
+            "sensor_states": {"sensor.living_temp": "20.5", "sensor.living_hum": "48.0", "sensor.living_extra_temp": "20.1"},
         }
 
     def get_all_states(self) -> list[dict[str, Any]]:
-        return [
-            {"entity_id": "remote.living_ir", "state": "on", "attributes": {}},
-            {"entity_id": "sensor.living_temp", "state": "20.5", "attributes": {"device_class": "temperature"}},
-            {"entity_id": "sensor.living_hum", "state": "48.0", "attributes": {"device_class": "humidity"}},
-        ]
+        return list(self.states.values())
 
 
 def run_e2e() -> None:
@@ -55,10 +72,37 @@ def run_e2e() -> None:
         store = local_storage.StateStore(Path(tmpdir) / "e2e.db")
         gw = _MockGateway()
         store.set_setting("onboarding_dismissed", "1")
+        store.upsert_room({"room_alias": "living", "room_name": "Гостиная", "ha_area_id": "living", "ha_area_name": "Гостиная"})
+        rs = store.upsert_room_sensor({
+            "room_alias": "living",
+            "sensor_type": "temperature",
+            "entity_id": "sensor.living_extra_temp",
+            "ha_name": "Extra Living Temp",
+            "ha_device_id": "extra_living_dev",
+        })
         store.upsert_remote({"remote_alias": "rem_living", "remote_name": "Пульт", "ha_device_id": "ha_rem_1", "remote_entity": "remote.living_ir", "temperature_sensor": "sensor.living_temp", "humidity_sensor": "sensor.living_hum"})
         store.upsert_air_conditioner({"ac_alias": "ac_living", "ac_name": "Кондиционер", "ir_vendor": "LG"})
-        store.upsert_device({"device_id": "dev1", "device_name": "Гостиная", "remote_alias": "rem_living", "ac_alias": "ac_living", "season_mode": "winter", "target_temp_c": 20.0, "temperature_c": 20.5, "humidity_pct": 48.0})
+        store.upsert_device({"device_id": "dev1", "device_name": "Гостиная", "remote_alias": "rem_living", "ac_alias": "ac_living", "room_alias": "living", "season_mode": "winter", "target_temp_c": 20.0, "temperature_c": 20.5, "humidity_pct": 48.0})
         store.upsert_regulation_rule(local_storage.default_ic_regulation_rule("dev1", "Гостиная"))
+
+        now_utc = datetime.now(timezone.utc)
+        dt1 = now_utc - timedelta(hours=1)
+        dt2 = now_utc - timedelta(minutes=30)
+        store.write_telemetry_point_if_needed(
+            device_id="dev1", device_name="Гостиная", raw_temp_c=19.8, t_eff=19.8,
+            humidity_pct=48.0, assumed_is_on=False, fsm_state="IDLE_OFF", season_mode="winter",
+            slope_c_h=0.0, now_utc=dt1,
+        )
+        store.write_telemetry_point_if_needed(
+            device_id="dev1", device_name="Гостиная", raw_temp_c=20.2, t_eff=20.2,
+            humidity_pct=48.0, assumed_is_on=True, fsm_state="ACTIVE_ON", season_mode="winter",
+            slope_c_h=0.4, now_utc=dt2,
+        )
+        store.append_room_sensor_telemetry_batch([
+            {"sensor_id": rs["sensor_id"], "room_alias": "living", "sensor_type": "temperature", "ts": dt1.strftime("%Y-%m-%dT%H:%M:%SZ"), "value_num": 19.6, "status": "ok"},
+            {"sensor_id": rs["sensor_id"], "room_alias": "living", "sensor_type": "temperature", "ts": dt2.strftime("%Y-%m-%dT%H:%M:%SZ"), "value_num": 20.1, "status": "ok"},
+        ], now_utc=now_utc)
+
         cron_status: dict[str, Any] = {"last_cron_at": None, "last_cron_ok": None}
         if True:
             handler_cls = runner.make_http_handler(store, gw, cron_status)
@@ -91,17 +135,46 @@ def run_e2e() -> None:
                             asset_checks[u] = {"status": str(resp.status), "cache_control": str(resp.headers.get("cache-control") or "")}
                     page.on("response", _on_response)
                     try:
+                        # 1. Control tab & assets check
                         page.goto(f"{base_url}/settings?tab=control&device_id=dev1", wait_until="networkidle")
                         assert asset_checks, "No app.js/app.css requests captured"
                         for u, meta in asset_checks.items():
                             assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
                             assert "v=dev" not in u, f"Unexpected v=dev in {u}"
                             assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
-                        for tab_href in ("tab=history", "tab=settings"):
-                            page.locator(f"nav.tabs a[href*='{tab_href}']").first.click()
-                            page.wait_for_load_state("networkidle")
+                        assert page.locator("select[name='season_mode']").is_visible(), "Season selector missing on control tab"
+                        assert page.locator("input[name='target_temp_c']").is_visible(), "Target temp input missing on control tab"
+
+                        # 2. History tab, extra sensors overlay & chart zoom
+                        page.locator("nav.tabs a[href*='tab=history']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("select[name='interval']").select_option("last24h")
+                        page.wait_for_load_state("networkidle")
+                        assert page.locator(".hist-chart-wrap svg").is_visible(), "History SVG missing"
+                        page.locator("input[name='extra_sensors']").check()
+                        page.wait_for_load_state("networkidle")
+                        hist_html = page.locator(".hist-chart-wrap").inner_html()
+                        assert 'stroke="#1f6feb"' in hist_html, "Main contour line missing"
+                        assert 'stroke="#8250df"' in hist_html, "Extra sensor line missing"
+                        assert hist_html.index('stroke="#8250df"') > hist_html.index('stroke="#1f6feb"'), "Extra sensor should be drawn above main line"
+                        assert "Extra Living Temp" in hist_html, "Extra sensor legend missing"
+                        page.locator(".hist-chart-wrap svg").click()
+                        page.locator("#histZoomOverlay.open").wait_for(state="visible", timeout=3000)
+                        page.locator("#histZoomClose").click()
+                        page.locator("#histZoomOverlay.open").wait_for(state="detached", timeout=3000)
+
+                        # 3. Settings -> Profiles CRUD
+                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                        page.wait_for_load_state("networkidle")
                         page.locator("a[href*='section=profiles']").first.click()
                         page.wait_for_load_state("networkidle")
+                        chk_mr = page.locator("#chk-manual-run")
+                        inp_ws = page.locator("#inp-win-start")
+                        assert chk_mr.is_visible() and not inp_ws.is_disabled(), "Manual run checkbox or win_start state invalid"
+                        chk_mr.check()
+                        assert inp_ws.is_disabled(), "win_start should be disabled when manual_run is checked"
+                        chk_mr.uncheck()
+                        assert not inp_ws.is_disabled(), "win_start should re-enable when manual_run is unchecked"
                         page.locator("button:has-text('Создать профиль')").click()
                         page.locator("#create-prof-box input[name='new_profile_name']").fill("E2E Зима")
                         page.locator("#create-prof-box input[name='new_profile_description']").fill("")
@@ -114,6 +187,21 @@ def run_e2e() -> None:
                         page.locator("#appConfirmOkBtn").click()
                         page.wait_for_load_state("networkidle")
                         assert store.list_room_profiles() == [], "Profile was not deleted via UI modal"
+
+                        # 4. Settings -> Rooms & room sensor day chart modal
+                        page.locator("nav.tabs a[href*='tab=settings']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='section=rooms']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("a[href*='room_alias=living']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator("button[onclick*='openRoomSensorChart']").first.click()
+                        page.locator("#histZoomOverlay.open").wait_for(state="visible", timeout=3000)
+                        page.locator("#histZoomStage svg polyline").wait_for(state="attached", timeout=3000)
+                        page.locator("#histZoomClose").click()
+                        page.locator("#histZoomOverlay.open").wait_for(state="detached", timeout=3000)
+
+                        # 5. Settings -> Smart ACs -> pair form & IR codes from pair (no top remote selector)
                         page.locator("nav.tabs a[href*='tab=settings']").first.click()
                         page.wait_for_load_state("networkidle")
                         page.locator("a[href*='section=smart_acs']").first.click()
@@ -121,6 +209,15 @@ def run_e2e() -> None:
                         page.locator("a[href*='pair_id=dev1']").first.click()
                         page.wait_for_load_state("networkidle")
                         assert page.locator("#smart-ac-summary").is_visible()
+                        assert page.locator("#btn-pair-ir-codes").is_visible(), "Pair IR codes link missing"
+                        page.locator("#btn-pair-ir-codes").click()
+                        page.wait_for_load_state("networkidle")
+                        pair_top_sel = page.locator("#ir-top-remote-select")
+                        assert pair_top_sel.is_visible(), "Top remote selector should be visible when opened from pair"
+                        assert pair_top_sel.is_disabled(), "Top remote selector should be disabled when opened from pair"
+                        assert pair_top_sel.input_value() == "remote.living_ir", f"Expected pair remote in disabled selector, got {pair_top_sel.input_value()}"
+
+                        # 6. Settings -> ACs -> IR codes without pair_id: prefilled top selector, sync & server validation
                         page.locator("nav.tabs a[href*='tab=settings']").first.click()
                         page.wait_for_load_state("networkidle")
                         page.locator("a[href*='section=acs']").first.click()
@@ -129,6 +226,19 @@ def run_e2e() -> None:
                         page.wait_for_load_state("networkidle")
                         page.locator("#btn-ac-detail").click()
                         page.wait_for_load_state("networkidle")
+                        top_sel = page.locator("#ir-top-remote-select")
+                        assert top_sel.is_visible(), "Top remote selector missing when opened from AC"
+                        assert top_sel.input_value() == "remote.living_ir", f"Expected prefilled remote.living_ir, got {top_sel.input_value()!r}"
+                        top_sel.select_option("")
+                        synced_val = page.locator("#ir-form-on_winter select[name='learn_remote_entity']").input_value()
+                        assert synced_val == "", f"Expected synced empty learn_remote_entity, got {synced_val!r}"
+                        page.locator("#ir-form-on_winter .row button:has-text('Проверить')").click()
+                        page.wait_for_load_state("networkidle")
+                        err_alert = page.locator(".alert.err").inner_text()
+                        assert "Выберите пульт для проверки команды" in err_alert, f"Unexpected validation message: {err_alert}"
+                        assert gw.service_calls == [], f"Unexpected service calls on missing remote: {gw.service_calls}"
+
+                        # 7. Settings -> System -> logs download & pair code modal
                         page.locator("nav.tabs a[href*='tab=settings']").first.click()
                         page.wait_for_load_state("networkidle")
                         page.locator("a[href*='section=system']").first.click()
@@ -178,4 +288,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261230T1325Z-e2e2d3e4 | tests/ui_e2e.py | add browser diagnostics dump on E2E failure
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | tests/ui_e2e.py | verify disabled ir-top-remote-select from pair and manual_run checkbox

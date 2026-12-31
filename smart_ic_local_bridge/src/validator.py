@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/validator.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/validator.py
 import json
 import math
 from typing import Any
@@ -98,7 +98,12 @@ def validate_room_settings(
 
     ws = parse_hhmm_tuple(rule.get("window_start"))
     we = parse_hhmm_tuple(rule.get("window_end"))
-    if ws is None or we is None:
+    if bool(rule.get("manual_run", False)):
+        if we is None:
+            errors.append("Некорректный формат времени окончания окна (ожидается HH:MM).")
+        else:
+            info.append(f"Режим ручного запуска цикла: автостарт отключён, выключение в {rule.get('window_end')}.")
+    elif ws is None or we is None:
         errors.append("Некорректный формат окна времени (ожидается HH:MM).")
     elif ws == we:
         info.append("Окно времени задано как 24/7 (начало совпадает с концом).")
@@ -203,4 +208,4 @@ def validate_remote_object(
         "warnings": warnings,
         "info": info,
     }
-# BUILD_END: bld-20261222T1620Z-7a3c5e1f | smart_ic_local_bridge/src/validator.py | require remote.* domain and available HA state in remote/room validators
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/validator.py | validate window_end for manual_run

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -102,6 +102,7 @@ class _SchemaMixin:
                 temp_offset_c REAL NOT NULL DEFAULT 0.0,
                 window_start TEXT NOT NULL DEFAULT '22:00',
                 window_end TEXT NOT NULL DEFAULT '10:00',
+                manual_run INTEGER NOT NULL DEFAULT 0,
                 min_hold_minutes INTEGER NOT NULL DEFAULT 15,
                 startup_delay_minutes INTEGER NOT NULL DEFAULT 5,
                 max_on_minutes INTEGER NOT NULL DEFAULT 90,
@@ -655,6 +656,10 @@ class _SchemaMixin:
                 if tc_cols and "controller_ip" not in tc_cols:
                     self._conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT NOT NULL DEFAULT ''")
                     self._conn.commit()
+                rule_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_regulation_rules)").fetchall()}
+                if rule_cols and "manual_run" not in rule_cols:
+                    self._conn.execute("ALTER TABLE ic_regulation_rules ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0")
+                    self._conn.commit()
                 return
 
             bak_path = self._backup_before_migration_locked(current_ver)
@@ -766,4 +771,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261229T1525Z-8a3f1d2e | smart_ic_local_bridge/src/storage_schema.py | add controller_ip column to trusted_controllers
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_schema.py | add manual_run column to ic_regulation_rules with migration

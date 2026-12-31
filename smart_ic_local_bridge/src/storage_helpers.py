@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -38,6 +38,7 @@ def default_ic_regulation_rule(device_id: str, device_name: str = "") -> dict[st
         "temp_offset_c": 0.0,
         "window_start": "22:00",
         "window_end": "10:00",
+        "manual_run": False,
         "min_hold_minutes": 15,
         "startup_delay_minutes": 5,
         "max_on_minutes": 90,
@@ -81,6 +82,9 @@ def compute_window_status(
     else:
         clear_ov = False
 
+    if bool(r.get("manual_run", False)):
+        return False, clear_ov
+
     ws = parse_hhmm_tuple(r.get("window_start"))
     we = parse_hhmm_tuple(r.get("window_end"))
     if ws is None or we is None:
@@ -100,12 +104,19 @@ def compute_next_window_boundary_utc(
     window_start: str,
     window_end: str,
     target_boundary: str,
+    *,
+    manual_run: bool = False,
 ) -> datetime | None:
-    start_hm = parse_hhmm_tuple(window_start)
     end_hm = parse_hhmm_tuple(window_end)
-    if start_hm is None or end_hm is None or start_hm == end_hm:
-        return None
-    hm = end_hm if target_boundary == "end" else start_hm
+    if manual_run:
+        if target_boundary != "end" or end_hm is None:
+            return None
+        hm = end_hm
+    else:
+        start_hm = parse_hhmm_tuple(window_start)
+        if start_hm is None or end_hm is None or start_hm == end_hm:
+            return None
+        hm = end_hm if target_boundary == "end" else start_hm
     cand = now_local.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
     if cand <= now_local:
         cand = cand + timedelta(days=1)
@@ -118,13 +129,15 @@ def resolve_effective_window(
     window_end: str,
     ctrl_state: dict[str, Any] | None = None,
     now_utc: datetime | None = None,
+    *,
+    manual_run: bool = False,
 ) -> dict[str, Any]:
     utc_ref = now_utc or now_local.astimezone(timezone.utc)
     start_hm = parse_hhmm_tuple(window_start)
     end_hm = parse_hhmm_tuple(window_end)
-    has_window = start_hm is not None and end_hm is not None and start_hm != end_hm
+    has_window = (end_hm is not None) if manual_run else (start_hm is not None and end_hm is not None and start_hm != end_hm)
     base_in, _ = compute_window_status(
-        {"window_start": window_start, "window_end": window_end},
+        {"window_start": window_start, "window_end": window_end, "manual_run": manual_run},
         now_local,
         ctrl=None,
         now_utc=utc_ref,
@@ -134,7 +147,8 @@ def resolve_effective_window(
     until_dt = parse_utc_dt(st.get("window_override_until"))
     override_active = False
     eff_in = base_in
-    if has_window and mode in ("force_in", "force_out") and (until_dt is None or utc_ref < until_dt):
+    valid_modes = ("force_in",) if manual_run else ("force_in", "force_out")
+    if has_window and mode in valid_modes and (until_dt is None or utc_ref < until_dt):
         override_active = True
         eff_in = mode == "force_in"
     return {
@@ -244,6 +258,7 @@ def diff_rule_from_profile(
         "predictive_enabled": "OLS-предиктор",
         "window_start": "Начало окна",
         "window_end": "Конец окна",
+        "manual_run": "Ручной запуск цикла",
         "hysteresis_c": "Гистерезис (°C)",
         "overshoot_margin_c": "Запас cut-off (°C)",
         "temp_offset_c": "Калибровка датчика (°C)",
@@ -290,6 +305,14 @@ def diff_rule_from_profile(
                 "old": "вкл" if bool(prof[k]) else "выкл",
                 "new": "вкл" if bool(r.get(k, True)) else "выкл",
             })
+
+    if bool(r.get("manual_run", False)) != bool(prof.get("manual_run", False)):
+        diffs.append({
+            "field": "manual_run",
+            "label": labels["manual_run"],
+            "old": "вкл" if bool(prof.get("manual_run", False)) else "выкл",
+            "new": "вкл" if bool(r.get("manual_run", False)) else "выкл",
+        })
 
     for k in ("window_start", "window_end"):
         if prof.get(k) is not None:
@@ -349,6 +372,7 @@ def build_ic_profile_description(params: dict[str, Any]) -> str:
     target_t = safe_float(p.get("target_temp_c"), 24.0)
     ws = normalize_hhmm(p.get("window_start")) or "00:00"
     we = normalize_hhmm(p.get("window_end")) or "00:00"
+    win_str = f"вручную до {we}" if bool(p.get("manual_run", False)) else f"{ws}–{we}"
     auto_s = "да" if bool(p.get("auto_enabled", True)) else "нет"
     ols_s = "да" if bool(p.get("predictive_enabled", True)) else "нет"
     hyst = safe_float(p.get("hysteresis_c"), 1.0)
@@ -372,7 +396,7 @@ def build_ic_profile_description(params: dict[str, Any]) -> str:
     grad_d = safe_float(p.get("gradient_check_min_delta_c"), 0.1)
     max_ret = safe_int(p.get("max_retry_count"), 3)
     desc = (
-        f"Таргет: {target_t:.1f}°C | Окно: {ws}–{we} | Авто: {auto_s}, OLS: {ols_s} | "
+        f"Таргет: {target_t:.1f}°C | Окно: {win_str} | Авто: {auto_s}, OLS: {ols_s} | "
         f"Гистерезис: {hyst:.1f}°C, cut-off: +{margin:.1f}°C | "
         f"Калибровка ({season_lbl.lower()}): {off_b:+.1f}°C | "
         f"Удержание: {hold_m}м, задержка старта: {start_m}м, max ON/OFF: {max_on}/{max_off}м | "
@@ -403,4 +427,4 @@ def load_builtin_ir_presets() -> dict[str, dict[str, Any]]:
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return out
-# BUILD_END: bld-20261224T1240Z-7b4e9a2f | smart_ic_local_bridge/src/storage_helpers.py | remove legacy seasonal offset fields
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_helpers.py | support manual_run in window logic, diffs, and profile descriptions

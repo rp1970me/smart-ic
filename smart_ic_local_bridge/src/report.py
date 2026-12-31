@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1240Z-b2c3d4e5 | smart_ic_local_bridge/src/report.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -260,7 +260,7 @@ def build_markdown_report(
                     f"### {dname} (`{_esc_md(did)}`)",
                     f"- Питание (assumed): **{'ВКЛ' if dev.get('assumed_is_on') else 'ВЫКЛ'}** | Режим: **{_esc_md(dev.get('season_mode'))}** | Целевая температура: **{dev.get('target_temp_c')} °C**{room_line}",
                     f"- Температура: **{t_str}** | Влажность: **{h_str}** | FSM: `{_esc_md(ctrl.get('fsm_state') or 'IDLE_OFF')}` (`{_esc_md(ctrl.get('last_reason') or '')}`)",
-                    f"- Окно: `{_esc_md(rule.get('window_start'))}–{_esc_md(rule.get('window_end'))}` | Авто: `{rule.get('auto_enabled')}` | Предиктор: `{rule.get('predictive_enabled')}` | Гистерезис: `{rule.get('hysteresis_c')} °C`",
+                    f"- Окно: `{('вручную до ' + _esc_md(rule.get('window_end'))) if rule.get('manual_run') else (_esc_md(rule.get('window_start')) + '–' + _esc_md(rule.get('window_end')))}` | Авто: `{rule.get('auto_enabled')}` | Предиктор: `{rule.get('predictive_enabled')}` | Гистерезис: `{rule.get('hysteresis_c')} °C`",
                     "",
                 ]
             )
@@ -465,4 +465,4 @@ def build_rooms_telemetry_report(
 
     return "\n".join(lines)
 
-# BUILD_END: bld-20261230T1240Z-b2c3d4e5 | smart_ic_local_bridge/src/report.py | add build_logs_filename with project id
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/report.py | format manual_run window in telemetry report

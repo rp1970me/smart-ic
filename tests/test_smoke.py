@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | tests/test_smoke.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1392,10 +1392,11 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn('id="ir-top-remote-select"', r_prefill["body"])
         self.assertIn('<option value="remote.test_room" selected>', r_prefill["body"])
 
-        # 3. Opened from pair (with pair_id): top selector hidden, test uses pair remote
+        # 3. Opened from pair (with pair_id): top selector shown as disabled with pair remote, test uses pair remote
         r_from_pair = self._req("GET", "/settings", query_params={"tab": "settings", "section": "smart_acs", "view": "ir", "ac_alias": "ac_test", "pair_id": "pair_test"})
         self.assertEqual(r_from_pair["statusCode"], 200)
-        self.assertNotIn('id="ir-top-remote-select"', r_from_pair["body"])
+        self.assertIn('id="ir-top-remote-select"', r_from_pair["body"])
+        self.assertIn('disabled><option value="remote.test_room" selected>', r_from_pair["body"])
 
         r_ok = self._req(
             "POST",
@@ -1406,6 +1407,96 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(r_ok["statusCode"], 302)
         self.assertIn("lvl=ok", r_ok["headers"]["Location"])
         self.assertEqual(self.gw.calls[-1][2]["entity_id"], "remote.test_room")
+
+    def test_v268_manual_run_window_end_forced_off_and_profile(self) -> None:
+        from zoneinfo import ZoneInfo
+        from storage_helpers import build_ic_profile_description, diff_rule_from_profile, resolve_effective_window
+
+        self.gw.states["remote.cab_ir"] = {"entity_id": "remote.cab_ir", "state": "on"}
+        self.gw.states["sensor.cab_t"] = {"entity_id": "sensor.cab_t", "state": "17.5"}
+        self.store.upsert_remote({
+            "remote_alias": "rem_cab",
+            "remote_name": "Пульт Кабинет",
+            "remote_entity": "remote.cab_ir",
+            "temperature_sensor": "sensor.cab_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_cab", "ac_name": "Кабинет", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "cab_dev",
+            "device_name": "Кабинет",
+            "remote_alias": "rem_cab",
+            "ac_alias": "ac_cab",
+            "season_mode": "winter",
+            "target_temp_c": 21.0,
+            "assumed_is_on": False,
+        })
+        # Save params with manual_run=1 and create profile (win_start omitted because disabled in UI)
+        r_save = self._post_follow(
+            "action=control_params&device_id=cab_dev&sub_action=create_profile"
+            "&new_profile_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82&new_profile_description="
+            "&manual_run=1&win_end=21%3A00&season_mode=winter&target_temp_c=21.0&auto_enabled=1&predictive_enabled=1"
+        )
+        self.assertEqual(r_save["statusCode"], 200)
+        self.assertIn('id="chk-manual-run" name="manual_run" value="1" checked', r_save["body"])
+        self.assertIn('id="inp-win-start" name="win_start" value="22:00" disabled', r_save["body"])
+
+        rule = self.store.get_regulation_rule("cab_dev")
+        self.assertTrue(rule["manual_run"])
+        self.assertEqual(rule["window_start"], "22:00")
+        self.assertEqual(rule["window_end"], "21:00")
+
+        profs = self.store.list_room_profiles()
+        self.assertEqual(len(profs), 1)
+        self.assertTrue(profs[0]["manual_run"])
+        self.assertIn("Окно: вручную до 21:00", profs[0]["description"])
+        self.assertEqual(diff_rule_from_profile(self.store.get_device_state("cab_dev"), rule, profs[0]), [])
+        self.assertIn("Окно: вручную до 21:00", build_ic_profile_description(profs[0]))
+
+        # Without cycle_start: always out of window, control tab shows "Запустить цикл"
+        tz = ZoneInfo("Europe/Podgorica")
+        now_local = datetime(2026, 12, 31, 14, 0, tzinfo=tz)
+        win_info = resolve_effective_window(now_local, rule["window_start"], rule["window_end"], None, now_utc=now_local.astimezone(timezone.utc), manual_run=True)
+        self.assertFalse(win_info["in_window"])
+        self.assertTrue(win_info["has_window"])
+
+        r_ctrl = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "cab_dev"})
+        self.assertEqual(r_ctrl["statusCode"], 200)
+        self.assertIn('value="cycle_start"', r_ctrl["body"])
+
+        # cycle_start activates force_in until window_end (21:00)
+        r_start = self._post_follow("action=control_modes&device_id=cab_dev&mode_cmd=cycle_start")
+        self.assertEqual(r_start["statusCode"], 200)
+        ctrl_after_start = self.store.get_control_state("cab_dev")
+        self.assertEqual(ctrl_after_start["window_override_mode"], "force_in")
+
+        # cycle_stop clears override immediately in manual_run
+        r_stop = self._post_follow("action=control_modes&device_id=cab_dev&mode_cmd=cycle_stop")
+        self.assertEqual(r_stop["statusCode"], 200)
+        ctrl_after_stop = self.store.get_control_state("cab_dev")
+        self.assertIsNone(ctrl_after_stop["window_override_mode"])
+        self.assertEqual(ctrl_after_stop["fsm_state"], "OUT_OF_WINDOW")
+
+        # Manual power ON outside cycle: stays OUT_OF_WINDOW before 21:00, but MUST turn OFF at 21:00 (window_end)
+        self.store.update_device_power("cab_dev", assumed_is_on=True, mark_command=True)
+        dev_on = self.store.get_device_state("cab_dev")
+        dt_end_local = datetime(2026, 12, 31, 21, 2, tzinfo=tz)
+        res_end = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=dev_on,
+            rule=rule,
+            ctrl=ctrl_after_stop,
+            raw_temp_c=17.5,
+            now_utc=dt_end_local.astimezone(timezone.utc),
+            in_window=False,
+            now_local=dt_end_local,
+            remote_entity="remote.cab_ir",
+            remote_available=True,
+        )
+        self.assertEqual(res_end["reason"], "out_of_window_forced_off")
+        self.assertFalse(res_end["assumed_is_on"])
+        self.assertFalse(self.store.get_device_state("cab_dev")["assumed_is_on"])
+
 
     def test_v228_save_pair_remote_entity_ir_preset_single_select_and_update_profile(self) -> None:
         import re
@@ -2254,4 +2345,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20261231T1010Z-7a3e9c4b | tests/test_smoke.py | add test_v266_ir_codes_pair_link_top_remote_prefill_and_validation
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | tests/test_smoke.py | update ir selector assertion and add manual_run tests

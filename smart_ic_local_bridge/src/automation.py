@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from dataclasses import dataclass
@@ -515,9 +515,10 @@ def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
     if not run.in_window:
         eff_local = run.now_local if run.now_local is not None else run.now_utc.astimezone(run.store.get_active_tz())
         in_close_grace = _in_window_close_grace(eff_local, str(ctx["eff_rule"].get("window_end") or ""), ctx["min_hold_min"])
+        manual_run = bool(ctx["eff_rule"].get("manual_run", False))
         should_close_off = assumed_is_on or bool(before.get("command_mismatch")) or bool(after.get("pending_window_off"))
         need_off_now = ctx["auto_enabled"] and should_close_off and (
-            (before["fsm_state"] != "OUT_OF_WINDOW" and in_close_grace) or bool(after.get("pending_window_off"))
+            ((before["fsm_state"] != "OUT_OF_WINDOW" or manual_run) and in_close_grace) or bool(after.get("pending_window_off"))
         )
         if need_off_now:
             if not run.remote_available:
@@ -1555,4 +1556,4 @@ def poll_room_sensors_cycle(
     append_log("room_sensors_poll_ok", {"polled": len(active_sensors), "written": written}, level="debug")
     return {"ok": True, "ts": ts_iso, "polled": len(active_sensors), "written": written}
 
-# BUILD_END: bld-20261230T1150Z-7e2c9a1f | smart_ic_local_bridge/src/automation.py | log command_mismatch parse error in debug level
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/automation.py | enforce window_end forced OFF in manual_run even from OUT_OF_WINDOW

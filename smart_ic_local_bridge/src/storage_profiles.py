@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_profiles.py
 import json
 import uuid
 from typing import Any
@@ -377,6 +377,7 @@ class _ProfilesRulesMixin:
             d = dict(row)
             d["auto_enabled"] = bool(d.get("auto_enabled", 1))
             d["predictive_enabled"] = bool(d.get("predictive_enabled", 1))
+            d["manual_run"] = bool(d.get("manual_run", 0))
             return d
 
     def upsert_regulation_rule(self, rule: dict[str, Any]) -> None:
@@ -391,12 +392,12 @@ class _ProfilesRulesMixin:
                 """
                 INSERT INTO ic_regulation_rules (
                     device_id, device_name, profile_id, auto_enabled, predictive_enabled,
-                    hysteresis_c, overshoot_margin_c, temp_offset_c, window_start, window_end, min_hold_minutes,
+                    hysteresis_c, overshoot_margin_c, temp_offset_c, window_start, window_end, manual_run, min_hold_minutes,
                     startup_delay_minutes, max_on_minutes, max_off_minutes, plateau_check_minutes,
                     plateau_slope_c_h, plateau_rest_minutes, ols_window_minutes, look_ahead_minutes,
                     min_r2, min_slope_c_h, min_points, smooth_points, gradient_check_min_delta_c,
                     max_retry_count, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name=excluded.device_name,
                     profile_id=excluded.profile_id,
@@ -407,6 +408,7 @@ class _ProfilesRulesMixin:
                     temp_offset_c=excluded.temp_offset_c,
                     window_start=excluded.window_start,
                     window_end=excluded.window_end,
+                    manual_run=excluded.manual_run,
                     min_hold_minutes=excluded.min_hold_minutes,
                     startup_delay_minutes=excluded.startup_delay_minutes,
                     max_on_minutes=excluded.max_on_minutes,
@@ -435,6 +437,7 @@ class _ProfilesRulesMixin:
                     parse_temp_offset(merged["temp_offset_c"], 0.0),
                     normalize_hhmm(merged["window_start"]) or "22:00",
                     normalize_hhmm(merged["window_end"]) or "10:00",
+                    1 if bool(merged.get("manual_run", False)) else 0,
                     max(1, safe_int(merged["min_hold_minutes"], 15)),
                     max(0, safe_int(merged["startup_delay_minutes"], 5)),
                     max(0, safe_int(merged["max_on_minutes"], 90)),
@@ -519,4 +522,4 @@ class _ProfilesRulesMixin:
                 ),
             )
             self._conn.commit()
-# BUILD_END: bld-20261226T1525Z-6a9e3c1b | smart_ic_local_bridge/src/storage_profiles.py | support preserve_instance_name in import_all_settings_backup
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_profiles.py | persist manual_run in ic_regulation_rules

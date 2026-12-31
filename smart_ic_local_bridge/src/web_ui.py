@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/web_ui.py
 import json
 import urllib.parse
 import uuid
@@ -97,7 +97,8 @@ def _rule_updates_from_form(existing: dict[str, Any], dev_id: str, form: dict[st
         "device_id": dev_id,
         "auto_enabled": (form.get("auto_enabled") == "1"),
         "predictive_enabled": (form.get("predictive_enabled") == "1"),
-        "window_start": normalize_hhmm(form.get("win_start")) or "00:00",
+        "manual_run": (form.get("manual_run") == "1"),
+        "window_start": normalize_hhmm(form.get("win_start")) or normalize_hhmm(existing.get("window_start")) or "00:00",
         "window_end": normalize_hhmm(form.get("win_end")) or "00:00",
         "temp_offset_c": parse_temp_offset(form.get("temp_offset_c"), 0.0),
         "hysteresis_c": max(0.1, safe_float(form.get("hysteresis_c"), 1.0)),
@@ -320,23 +321,25 @@ def _post_control_modes(ctx: _PostCtx) -> None:
     rule = ctx.store.get_regulation_rule(ctx.dev_id) or default_ic_regulation_rule(
         ctx.dev_id, str(dev_row.get("device_name") or ctx.dev_id)
     )
+    manual_run = bool(rule.get("manual_run", False))
     now_utc = datetime.now(timezone.utc)
     tz = ctx.store.get_active_tz()
-    until_dt = compute_next_window_boundary_utc(
-        now_utc.astimezone(tz),
-        normalize_hhmm(rule.get("window_start")),
-        normalize_hhmm(rule.get("window_end")),
-        "end" if mode_cmd == "cycle_start" else "start",
-    )
-    if until_dt is None:
-        ctx.msg = "Для круглосуточного режима (24/7) границы окна не заданы."
-        ctx.lvl = "err"
-        return
-    until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-    until_hhmm = until_dt.astimezone(tz).strftime("%H:%M")
     cur_ctrl = ctx.store.get_control_state(ctx.dev_id) or {}
     if mode_cmd == "cycle_start":
+        until_dt = compute_next_window_boundary_utc(
+            now_utc.astimezone(tz),
+            normalize_hhmm(rule.get("window_start")),
+            normalize_hhmm(rule.get("window_end")),
+            "end",
+            manual_run=manual_run,
+        )
+        if until_dt is None:
+            ctx.msg = "Укажите время окончания окна." if manual_run else "Для круглосуточного режима (24/7) границы окна не заданы."
+            ctx.lvl = "err"
+            return
+        until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        until_hhmm = until_dt.astimezone(tz).strftime("%H:%M")
         ctx.store.upsert_control_state(
             ctx.dev_id,
             {
@@ -350,8 +353,24 @@ def _post_control_modes(ctx: _PostCtx) -> None:
             },
         )
         append_log("ic_window_override", {"device_id": ctx.dev_id, "action": "cycle_start", "mode": "force_in", "until": until_iso})
-        ctx.msg = f"Цикл запущен досрочно (до {until_hhmm})."
+        ctx.msg = f"Цикл запущен (до {until_hhmm})." if manual_run else f"Цикл запущен досрочно (до {until_hhmm})."
         return
+
+    until_dt = None
+    if not manual_run:
+        until_dt = compute_next_window_boundary_utc(
+            now_utc.astimezone(tz),
+            normalize_hhmm(rule.get("window_start")),
+            normalize_hhmm(rule.get("window_end")),
+            "start",
+            manual_run=False,
+        )
+        if until_dt is None:
+            ctx.msg = "Для круглосуточного режима (24/7) границы окна не заданы."
+            ctx.lvl = "err"
+            return
+    until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None
+    until_hhmm = until_dt.astimezone(tz).strftime("%H:%M") if until_dt else ""
     off_ok = True
     if bool(dev_row.get("assumed_is_on", False)):
         ui_dev = device_row_to_ui_dict(dev_row)
@@ -362,6 +381,7 @@ def _post_control_modes(ctx: _PostCtx) -> None:
         off_ok = bool(ir_res.get("ok"))
         if off_ok:
             ctx.store.update_device_power(ctx.dev_id, assumed_is_on=False, mark_command=True)
+    ov_mode = None if manual_run else "force_out"
     ctx.store.upsert_control_state(
         ctx.dev_id,
         {
@@ -371,16 +391,19 @@ def _post_control_modes(ctx: _PostCtx) -> None:
             "hold_started_at": None,
             "hold_start_temp_c": None,
             "window_reset_at": None,
-            "window_override_mode": "force_out",
+            "window_override_mode": ov_mode,
             "window_override_until": until_iso,
             "last_reason": "manual_cycle_stop",
         },
     )
-    append_log("ic_window_override", {"device_id": ctx.dev_id, "action": "cycle_stop", "mode": "force_out", "until": until_iso, "off_ok": off_ok}, level="info" if off_ok else "warn")
-    if off_ok:
+    append_log("ic_window_override", {"device_id": ctx.dev_id, "action": "cycle_stop", "mode": ov_mode or "clear", "until": until_iso, "off_ok": off_ok}, level="info" if off_ok else "warn")
+    if manual_run:
+        ctx.msg = "Цикл завершён." if off_ok else "Цикл завершён, но команда OFF не прошла."
+    elif off_ok:
         ctx.msg = f"Цикл завершён досрочно (до {until_hhmm})."
     else:
         ctx.msg = f"Цикл завершён (до {until_hhmm}), но команда OFF не прошла."
+    if not off_ok:
         ctx.lvl = "warn"
 
 
@@ -1382,4 +1405,4 @@ def handle_settings_post(
         instance_info=resolve_instance_info(store, gateway),
     )
     return _html_response(page)
-# BUILD_END: bld-20261231T1010Z-7a3e9c4b | smart_ic_local_bridge/src/web_ui.py | validate remote_entity in ir_button_test and ir_button_learn
+# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/web_ui.py | handle manual_run in params form and manual cycle_start/cycle_stop
