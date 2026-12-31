@@ -1,12 +1,12 @@
 {
-  "build_id": "bld-20261231T1050Z-6c8e2a1f",
-  "version": "2.0.69",
+  "build_id": "bld-20261231T1055Z-8a3c4e2d",
+  "version": "2.0.70",
+  "branch": "local",
+  "commit_message": "bld-20261231T1055Z-8a3c4e2d: exclude sensor_id links when selecting room in ui_e2e (v2.0.70)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
     "tests/ui_e2e.py",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261231T1050Z-6c8e2a1f: wait for form navigation on history tab in ui_e2e (v2.0.69)",
-  "branch": "local",
   "post_deploy": ""
 }

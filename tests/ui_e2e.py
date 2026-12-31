@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1050Z-6c8e2a1f | tests/ui_e2e.py
+# FILE_BUILD: bld-20261231T1055Z-8a3c4e2d | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests."""
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ def run_e2e() -> None:
                         page.wait_for_load_state("networkidle")
                         page.locator("a[href*='section=rooms']").first.click()
                         page.wait_for_load_state("networkidle")
-                        page.locator("a[href*='room_alias=living']").first.click()
+                        page.locator("a[href*='room_alias=living']:not([href*='sensor_id='])").first.click()
                         page.wait_for_load_state("networkidle")
                         page.locator("button[onclick*='openRoomSensorChart']").first.click()
                         page.locator("#histZoomOverlay.open").wait_for(state="visible", timeout=3000)
@@ -289,4 +289,4 @@ def run_e2e() -> None:
 
 if __name__ == "__main__":
     run_e2e()
-# BUILD_END: bld-20261231T1050Z-6c8e2a1f | tests/ui_e2e.py | fix navigation race on history auto-submit controls in E2E
+# BUILD_END: bld-20261231T1055Z-8a3c4e2d | tests/ui_e2e.py | exclude sensor_id links when clicking room_alias in E2E
