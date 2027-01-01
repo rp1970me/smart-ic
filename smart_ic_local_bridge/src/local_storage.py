@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/local_storage.py
 import hashlib
 import ipaddress
 import contextlib
@@ -159,6 +159,8 @@ def get_daily_log_health(
     tz: tzinfo,
     device_id: str | None = None,
     room_alias: str | None = None,
+    *,
+    scope: str = "auto",
 ) -> dict[str, Any]:
     with _LOG_LOCK:
         health = _read_log_health_unlocked()
@@ -174,7 +176,11 @@ def get_daily_log_health(
 
     dev_q = str(device_id or "").strip()
     room_q = str(room_alias or "").strip()
-    if not dev_q and not room_q:
+    eff_scope = str(scope or "auto").strip().lower()
+    if eff_scope == "auto":
+        eff_scope = "device" if (dev_q or room_q) else "all"
+
+    if eff_scope == "all":
         last_err = health.get("last_error")
         if _today_dt(last_err) is not None:
             return {"status": "error", "event": last_err}
@@ -184,16 +190,18 @@ def get_daily_log_health(
         return {"status": "healthy", "event": None}
 
     buckets: list[dict[str, Any]] = []
-    if isinstance(health.get("global"), dict):
-        buckets.append(health["global"])
-    if dev_q and isinstance(health.get("by_device"), dict):
-        b_dev = health["by_device"].get(dev_q)
-        if isinstance(b_dev, dict):
-            buckets.append(b_dev)
-    if room_q and isinstance(health.get("by_room"), dict):
-        b_room = health["by_room"].get(room_q)
-        if isinstance(b_room, dict):
-            buckets.append(b_room)
+    if eff_scope == "global":
+        if isinstance(health.get("global"), dict):
+            buckets.append(health["global"])
+    else:
+        if dev_q and isinstance(health.get("by_device"), dict):
+            b_dev = health["by_device"].get(dev_q)
+            if isinstance(b_dev, dict):
+                buckets.append(b_dev)
+        if room_q and isinstance(health.get("by_room"), dict):
+            b_room = health["by_room"].get(room_q)
+            if isinstance(b_room, dict):
+                buckets.append(b_room)
 
     def _pick_latest(slot_key: str) -> dict[str, Any] | None:
         best_ev: dict[str, Any] | None = None
@@ -874,4 +882,4 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "ha_location_name": ha_loc,
         "default_name": default_name,
     }
-# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/local_storage.py | isolate log_health.json by device_id, room_alias and global
+# BUILD_END: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/local_storage.py | isolate device/room log health from global scope

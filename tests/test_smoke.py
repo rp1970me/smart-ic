@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | tests/test_smoke.py
+# FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | tests/test_smoke.py
 import json
 import re
 import sys
@@ -1823,15 +1823,20 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn('id="logHealthPop"', r2["body"])
         self.assertIn("ic_command_no_reaction", r2["body"])
 
-        # 3. Error event promotes daily status to error (max severity), subsequent warn does NOT downgrade it
+        # 3. Global error goes to header sysLogHealthPop; device error promotes device badge and subsequent warn does NOT downgrade it
         append_log("room_sensors_poll_error", {"error": "timeout_504"}, level="error")
-        append_log("ic_room_sensor_divergence", {"diff": 2.1}, level="warn")
+        append_log("ic_command_error", {"device_id": "ac_c2", "error": "ir_tx_fail"}, level="error")
+        append_log("ic_room_sensor_divergence", {"device_id": "ac_c2", "diff": 2.1}, level="warn")
         r3 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_c2"})
         self.assertEqual(r3["statusCode"], 200)
-        self.assertIn("Лог: Ошибки", r3["body"])
-        self.assertIn('class="diff-pop err"', r3["body"])
+        self.assertIn("Система: Ошибки", r3["body"])
+        self.assertIn('id="sysLogHealthPop"', r3["body"])
         self.assertIn("room_sensors_poll_error", r3["body"])
         self.assertIn("timeout_504", r3["body"])
+        self.assertIn("Лог: Ошибки", r3["body"])
+        self.assertIn('class="diff-pop err"', r3["body"])
+        self.assertIn("ic_command_error", r3["body"])
+        self.assertIn("ir_tx_fail", r3["body"])
         self.assertNotIn("ic_room_sensor_divergence", r3["body"])
 
     def test_v247_sandbox_mode_blocks_call_service_and_marks_health(self) -> None:
@@ -2470,12 +2475,18 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(get_daily_log_health(tz, device_id="ac_cab", room_alias="r_cab")["event"]["event"], "room_sensor_warn")
         self.assertEqual(get_daily_log_health(tz, device_id="ac_liv", room_alias="r_liv")["event"]["event"], "ic_unconfirmed_forced_off")
 
-        # 4. Global error applies to both pairs and /health
+        # 4. Global error applies ONLY to header system badge and /health, NOT to device/room badges
         append_log("cron_loop_error", {"error": "boom"}, level="error")
         r_cab_3 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_cab"})
         r_liv_3 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_liv"})
-        self.assertIn("Лог: Ошибки", r_cab_3["body"])
-        self.assertIn("Лог: Ошибки", r_liv_3["body"])
+        self.assertIn("Система: Ошибки", r_cab_3["body"])
+        self.assertIn('id="sysLogHealthPop"', r_cab_3["body"])
+        self.assertIn("cron_loop_error", r_cab_3["body"])
+        self.assertIn("Лог: Предупреждения", r_cab_3["body"])
+        self.assertNotIn("Лог: Ошибки", r_cab_3["body"])
+        self.assertIn("Система: Ошибки", r_liv_3["body"])
+        self.assertNotIn("Лог: Ошибки", r_liv_3["body"])
+        self.assertEqual(get_daily_log_health(tz, scope="global")["status"], "error")
         self.assertEqual(get_daily_log_health(tz)["status"], "error")
 
     def test_v274_ha_ping_status_health_and_system_ui(self) -> None:
@@ -2523,11 +2534,28 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             )
             self.assertEqual(sys_res["statusCode"], 200)
             self.assertIn("Связь с Home Assistant", sys_res["body"])
+            self.assertIn("API HA:", sys_res["body"])
             self.assertIn("Нет связи", sys_res["body"])
             self.assertIn("http://ha:8123", sys_res["body"])
             self.assertIn("HTTP 401", sys_res["body"])
 
+        # When HA is ok, supervisor/core URL is hidden behind API HA: Подключён
+        gw_ok = DeviceGateway(ha_url="http://supervisor/core", ha_token="ok-tok")
+        with unittest.mock.patch.object(gw_ok, "ping_status", return_value={"ha_ok": True, "ha_target": "http://supervisor/core", "ha_error": ""}),              unittest.mock.patch.object(gw_ok, "get_location_name", return_value="Home"):
+            sys_ok = runner.dispatch_http_request(
+                self.store,
+                gw_ok,
+                "GET",
+                "/settings",
+                query_params={"tab": "settings", "section": "system"},
+                headers=self._auth_headers(),
+            )
+            self.assertEqual(sys_ok["statusCode"], 200)
+            self.assertIn("API HA:", sys_ok["body"])
+            self.assertIn("Подключён", sys_ok["body"])
+            self.assertNotIn("http://supervisor/core", sys_ok["body"])
+
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20270101T1025Z-7a4e2c1b | tests/test_smoke.py | add v274 tests for log_health isolation and HA ping_status diagnostics
+# BUILD_END: bld-20270101T1130Z-8c3e1a4f | tests/test_smoke.py | verify separated global vs device log badges and API HA UI

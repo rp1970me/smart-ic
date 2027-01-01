@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/ui_settings.py
+# FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/ui_settings.py
 import html
 import json
 from typing import Any
@@ -654,16 +654,19 @@ def _render_ha_diag_card(inst: dict[str, str]) -> str:
         badge = '<span class="badge err">Нет связи</span>'
     target = str(inst.get("ha_target") or "").strip()
     err = str(inst.get("ha_error") or "").strip()
-    target_html = f'<div class="muted" style="margin-top:6px;font-size:12px;">Адрес: <code>{html.escape(target)}</code></div>' if target else ""
-    err_html = f'<div style="margin-top:6px;font-size:12px;color:#cf222e;">Причина: {html.escape(err)}</div>' if err else ""
+    details_html = ""
+    if st != "ok":
+        target_html = f'<div class="muted" style="margin-top:6px;font-size:12px;">Адрес: <code>{html.escape(target)}</code></div>' if target else ""
+        err_html = f'<div style="margin-top:6px;font-size:12px;color:#cf222e;">Причина: {html.escape(err)}</div>' if err else ""
+        details_html = target_html + err_html
     return f"""
     <div class="card">
-      <div class="card-head">
-        <h3>Связь с Home Assistant</h3>
+      <h3>Связь с Home Assistant</h3>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;">
+        <span>API HA:</span>
         {badge}
       </div>
-      {target_html}
-      {err_html}
+      {details_html}
     </div>
     """
 
@@ -854,4 +857,4 @@ def _render_settings_tab_body(
 
     return _render_settings_hub(store), [("Настройки", "")]
 
-# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/ui_settings.py | render Home Assistant connection status card in system section
+# BUILD_END: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/ui_settings.py | format HA diagnostics card as API HA + inline badge

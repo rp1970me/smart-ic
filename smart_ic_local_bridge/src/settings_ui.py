@@ -1,12 +1,14 @@
-# FILE_BUILD: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/settings_ui.py
 import html
+import json
 from typing import Any
 
 from config import ADDON_VERSION, CRON_INTERVAL_SEC, SANDBOX_MODE
-from local_storage import StateStore, device_row_to_ui_dict
+from local_storage import StateStore, device_row_to_ui_dict, get_daily_log_health
 from ui_common import (
     _VALID_TABS,
     _format_pair_short,
+    _fmt_local_ts,
     _render_breadcrumbs,
     _render_onboarding_modal_if_needed,
     _render_pair_code_modal,
@@ -29,6 +31,38 @@ __all__ = [
     "render_room_sensor_day_svg",
     "render_settings_page",
 ]
+
+
+
+
+def _render_sys_log_health_badge(health: dict[str, Any], tz: Any) -> tuple[str, str]:
+    status = str(health.get("status") or "healthy")
+    ev = health.get("event")
+    if status not in ("error", "warn") or not isinstance(ev, dict):
+        return '<span class="badge on" style="margin-left:8px;">Система: ОК</span>', ""
+    is_err = status == "error"
+    badge_cls = "err" if is_err else "warn"
+    badge_lbl = "Система: Ошибки" if is_err else "Система: Предупреждения"
+    pop_cls = "diff-pop err" if is_err else "diff-pop"
+    ev_name = str(ev.get("event") or "log")
+    ev_lvl = str(ev.get("level") or status).upper()
+    ev_ts = _fmt_local_ts(ev.get("ts"), tz)
+    ev_data = ev.get("data")
+    data_line = ""
+    if isinstance(ev_data, dict) and ev_data:
+        data_line = f'<div>Детали: <code>{html.escape(json.dumps(ev_data, ensure_ascii=False))}</code></div>'
+    badge_html = (
+        f'<button type="button" class="badge {badge_cls}" style="margin-left:8px;" aria-expanded="false" '
+        'onclick="var p=document.getElementById(\'sysLogHealthPop\');if(!p)return;var o=p.classList.toggle(\'open\');this.setAttribute(\'aria-expanded\',o?\'true\':\'false\');">'
+        f"{badge_lbl} &#9662;</button>"
+    )
+    pop_html = (
+        f'<div id="sysLogHealthPop" class="{pop_cls}">'
+        f'<div><b>Системное событие ({html.escape(ev_lvl)}):</b> <code>{html.escape(ev_name)}</code> · {html.escape(ev_ts)}</div>'
+        f"{data_line}"
+        "</div>"
+    )
+    return badge_html, pop_html
 
 
 def render_settings_page(
@@ -132,6 +166,7 @@ def render_settings_page(
         f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_name)}</span>'
         if inst_name else ""
     )
+    sys_log_badge, sys_log_pop = _render_sys_log_health_badge(get_daily_log_health(tz, scope="global"), tz)
     sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
 
     page_html = f"""<!DOCTYPE html>
@@ -152,9 +187,10 @@ def render_settings_page(
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}" data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
-      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{ver_badge}{inst_badge}{sandbox_badge}</div>
+      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{ver_badge}{inst_badge}{sys_log_badge}{sandbox_badge}</div>
       <nav class="tabs">{nav_html}</nav>
     </header>
+    {sys_log_pop}
     <div id="pwaInstallWrap" class="pwa-bar" data-pwa-hide="1"><span>Установить Smart-IC как приложение</span><button type="button" id="pwaInstallBtn" class="btn sm primary">Установить</button></div>
     <div id="pwaIosHint" class="pwa-bar" data-pwa-hide="1"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>
     {breadcrumbs_html}
@@ -193,4 +229,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261231T1105Z-3f9b2e1c | smart_ic_local_bridge/src/settings_ui.py | add data-testid to top nav tabs
+# BUILD_END: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/settings_ui.py | add global system log health badge in header next to instance_name
