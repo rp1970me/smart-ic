@@ -1,18 +1,17 @@
 {
-  "build_id": "bld-20261231T1220Z-9c4e1a2b",
-  "version": "2.0.73",
+  "build_id": "bld-20270101T1025Z-7a4e2c1b",
+  "version": "2.0.74",
   "branch": "local",
-  "commit_message": "bld-20261231T1220Z-9c4e1a2b: fix AST undefined names (clean_ip, ext_port) and unused imports (v2.0.73)",
+  "commit_message": "build(bld-20270101T1025Z-7a4e2c1b): isolate log_health by device/room/global and add fast HA diagnostics (v2.0.74)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
+    "smart_ic_local_bridge/src/ha_client.py",
     "smart_ic_local_bridge/src/local_storage.py",
     "smart_ic_local_bridge/src/runner.py",
-    "smart_ic_local_bridge/src/automation.py",
-    "smart_ic_local_bridge/src/automation_exec.py",
-    "smart_ic_local_bridge/src/automation_sensors.py",
+    "smart_ic_local_bridge/src/ui_control.py",
+    "smart_ic_local_bridge/src/ui_settings.py",
     "smart_ic_local_bridge/src/web_ui.py",
-    "smart_ic_local_bridge/src/web_ui_admin.py",
-    "smart_ic_local_bridge/src/web_ui_ir.py",
+    "tests/test_smoke.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

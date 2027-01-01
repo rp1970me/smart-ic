@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/web_ui.py
 import urllib.parse
 import uuid
 from datetime import datetime, timezone
@@ -124,6 +124,25 @@ def _rule_updates_from_form(existing: dict[str, Any], dev_id: str, form: dict[st
     }
 
 
+def _build_ui_instance_info(store: StateStore, gateway: DeviceGateway, *, tab: str, section: str) -> dict[str, str]:
+    info = resolve_instance_info(store, gateway)
+    if tab == "settings" and section == "system":
+        try:
+            if hasattr(gateway, "ping_status") and "ping" not in getattr(gateway, "__dict__", {}):
+                ping_res = gateway.ping_status(timeout=2.5)
+                ha_ok = ping_res.get("ha_ok")
+                info["ha_diag_status"] = "ok" if ha_ok is True else ("none" if ha_ok is None else "err")
+                info["ha_target"] = str(ping_res.get("ha_target") or "")
+                info["ha_error"] = str(ping_res.get("ha_error") or "")
+            else:
+                ok = bool(gateway.ping())
+                info["ha_diag_status"] = "ok" if ok else "err"
+        except Exception as exc:
+            info["ha_diag_status"] = "err"
+            info["ha_error"] = str(exc)[:140]
+    return info
+
+
 def handle_settings_get(
     store: StateStore,
     gateway: DeviceGateway,
@@ -186,7 +205,7 @@ def handle_settings_get(
         flash_level=str(q.get("lvl") or "ok"),
         base_path=base_path,
         last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
-        instance_info=resolve_instance_info(store, gateway),
+        instance_info=_build_ui_instance_info(store, gateway, tab=tab, section=section),
     )
     return _html_response(page)
 
@@ -839,4 +858,4 @@ def handle_settings_post(
     )
     return _html_response(page)
 
-# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/web_ui.py | remove unused imports from web_ui_common and web_ui_ir
+# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/web_ui.py | pass HA connection diagnostics to system settings view

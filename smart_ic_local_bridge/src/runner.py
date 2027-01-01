@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import contextlib
@@ -172,19 +172,30 @@ def dispatch_http_request(
 
     if clean_path == "/health":
         db_ok = store.health_check()
-        ha_ok = False
+        ha_ok: bool | None = False
+        ha_target = ""
+        ha_error = ""
         try:
-            ha_ok = gateway.ping()
-        except Exception:
+            if hasattr(gateway, "ping_status") and "ping" not in getattr(gateway, "__dict__", {}):
+                ping_res = gateway.ping_status(timeout=2.5)
+                ha_ok = ping_res.get("ha_ok")
+                ha_target = str(ping_res.get("ha_target") or "")
+                ha_error = str(ping_res.get("ha_error") or "")
+            else:
+                ha_ok = bool(gateway.ping())
+        except Exception as exc:
             ha_ok = False
+            ha_error = str(exc)[:140]
         rooms_cnt = len(store.list_device_states())
         cs = cron_status or {}
-        inst_info = resolve_instance_info(store, gateway, fetch_ha=ha_ok)
+        inst_info = resolve_instance_info(store, gateway, fetch_ha=bool(ha_ok))
         return _json_response(
             {
                 "ok": bool(db_ok),
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
+                "ha_target": ha_target,
+                "ha_error": ha_error,
                 "service_type": "smart_ic",
                 "appliance_type": "air_conditioner",
                 "uptime_sec": max(0, int(time.monotonic() - PROCESS_STARTED_MONO)),
@@ -685,4 +696,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/runner.py | fix undefined ext_port -> ext_val in port parse log
+# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/runner.py | return ha_target and ha_error in /health using fast ping_status

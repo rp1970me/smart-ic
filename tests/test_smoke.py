@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | tests/test_smoke.py
+# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2433,7 +2433,101 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("_logs.jsonl", dl_logs["headers"]["Content-Disposition"])
 
 
+    def test_v274_log_health_isolation_by_device_room_and_global(self) -> None:
+        import local_storage
+        from local_storage import append_log, get_daily_log_health
+
+        self.store.upsert_room({"room_alias": "r_cab", "room_name": "Кабинет"})
+        self.store.upsert_room({"room_alias": "r_liv", "room_name": "Гостиная"})
+        self.store.upsert_remote({"remote_alias": "rem1", "remote_name": "Пульт 1", "remote_entity": "remote.r1", "temperature_sensor": "sensor.t1"})
+        self.store.upsert_remote({"remote_alias": "rem2", "remote_name": "Пульт 2", "remote_entity": "remote.r2", "temperature_sensor": "sensor.t2"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac1", "ac_name": "Кабинет", "ir_vendor": "LG"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac2", "ac_name": "Гостиная", "ir_vendor": "LG"})
+        self.store.upsert_device({"device_id": "ac_cab", "device_name": "Кабинет", "remote_alias": "rem1", "ac_alias": "ac1", "room_alias": "r_cab"})
+        self.store.upsert_device({"device_id": "ac_liv", "device_name": "Гостиная", "remote_alias": "rem2", "ac_alias": "ac2", "room_alias": "r_liv"})
+
+        # 1. Warn on ac_liv must NOT pollute ac_cab control badge
+        append_log("ic_unconfirmed_forced_off", {"device_id": "ac_liv", "ok": True}, level="warn")
+        r_cab_1 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_cab"})
+        r_liv_1 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_liv"})
+        self.assertIn('<span class="badge on">ОК</span>', r_cab_1["body"])
+        self.assertIn("Лог: Предупреждения", r_liv_1["body"])
+        self.assertIn("ic_unconfirmed_forced_off", r_liv_1["body"])
+
+        # 2. Room-level warn affects only devices in that room
+        append_log("room_sensor_warn", {"room_alias": "r_cab", "diff": 1.5}, level="warn")
+        r_cab_2 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_cab"})
+        r_liv_2 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_liv"})
+        self.assertIn("Лог: Предупреждения", r_cab_2["body"])
+        self.assertIn("room_sensor_warn", r_cab_2["body"])
+        self.assertIn("ic_unconfirmed_forced_off", r_liv_2["body"])
+        self.assertNotIn("room_sensor_warn", r_liv_2["body"])
+
+        # 3. Cold rescan when legacy flat log_health.json exists
+        hp = Path(local_storage.LOCAL_LOG_DIR) / "log_health.json"
+        hp.write_text('{"last_warn": {"ts": "2026-12-31T00:00:00Z", "level": "warn", "event": "legacy"}}', encoding="utf-8")
+        tz = self.store.get_active_tz()
+        self.assertEqual(get_daily_log_health(tz, device_id="ac_cab", room_alias="r_cab")["event"]["event"], "room_sensor_warn")
+        self.assertEqual(get_daily_log_health(tz, device_id="ac_liv", room_alias="r_liv")["event"]["event"], "ic_unconfirmed_forced_off")
+
+        # 4. Global error applies to both pairs and /health
+        append_log("cron_loop_error", {"error": "boom"}, level="error")
+        r_cab_3 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_cab"})
+        r_liv_3 = self._req("GET", "/settings", query_params={"tab": "control", "device_id": "ac_liv"})
+        self.assertIn("Лог: Ошибки", r_cab_3["body"])
+        self.assertIn("Лог: Ошибки", r_liv_3["body"])
+        self.assertEqual(get_daily_log_health(tz)["status"], "error")
+
+    def test_v274_ha_ping_status_health_and_system_ui(self) -> None:
+        import io
+        import os
+        import urllib.error
+        import urllib.request
+        import runner
+
+        with unittest.mock.patch.dict(os.environ, {"HA_URL": "", "SUPERVISOR_TOKEN": ""}, clear=False):
+            with unittest.mock.patch.object(urllib.request, "urlopen", side_effect=AssertionError("Must not call network when HA_URL is unset")):
+                gw_unset = DeviceGateway()
+                st_unset = gw_unset.ping_status(timeout=2.5)
+        self.assertIsNone(st_unset["ha_ok"])
+        self.assertEqual(st_unset["ha_target"], "")
+        self.assertIn("Не настроен", st_unset["ha_error"])
+
+        gw_dns = DeviceGateway(ha_url="http://ha:8123", ha_token="secret-tok")
+        with unittest.mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.URLError("[Errno -2] Name or service not known")):
+            st_dns = gw_dns.ping_status(timeout=2.5)
+        self.assertFalse(st_dns["ha_ok"])
+        self.assertEqual(st_dns["ha_target"], "http://ha:8123")
+        self.assertIn("DNS: не найден хост ha", st_dns["ha_error"])
+
+        with unittest.mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.HTTPError("http://ha:8123/api/", 401, "Unauthorized", {}, io.BytesIO(b""))):
+            st_401 = gw_dns.ping_status(timeout=2.5)
+        self.assertFalse(st_401["ha_ok"])
+        self.assertIn("HTTP 401", st_401["ha_error"])
+
+        with unittest.mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.HTTPError("http://ha:8123/api/", 401, "Unauthorized", {}, io.BytesIO(b""))):
+            h_res = runner.dispatch_http_request(self.store, gw_dns, "GET", "/health")
+            self.assertEqual(h_res["statusCode"], 200)
+            h_json = json.loads(h_res["body"])
+            self.assertFalse(h_json["ha_ok"])
+            self.assertEqual(h_json["ha_target"], "http://ha:8123")
+            self.assertIn("HTTP 401", h_json["ha_error"])
+
+            sys_res = runner.dispatch_http_request(
+                self.store,
+                gw_dns,
+                "GET",
+                "/settings",
+                query_params={"tab": "settings", "section": "system"},
+                headers=self._auth_headers(),
+            )
+            self.assertEqual(sys_res["statusCode"], 200)
+            self.assertIn("Связь с Home Assistant", sys_res["body"])
+            self.assertIn("Нет связи", sys_res["body"])
+            self.assertIn("http://ha:8123", sys_res["body"])
+            self.assertIn("HTTP 401", sys_res["body"])
+
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | tests/test_smoke.py | add v272 tests for v6->v7 manual_run migration and history window_end marker
+# BUILD_END: bld-20270101T1025Z-7a4e2c1b | tests/test_smoke.py | add v274 tests for log_health isolation and HA ping_status diagnostics

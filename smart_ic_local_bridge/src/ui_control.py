@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_control.py
+# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/ui_control.py
 import html
 import json
 from datetime import datetime, timezone, tzinfo
@@ -93,7 +93,10 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
     t_str = f"{sel_dev['temperature_c']:.1f} °C" if sel_dev.get("temperature_c") is not None else "—"
     h_str = f"{sel_dev['humidity_pct']:.0f} %" if sel_dev.get("humidity_pct") is not None else "—"
     upd_str = _fmt_local_ts(sel_dev.get("updated_at"), tz)
-    log_badge_html, log_pop_html = _render_log_health_badge(get_daily_log_health(tz), tz)
+    log_badge_html, log_pop_html = _render_log_health_badge(
+        get_daily_log_health(tz, device_id=did, room_alias=sel_dev.get("room_alias")),
+        tz,
+    )
 
     cycle_btn_html = ""
     if win_info.get("has_window"):
@@ -160,4 +163,4 @@ def _render_control_tab(store: StateStore, devices: list[dict[str, Any]], sel_de
               </form>
             </div>
             """
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/ui_control.py | pass manual_run to resolve_effective_window
+# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/ui_control.py | pass device_id and room_alias to get_daily_log_health

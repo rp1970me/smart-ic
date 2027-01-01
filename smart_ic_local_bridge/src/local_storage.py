@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/local_storage.py
 import hashlib
 import ipaddress
 import contextlib
@@ -89,17 +89,44 @@ def _normalize_log_severity(level: Any) -> str | None:
     return None
 
 
+def _record_log_health_entry(health: dict[str, Any], entry: dict[str, Any]) -> None:
+    sev = _normalize_log_severity(entry.get("level"))
+    if sev not in ("error", "warn"):
+        return
+    slot_key = "last_error" if sev == "error" else "last_warn"
+    health[slot_key] = entry
+    data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
+    dev_id = str(data.get("device_id") or "").strip()
+    room_alias = str(data.get("room_alias") or "").strip()
+    if dev_id:
+        by_dev = health.setdefault("by_device", {})
+        if isinstance(by_dev, dict):
+            bucket = by_dev.setdefault(dev_id, {})
+            if isinstance(bucket, dict):
+                bucket[slot_key] = entry
+    if room_alias:
+        by_room = health.setdefault("by_room", {})
+        if isinstance(by_room, dict):
+            bucket = by_room.setdefault(room_alias, {})
+            if isinstance(bucket, dict):
+                bucket[slot_key] = entry
+    if not dev_id and not room_alias:
+        glob = health.setdefault("global", {})
+        if isinstance(glob, dict):
+            glob[slot_key] = entry
+
+
 def _read_log_health_unlocked() -> dict[str, Any]:
     hp = _log_health_file_path()
     if hp.exists():
         try:
             raw = json.loads(hp.read_text(encoding="utf-8", errors="replace"))
-            if isinstance(raw, dict):
+            if isinstance(raw, dict) and any(k in raw for k in ("global", "by_device", "by_room")):
                 return raw
         except (OSError, json.JSONDecodeError) as exc:
             sys.stderr.write(f"[log_health] failed to read cache: {exc}\n")
     fp = _log_file_path()
-    health: dict[str, Any] = {}
+    health: dict[str, Any] = {"global": {}, "by_device": {}, "by_room": {}}
     if fp.exists():
         try:
             lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -113,11 +140,7 @@ def _read_log_health_unlocked() -> dict[str, Any]:
                     continue
                 if not isinstance(obj, dict):
                     continue
-                sev = _normalize_log_severity(obj.get("level"))
-                if sev == "error":
-                    health["last_error"] = obj
-                elif sev == "warn":
-                    health["last_warn"] = obj
+                _record_log_health_entry(health, obj)
         except OSError as exc:
             sys.stderr.write(f"[log_health] failed to scan log file: {exc}\n")
     return health
@@ -132,23 +155,65 @@ def _write_log_health_unlocked(health: dict[str, Any]) -> None:
         sys.stderr.write(f"[log_health] failed to write cache: {exc}\n")
 
 
-def get_daily_log_health(tz: tzinfo) -> dict[str, Any]:
+def get_daily_log_health(
+    tz: tzinfo,
+    device_id: str | None = None,
+    room_alias: str | None = None,
+) -> dict[str, Any]:
     with _LOG_LOCK:
         health = _read_log_health_unlocked()
     today_date = datetime.now(timezone.utc).astimezone(tz).date()
 
-    def _is_today(item: Any) -> bool:
+    def _today_dt(item: Any) -> datetime | None:
         if not isinstance(item, dict):
-            return False
+            return None
         dt = parse_utc_dt(item.get("ts"))
-        return bool(dt and dt.astimezone(tz).date() == today_date)
+        if dt and dt.astimezone(tz).date() == today_date:
+            return dt
+        return None
 
-    last_err = health.get("last_error")
-    if _is_today(last_err):
-        return {"status": "error", "event": last_err}
-    last_warn = health.get("last_warn")
-    if _is_today(last_warn):
-        return {"status": "warn", "event": last_warn}
+    dev_q = str(device_id or "").strip()
+    room_q = str(room_alias or "").strip()
+    if not dev_q and not room_q:
+        last_err = health.get("last_error")
+        if _today_dt(last_err) is not None:
+            return {"status": "error", "event": last_err}
+        last_warn = health.get("last_warn")
+        if _today_dt(last_warn) is not None:
+            return {"status": "warn", "event": last_warn}
+        return {"status": "healthy", "event": None}
+
+    buckets: list[dict[str, Any]] = []
+    if isinstance(health.get("global"), dict):
+        buckets.append(health["global"])
+    if dev_q and isinstance(health.get("by_device"), dict):
+        b_dev = health["by_device"].get(dev_q)
+        if isinstance(b_dev, dict):
+            buckets.append(b_dev)
+    if room_q and isinstance(health.get("by_room"), dict):
+        b_room = health["by_room"].get(room_q)
+        if isinstance(b_room, dict):
+            buckets.append(b_room)
+
+    def _pick_latest(slot_key: str) -> dict[str, Any] | None:
+        best_ev: dict[str, Any] | None = None
+        best_dt: datetime | None = None
+        for b in buckets:
+            cand = b.get(slot_key)
+            dt = _today_dt(cand)
+            if dt is None:
+                continue
+            if best_dt is None or dt >= best_dt:
+                best_dt = dt
+                best_ev = cand
+        return best_ev
+
+    best_err = _pick_latest("last_error")
+    if best_err is not None:
+        return {"status": "error", "event": best_err}
+    best_warn = _pick_latest("last_warn")
+    if best_warn is not None:
+        return {"status": "warn", "event": best_warn}
     return {"status": "healthy", "event": None}
 
 
@@ -177,7 +242,7 @@ def append_log(event: str, data: dict[str, Any] | None = None, level: str = "inf
                 f.write(line)
             if sev in ("error", "warn"):
                 health = _read_log_health_unlocked()
-                health["last_error" if sev == "error" else "last_warn"] = entry
+                _record_log_health_entry(health, entry)
                 _write_log_health_unlocked(health)
         except OSError as exc:
             sys.stderr.write(f"[log] failed to write log entry: {exc}\n")
@@ -809,4 +874,4 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "ha_location_name": ha_loc,
         "default_name": default_name,
     }
-# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/local_storage.py | fix undefined clean_ip -> ip_s in controller CIDR log
+# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/local_storage.py | isolate log_health.json by device_id, room_alias and global

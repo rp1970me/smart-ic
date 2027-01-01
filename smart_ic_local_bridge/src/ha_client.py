@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/ha_client.py
 import base64
 import contextlib
 import json
@@ -140,11 +140,11 @@ class DeviceGateway:
         timeout: float = 10.0,
         sandbox_mode: bool | None = None,
     ) -> None:
-        default_url = os.environ.get("HA_URL", "").strip() or "http://supervisor/core"
-        default_token = (
-            os.environ.get("HA_TOKEN", "").strip()
-            or os.environ.get("SUPERVISOR_TOKEN", "").strip()
-        )
+        env_ha_url = os.environ.get("HA_URL", "").strip()
+        env_sup_tok = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+        default_url = env_ha_url or "http://supervisor/core"
+        default_token = os.environ.get("HA_TOKEN", "").strip() or env_sup_tok
+        self._ha_url_explicit = bool((ha_url if ha_url is not None else env_ha_url).strip() or env_sup_tok)
         self.ha_url = (ha_url if ha_url is not None else default_url).rstrip("/")
         self.ha_token = ha_token if ha_token is not None else default_token
         self.timeout = float(timeout)
@@ -173,12 +173,14 @@ class DeviceGateway:
         path: str,
         method: str = "GET",
         body: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> tuple[int, Any]:
         url = f"{self.ha_url}{path}"
+        req_timeout = self.timeout if timeout is None else max(0.2, float(timeout))
         data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data_bytes, headers=self._headers(), method=method.upper())
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return resp.status, json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -190,6 +192,49 @@ class DeviceGateway:
             return exc.code, parsed
         except Exception as exc:
             return 0, {"error": str(exc)}
+
+    def _safe_ha_target(self) -> str:
+        raw = str(self.ha_url or "").strip()
+        if not raw:
+            return ""
+        try:
+            parts = urllib.parse.urlsplit(raw)
+            if parts.scheme and parts.hostname:
+                port_s = f":{parts.port}" if parts.port else ""
+                base_p = parts.path.rstrip("/")
+                return f"{parts.scheme}://{parts.hostname}{port_s}{base_p}"
+        except ValueError:
+            pass
+        return raw
+
+    def ping_status(self, timeout: float = 2.5) -> dict[str, Any]:
+        if not self._ha_url_explicit:
+            return {"ha_ok": None, "ha_target": "", "ha_error": "Не настроен HA_URL"}
+        target = self._safe_ha_target()
+        req_timeout = max(0.2, float(timeout))
+        status, data = self._rest_json("/api/", timeout=req_timeout)
+        if status == 200 and isinstance(data, dict):
+            return {"ha_ok": True, "ha_target": target, "ha_error": ""}
+        if status in (401, 403):
+            return {"ha_ok": False, "ha_target": target, "ha_error": f"HTTP {status}: проверьте HA_TOKEN"}
+        if status > 0:
+            err_msg = str((data or {}).get("error") or "ошибка ответа HA") if isinstance(data, dict) else "ошибка ответа HA"
+            return {"ha_ok": False, "ha_target": target, "ha_error": f"HTTP {status}: {err_msg[:120]}"}
+        raw_err = str((data or {}).get("error") or "") if isinstance(data, dict) else ""
+        low = raw_err.lower()
+        if "timed out" in low or "timeout" in low:
+            ha_err = f"Таймаут ({req_timeout:g} с)"
+        elif any(k in low for k in ("name or service not known", "temporary failure in name resolution", "nodename nor servname", "getaddrinfo")):
+            try:
+                host = urllib.parse.urlsplit(self.ha_url).hostname or self.ha_url
+            except ValueError:
+                host = self.ha_url
+            ha_err = f"DNS: не найден хост {host}"
+        elif "connection refused" in low:
+            ha_err = "Соединение отклонено"
+        else:
+            ha_err = raw_err[:140] or "Ошибка соединения"
+        return {"ha_ok": False, "ha_target": target, "ha_error": ha_err}
 
     def ping(self) -> bool:
         status, data = self._rest_json("/api/")
@@ -627,4 +672,4 @@ class DeviceGateway:
             return {"ok": False, "error": "missing_ir_command_config"}
         ok, meta = self.call_service("remote", "send_command", {"entity_id": eid, "device": dev_name, "command": cmd})
         return {"ok": ok, "mode": "named", **meta}
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/ha_client.py | use contextlib.suppress on socket close
+# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/ha_client.py | add ping_status(timeout=2.5) with ha_target and ha_error
