@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0940Z-3c9e1a7f | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270102T1022Z-5c7e1a9d | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import contextlib
@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from automation import apply_manual_command, poll_room_sensors_cycle, run_cron_cycle
+from automation import _resolve_outdoor_temp, apply_manual_command, poll_room_sensors_cycle, run_cron_cycle
 from config import ADDON_VERSION, CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT, SANDBOX_MODE
 from ha_client import DeviceGateway
 from local_auth import (
@@ -430,11 +430,37 @@ def dispatch_http_request(
                     "last_value_text": lat.get("value_text"),
                     "last_status": str(lat.get("status") or ""),
                 })
+            w_cfg = store.get_weather_config()
+            w_src = str(w_cfg.get("source") or "none").strip().lower()
+            weather_info = None
+            if w_src != "none":
+                w_eid = str(w_cfg.get("entity_id") or "").strip()
+                states_by_id: dict[str, dict[str, Any]] = {}
+                if w_src in ("sensor", "weather") and w_eid:
+                    try:
+                        st_list = gateway.get_states() or []
+                        states_by_id = {str(s.get("entity_id") or ""): s for s in st_list if isinstance(s, dict) and s.get("entity_id")}
+                    except Exception as exc:
+                        append_log("rooms_weather_fetch_failed", {"error": str(exc)}, level="debug")
+                        states_by_id = {}
+                out_t = _resolve_outdoor_temp(w_cfg, states_by_id)
+                w_state = ""
+                if w_src == "weather" and w_eid and w_eid in states_by_id:
+                    w_state = str(states_by_id[w_eid].get("state") or "").strip()
+                weather_info = {
+                    "source": w_src,
+                    "entity_id": w_eid,
+                    "outdoor_temp_c": out_t,
+                    "weather_state": w_state,
+                    "safety_enabled": bool(w_cfg.get("safety_enabled", False)),
+                    "safety_blocked": bool(w_cfg.get("safety_blocked", False)),
+                }
             return _json_response({
                 "ok": True,
                 "rooms": rooms,
                 "rooms_catalog": rooms_catalog,
                 "room_sensors": room_sensors,
+                "weather": weather_info,
             })
         if clean_path == "/api/v1/ha/devices" and m == "GET":
             try:
@@ -787,4 +813,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20270102T0940Z-3c9e1a7f | smart_ic_local_bridge/src/runner.py | include log_health, cal_season, override_label, components in /api/v1/rooms
+# BUILD_END: bld-20270102T1022Z-5c7e1a9d | smart_ic_local_bridge/src/runner.py | include weather info in GET /api/v1/rooms

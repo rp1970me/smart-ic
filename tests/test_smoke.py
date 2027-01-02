@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0940Z-3c9e1a7f | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T1022Z-5c7e1a9d | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2737,8 +2737,19 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertEqual(data["rooms_catalog"][0]["room_alias"], "bedroom")
         self.assertEqual(len(data["room_sensors"]), 1)
         self.assertEqual(data["room_sensors"][0]["last_value_num"], 612.0)
+        self.assertIsNone(data["weather"])
+
+        self.store.set_weather_config({"source": "manual", "manual_temp_c": -4.5, "safety_enabled": True})
+        pld2 = _b64u(json.dumps({"iss": "climate-superadmin", "aud": inst_uuid, "iat": int(_t.time()), "exp": int(_t.time()) + 60, "jti": "jti-v279-w"}).encode("utf-8"))
+        sig2 = _b64u(priv.sign(f"{hdr}.{pld2}".encode("ascii")))
+        res_w = self._req("GET", "/api/v1/rooms", headers={"Authorization": f"Bearer {hdr}.{pld2}.{sig2}"}, client_ip="127.0.0.1")
+        self.assertEqual(res_w["statusCode"], 200)
+        dw = json.loads(res_w["body"])
+        self.assertEqual(dw["weather"]["source"], "manual")
+        self.assertEqual(dw["weather"]["outdoor_temp_c"], -4.5)
+        self.assertTrue(dw["weather"]["safety_enabled"])
 
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20270102T0940Z-3c9e1a7f | tests/test_smoke.py | verify components, cal_season, and log_health in /api/v1/rooms
+# BUILD_END: bld-20270102T1022Z-5c7e1a9d | tests/test_smoke.py | verify weather block in GET /api/v1/rooms
