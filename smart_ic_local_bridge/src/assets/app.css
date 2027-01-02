@@ -1,9 +1,10 @@
-/* FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/assets/app.css */
 body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   .wrap{max-width:980px;margin:0 auto;padding:16px;}
   .wrap.wrap-narrow{max-width:640px;}
   header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;}
+  .brand{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:700;font-size:18px;}
+  .brand>span,.brand .badge,.brand .badge-btn{white-space:nowrap;}
   .brand img{width:28px;height:28px;border-radius:6px;}
   nav{display:flex;gap:6px;flex-wrap:wrap;}
   .tab{padding:8px 12px;border-radius:8px;text-decoration:none;color:#24292f;background:#ffffff;border:1px solid #d0d7de;font-size:13px;font-weight:600;}
@@ -137,4 +138,4 @@ body{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMa
   .card>h2:first-child,.card>h3:first-child,.card-head h3{margin-top:0;}
   .card-head h3{margin-bottom:0;}
   #sysLogHealthPop{margin-bottom:12px;}
-/* BUILD_END: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/assets/app.css | remove extra heading top margin in cards and style sysLogHealthPop */
+/* BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/assets/app.css | allow .brand flex-wrap and keep header badges nowrap */

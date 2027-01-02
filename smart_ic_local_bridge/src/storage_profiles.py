@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/storage_profiles.py
 import json
 import uuid
 from typing import Any
@@ -481,8 +481,9 @@ class _ProfilesRulesMixin:
                     device_id, fsm_state, hold_until, hold_started_at, hold_start_temp_c,
                     retry_count, command_mismatch, window_reset_at, window_override_mode,
                     window_override_until, last_slope_c_h, last_r2, last_predicted_temp_c,
-                    last_reason, pending_window_off, remote_unavailable_since, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    last_reason, pending_window_off, remote_unavailable_since,
+                    window_end_reached_at, window_exit_handled_at, window_exit_status, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     fsm_state=excluded.fsm_state,
                     hold_until=excluded.hold_until,
@@ -499,6 +500,9 @@ class _ProfilesRulesMixin:
                     last_reason=excluded.last_reason,
                     pending_window_off=excluded.pending_window_off,
                     remote_unavailable_since=excluded.remote_unavailable_since,
+                    window_end_reached_at=excluded.window_end_reached_at,
+                    window_exit_handled_at=excluded.window_exit_handled_at,
+                    window_exit_status=excluded.window_exit_status,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -518,8 +522,11 @@ class _ProfilesRulesMixin:
                     str(ctrl.get("last_reason") or ""),
                     1 if bool(ctrl.get("pending_window_off", False)) else 0,
                     ctrl.get("remote_unavailable_since"),
+                    ctrl.get("window_end_reached_at"),
+                    ctrl.get("window_exit_handled_at"),
+                    str(ctrl.get("window_exit_status") or ""),
                     now_iso,
                 ),
             )
             self._conn.commit()
-# BUILD_END: bld-20261231T1030Z-4d8e2b1f | smart_ic_local_bridge/src/storage_profiles.py | persist manual_run in ic_regulation_rules
+# BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/storage_profiles.py | persist window_end_reached_at, window_exit_handled_at, window_exit_status in upsert_control_state

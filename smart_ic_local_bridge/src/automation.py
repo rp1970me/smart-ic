@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation.py
+# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/automation.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -176,9 +176,29 @@ def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
         eff_local = run.now_local if run.now_local is not None else run.now_utc.astimezone(run.store.get_active_tz())
         in_close_grace = _in_window_close_grace(eff_local, str(ctx["eff_rule"].get("window_end") or ""), ctx["min_hold_min"])
         manual_run = bool(ctx["eff_rule"].get("manual_run", False))
+        was_active_cycle = before["fsm_state"] not in ("OUT_OF_WINDOW", "VACATION")
+        force_close_manual = manual_run and in_close_grace and assumed_is_on
+        now_iso = _to_iso_or_none(run.now_utc)
+        if (was_active_cycle and not after.get("window_end_reached_at")) or (force_close_manual and not after.get("window_end_reached_at")):
+            after["window_end_reached_at"] = now_iso
+            after["window_exit_handled_at"] = None
+            after["window_exit_status"] = ""
+            append_log(
+                "ic_window_end_reached",
+                {
+                    "device_id": dev_id,
+                    "device_name": ctx["dev_name"],
+                    "window_start": ctx["eff_rule"].get("window_start"),
+                    "window_end": ctx["eff_rule"].get("window_end"),
+                    "assumed_is_on": assumed_is_on,
+                    "missed_grace": not in_close_grace,
+                },
+                level="info",
+            )
+        unhandled_exit = bool(after.get("window_end_reached_at")) and not after.get("window_exit_handled_at")
         should_close_off = assumed_is_on or bool(before.get("command_mismatch")) or bool(after.get("pending_window_off"))
         need_off_now = ctx["auto_enabled"] and should_close_off and (
-            ((before["fsm_state"] != "OUT_OF_WINDOW" or manual_run) and in_close_grace) or bool(after.get("pending_window_off"))
+            was_active_cycle or unhandled_exit or force_close_manual or bool(after.get("pending_window_off"))
         )
         if need_off_now:
             if not run.remote_available:
@@ -186,7 +206,19 @@ def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
                 after["fsm_state"] = "OUT_OF_WINDOW"
                 after["last_reason"] = "out_of_window_pending_off"
                 if not after.get("remote_unavailable_since"):
-                    after["remote_unavailable_since"] = _to_iso_or_none(run.now_utc)
+                    after["remote_unavailable_since"] = now_iso
+                if after.get("window_exit_status") != "deferred":
+                    after["window_exit_status"] = "deferred"
+                    append_log(
+                        "ic_window_exit_handled",
+                        {
+                            "device_id": dev_id,
+                            "device_name": ctx["dev_name"],
+                            "status": "deferred",
+                            "missed_grace": not in_close_grace,
+                        },
+                        level="warn",
+                    )
                 run.commit_if_needed()
                 return {
                     "action": "deferred", "ok": False, "unavailable": True,
@@ -196,6 +228,36 @@ def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
             res = _send_ic_command_and_commit(
                 run, turn_on=False, fsm_state="OUT_OF_WINDOW", reason="out_of_window_forced_off", start_hold=False,
             )
+            if res.get("ok"):
+                exit_status = "missed_grace" if not in_close_grace else "off_sent"
+                after["window_exit_handled_at"] = now_iso
+                after["window_exit_status"] = exit_status
+                run.store.upsert_control_state(dev_id, after)
+                append_log(
+                    "ic_window_exit_handled",
+                    {
+                        "device_id": dev_id,
+                        "device_name": ctx["dev_name"],
+                        "status": exit_status,
+                        "missed_grace": not in_close_grace,
+                        "ok": True,
+                    },
+                    level="info",
+                )
+            elif after.get("window_exit_status") != "deferred":
+                after["window_exit_status"] = "deferred"
+                run.store.upsert_control_state(dev_id, after)
+                append_log(
+                    "ic_window_exit_handled",
+                    {
+                        "device_id": dev_id,
+                        "device_name": ctx["dev_name"],
+                        "status": "deferred",
+                        "missed_grace": not in_close_grace,
+                        "ok": False,
+                    },
+                    level="warn",
+                )
             append_log(
                 "ic_out_of_window_forced_off",
                 {
@@ -209,6 +271,26 @@ def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
             )
             return res
 
+        if after.get("window_end_reached_at") and not after.get("window_exit_handled_at"):
+            if not ctx["auto_enabled"] and assumed_is_on:
+                exit_status = "auto_disabled"
+            elif not in_close_grace:
+                exit_status = "missed_grace_already_off"
+            else:
+                exit_status = "already_off"
+            after["window_exit_handled_at"] = now_iso
+            after["window_exit_status"] = exit_status
+            append_log(
+                "ic_window_exit_handled",
+                {
+                    "device_id": dev_id,
+                    "device_name": ctx["dev_name"],
+                    "status": exit_status,
+                    "missed_grace": not in_close_grace,
+                },
+                level="info",
+            )
+
         after.update({
             "fsm_state": "OUT_OF_WINDOW",
             "hold_until": None,
@@ -219,6 +301,12 @@ def _evaluate_priority_gates(run: _ControlRun) -> dict[str, Any] | None:
         })
         run.commit_if_needed()
         return {"action": "none", "ok": True, "assumed_is_on": assumed_is_on, "fsm_state": "OUT_OF_WINDOW", "reason": after["last_reason"], "t_eff": t_eff}
+
+    if after.get("window_end_reached_at") or after.get("window_exit_handled_at") or after.get("window_exit_status") or after.get("pending_window_off"):
+        after["window_end_reached_at"] = None
+        after["window_exit_handled_at"] = None
+        after["window_exit_status"] = ""
+        after["pending_window_off"] = False
 
     if not ctx["auto_enabled"]:
         after["fsm_state"] = "ACTIVE_ON" if assumed_is_on else "IDLE_OFF"
@@ -820,4 +908,4 @@ def run_cron_cycle(
 
     return {"ok": True, "ts": _to_iso_or_none(utc_now), "processed": len(results), "results": results}
 
-# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation.py | clean unused imports and declare __all__ for re-exports
+# BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/automation.py | log window_end_reached/window_exit_handled and recover missed out-of-window OFF via DB state

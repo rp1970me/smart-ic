@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2555,7 +2555,123 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
             self.assertIn("Подключён", sys_ok["body"])
             self.assertNotIn("http://supervisor/core", sys_ok["body"])
 
+
+    def test_v276_reliable_window_exit_and_sandbox_header_badge(self) -> None:
+        import settings_ui
+        from local_storage import read_recent_logs
+
+        # 1. Missed grace after downtime: active cycle in DB + out-of-window after grace -> must log 2 events and turn OFF
+        self.gw.states["remote.ac_exit"] = {"entity_id": "remote.ac_exit", "state": "on"}
+        self.gw.states["sensor.ac_exit_t"] = {"entity_id": "sensor.ac_exit_t", "state": "19.0"}
+        self.store.upsert_remote({
+            "remote_alias": "rem_exit",
+            "remote_name": "Пульт Exit",
+            "remote_entity": "remote.ac_exit",
+            "temperature_sensor": "sensor.ac_exit_t",
+        })
+        self.store.upsert_air_conditioner({"ac_alias": "ac_exit_unit", "ac_name": "AC Exit", "ir_vendor": "LG"})
+        self.store.upsert_device({
+            "device_id": "ac_exit",
+            "device_name": "AC Exit",
+            "remote_alias": "rem_exit",
+            "ac_alias": "ac_exit_unit",
+            "season_mode": "winter",
+            "assumed_is_on": True,
+        })
+        self.store.upsert_regulation_rule({
+            "device_id": "ac_exit",
+            "device_name": "AC Exit",
+            "auto_enabled": True,
+            "window_start": "21:00",
+            "window_end": "10:00",
+            "min_hold_minutes": 15,
+        })
+        self.store.upsert_control_state("ac_exit", {"fsm_state": "ACTIVE_ON"})
+        tz = self.store.get_active_tz()
+        # 11:30 is well past grace [10:00; 10:15)
+        late_local = datetime(2027, 1, 2, 11, 30, tzinfo=tz)
+        res_late = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=self.store.get_device_state("ac_exit"),
+            rule=self.store.get_regulation_rule("ac_exit"),
+            ctrl=self.store.get_control_state("ac_exit"),
+            raw_temp_c=19.0,
+            now_utc=late_local.astimezone(timezone.utc),
+            in_window=False,
+            now_local=late_local,
+            remote_entity="remote.ac_exit",
+            remote_available=True,
+        )
+        self.assertEqual(res_late.get("action"), "off")
+        self.assertFalse(res_late.get("assumed_is_on"))
+        ctrl_after = self.store.get_control_state("ac_exit")
+        self.assertEqual(ctrl_after.get("fsm_state"), "OUT_OF_WINDOW")
+        self.assertTrue(bool(ctrl_after.get("window_end_reached_at")))
+        self.assertTrue(bool(ctrl_after.get("window_exit_handled_at")))
+        self.assertEqual(ctrl_after.get("window_exit_status"), "missed_grace")
+
+        logs = read_recent_logs(tail=50)
+        ev_reached = [l for l in logs if l.get("event") == "ic_window_end_reached" and (l.get("data") or {}).get("device_id") == "ac_exit"]
+        ev_handled = [l for l in logs if l.get("event") == "ic_window_exit_handled" and (l.get("data") or {}).get("device_id") == "ac_exit"]
+        self.assertEqual(len(ev_reached), 1)
+        self.assertTrue((ev_reached[0].get("data") or {}).get("missed_grace"))
+        self.assertEqual(len(ev_handled), 1)
+        self.assertEqual((ev_handled[0].get("data") or {}).get("status"), "missed_grace")
+
+        # 2. Manual ON during daytime when already OUT_OF_WINDOW and exit already handled -> stays passive
+        self.store.update_device_power("ac_exit", assumed_is_on=True, mark_command=True)
+        day_local = datetime(2027, 1, 2, 13, 0, tzinfo=tz)
+        res_day = evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=self.store.get_device_state("ac_exit"),
+            rule=self.store.get_regulation_rule("ac_exit"),
+            ctrl=self.store.get_control_state("ac_exit"),
+            raw_temp_c=19.0,
+            now_utc=day_local.astimezone(timezone.utc),
+            in_window=False,
+            now_local=day_local,
+            remote_entity="remote.ac_exit",
+            remote_available=True,
+        )
+        self.assertEqual(res_day.get("action"), "none")
+        self.assertTrue(res_day.get("assumed_is_on"))
+
+        # 3. Re-entering active window clears window_end_reached_at / window_exit_handled_at
+        in_win_local = datetime(2027, 1, 2, 21, 5, tzinfo=tz)
+        evaluate_and_apply_ic_control(
+            self.store,
+            self.gw,
+            dev=self.store.get_device_state("ac_exit"),
+            rule=self.store.get_regulation_rule("ac_exit"),
+            ctrl=self.store.get_control_state("ac_exit"),
+            raw_temp_c=19.0,
+            now_utc=in_win_local.astimezone(timezone.utc),
+            in_window=True,
+            now_local=in_win_local,
+            remote_entity="remote.ac_exit",
+            remote_available=True,
+        )
+        ctrl_in = self.store.get_control_state("ac_exit")
+        self.assertIsNone(ctrl_in.get("window_end_reached_at"))
+        self.assertIsNone(ctrl_in.get("window_exit_handled_at"))
+        self.assertEqual(ctrl_in.get("window_exit_status"), "")
+
+        # 4. Sandbox header merges (SB) into orange version badge and CSS allows wrapping
+        with unittest.mock.patch.object(settings_ui, "SANDBOX_MODE", True):
+            r_sb = self._req("GET", "/settings", query_params={"tab": "control"})
+        self.assertEqual(r_sb["statusCode"], 200)
+        self.assertIn("(SB)", r_sb["body"])
+        self.assertIn("background:#f59e0b", r_sb["body"])
+        self.assertNotIn(">SANDBOX<", r_sb["body"])
+
+        css_txt = (Path(__file__).resolve().parent.parent / "smart_ic_local_bridge" / "src" / "assets" / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".brand{display:flex;flex-wrap:wrap;", css_txt)
+        self.assertIn("white-space:nowrap", css_txt)
+
+
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20270101T1130Z-8c3e1a4f | tests/test_smoke.py | verify separated global vs device log badges and API HA UI
+# BUILD_END: bld-20270102T0655Z-4f8b2c9a | tests/test_smoke.py | test missed out-of-window recovery and (SB) header badge

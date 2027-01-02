@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -139,6 +139,9 @@ class _SchemaMixin:
                 last_reason TEXT NOT NULL DEFAULT '',
                 pending_window_off INTEGER NOT NULL DEFAULT 0,
                 remote_unavailable_since TEXT,
+                window_end_reached_at TEXT,
+                window_exit_handled_at TEXT,
+                window_exit_status TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             )
             """,
@@ -709,6 +712,20 @@ class _SchemaMixin:
         if rule_cols and "manual_run" not in rule_cols:
             self._conn.execute("ALTER TABLE ic_regulation_rules ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0")
             self._conn.commit()
+        ctrl_cols = {str(r["name"]) for r in self._conn.execute("PRAGMA table_info(ic_control_state)").fetchall()}
+        if ctrl_cols:
+            added_ctrl = False
+            if "window_end_reached_at" not in ctrl_cols:
+                self._conn.execute("ALTER TABLE ic_control_state ADD COLUMN window_end_reached_at TEXT")
+                added_ctrl = True
+            if "window_exit_handled_at" not in ctrl_cols:
+                self._conn.execute("ALTER TABLE ic_control_state ADD COLUMN window_exit_handled_at TEXT")
+                added_ctrl = True
+            if "window_exit_status" not in ctrl_cols:
+                self._conn.execute("ALTER TABLE ic_control_state ADD COLUMN window_exit_status TEXT NOT NULL DEFAULT ''")
+                added_ctrl = True
+            if added_ctrl:
+                self._conn.commit()
 
     def _migrate_split_objects_locked(self) -> None:
         now_iso = _utc_iso()
@@ -775,4 +792,4 @@ class _SchemaMixin:
                 "UPDATE ic_devices SET ac_alias=?, remote_alias=? WHERE device_id=?",
                 (ac_alias, rem_alias, did),
             )
-# BUILD_END: bld-20261231T1210Z-7b2e4d9a | smart_ic_local_bridge/src/storage_schema.py | ensure post-migration columns manual_run and controller_ip for older DBs
+# BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/storage_schema.py | add window_end_reached_at, window_exit_handled_at, window_exit_status to ic_control_state

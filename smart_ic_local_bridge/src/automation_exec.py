@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation_exec.py
+# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/automation_exec.py
 import json
 import math
 from dataclasses import dataclass
@@ -34,6 +34,9 @@ def _build_ctrl_snapshot(ctrl: dict[str, Any] | None) -> dict[str, Any]:
         "last_reason": str(src.get("last_reason") or ""),
         "pending_window_off": bool(src.get("pending_window_off", False)),
         "remote_unavailable_since": src.get("remote_unavailable_since"),
+        "window_end_reached_at": src.get("window_end_reached_at"),
+        "window_exit_handled_at": src.get("window_exit_handled_at"),
+        "window_exit_status": str(src.get("window_exit_status") or ""),
     }
 
 
@@ -50,6 +53,9 @@ def _ctrl_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
         "last_reason",
         "pending_window_off",
         "remote_unavailable_since",
+        "window_end_reached_at",
+        "window_exit_handled_at",
+        "window_exit_status",
     ):
         if before.get(key) != after.get(key):
             return True
@@ -370,4 +376,4 @@ def _evaluate_weather_safety_block(
 
 
 
-# BUILD_END: bld-20261231T1220Z-9c4e1a2b | smart_ic_local_bridge/src/automation_exec.py | remove unused imports _parse_utc_dt and _safe_float
+# BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/automation_exec.py | track window_end_reached_at, window_exit_handled_at, window_exit_status in control state snapshot

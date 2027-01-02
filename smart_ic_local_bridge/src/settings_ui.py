@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/settings_ui.py
 import html
 import json
 from typing import Any
@@ -156,18 +156,20 @@ def render_settings_page(
         bc_items = [("Настройки", "/settings?tab=settings"), ("Справка", "")]
     breadcrumbs_html = _render_breadcrumbs(bc_items)
     ver_raw = str(ADDON_VERSION or "").strip()
-    ver_label = ver_raw if ver_raw.startswith("v") else f"v{ver_raw}"
+    ver_base = (ver_raw if ver_raw.startswith("v") else f"v{ver_raw}") if ver_raw else ""
+    ver_label = f"{ver_base} (SB)" if (ver_base and SANDBOX_MODE) else ("(SB)" if SANDBOX_MODE else ver_base)
+    ver_bg = "#f59e0b" if SANDBOX_MODE else "#eef2ff"
+    ver_fg = "#111" if SANDBOX_MODE else "#3730a3"
     ver_badge = (
-        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:600;">{html.escape(ver_label)}</span>'
-        if ver_raw else ""
+        f'<span style="padding:2px 7px;border-radius:4px;background:{ver_bg};color:{ver_fg};font-size:11px;font-weight:600;white-space:nowrap;">{html.escape(ver_label)}</span>'
+        if ver_label else ""
     )
     inst_name = str((instance_info or {}).get("instance_name") or store.get_setting("instance_name", "")).strip()
     inst_badge = (
-        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_name)}</span>'
+        f'<span style="padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;white-space:nowrap;">{html.escape(inst_name)}</span>'
         if inst_name else ""
     )
     sys_log_badge, sys_log_pop = _render_sys_log_health_badge(get_daily_log_health(tz, scope="global"), tz)
-    sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
 
     page_html = f"""<!DOCTYPE html>
 <html lang="ru">
@@ -187,7 +189,7 @@ def render_settings_page(
 <body data-base-path="{html.escape(base_path.rstrip('/'), quote=True)}" data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">
   <div class="wrap{' wrap-narrow' if active_tab in ('control', 'history') else ''}">
     <header>
-      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt="">Smart-IC Local Bridge{ver_badge}{inst_badge}{sys_log_badge}{sandbox_badge}</div>
+      <div class="brand" data-pwa-hide="1"><img src="/smart-ic-192.png" alt=""><span>Smart-IC Local Bridge</span>{ver_badge}{inst_badge}{sys_log_badge}</div>
       <nav class="tabs">{nav_html}</nav>
     </header>
     {sys_log_pop}
@@ -229,4 +231,4 @@ def render_settings_page(
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20270101T1130Z-8c3e1a4f | smart_ic_local_bridge/src/settings_ui.py | add global system log health badge in header next to instance_name
+# BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/src/settings_ui.py | merge sandbox indicator into orange (SB) version badge and prevent header wrapping glitches
