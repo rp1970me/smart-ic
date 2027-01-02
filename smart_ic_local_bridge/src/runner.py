@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270102T0940Z-3c9e1a7f | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import contextlib
@@ -36,15 +36,18 @@ from local_storage import (
     append_log,
     default_ic_regulation_rule,
     device_row_to_ui_dict,
+    get_daily_log_health,
     read_raw_log_text,
     read_recent_logs,
+    resolve_calendar_season,
+    resolve_effective_window,
     resolve_host_id,
     resolve_instance_info,
     resolve_instance_uuid,
     resolve_runtime_mode,
 )
 from report import build_logs_filename, build_markdown_report, build_report_filename, build_rooms_telemetry_report
-from utils import extract_ingress_path
+from utils import extract_ingress_path, normalize_hhmm, parse_utc_dt
 from validator import validate_room_settings
 from settings_ui import render_room_sensor_day_svg
 from web_ui import handle_settings_get, handle_settings_post
@@ -344,6 +347,11 @@ def dispatch_http_request(
         elif not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
+            tz = store.get_active_tz()
+            now_utc = datetime.now(timezone.utc)
+            cal_season = resolve_calendar_season(now_utc.astimezone(tz), store.get_season_config()) or ""
+            remotes_by_alias = {str(rm.get("remote_alias") or ""): rm for rm in store.list_remotes()}
+            acs_by_alias = {str(ac.get("ac_alias") or ""): ac for ac in store.list_air_conditioners()}
             rooms = []
             for r in store.list_device_states():
                 d = device_row_to_ui_dict(r)
@@ -351,6 +359,26 @@ def dispatch_http_request(
                 dname = str(d.get("device_name") or did)
                 ctrl = store.get_control_state(did) or {}
                 rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, dname)
+                win_info = resolve_effective_window(
+                    now_utc.astimezone(tz),
+                    normalize_hhmm(rule.get("window_start")),
+                    normalize_hhmm(rule.get("window_end")),
+                    ctrl,
+                    now_utc=now_utc,
+                    manual_run=bool(rule.get("manual_run", False)),
+                )
+                ov_label = ""
+                if win_info.get("override_active") and win_info.get("override_until"):
+                    ov_dt = parse_utc_dt(win_info["override_until"])
+                    ov_hhmm = ov_dt.astimezone(tz).strftime("%H:%M") if ov_dt else ""
+                    if ov_hhmm:
+                        ov_prefix = "Досрочный старт до" if win_info.get("override_mode") == "force_in" else "Досрочный стоп до"
+                        ov_label = f"{ov_prefix} {ov_hhmm}"
+                rem_al = str(d.get("remote_alias") or "").strip()
+                ac_al = str(d.get("ac_alias") or "").strip()
+                rem_obj = remotes_by_alias.get(rem_al) or {}
+                ac_obj = acs_by_alias.get(ac_al) or {}
+                em = d.get("entity_mapping") if isinstance(d.get("entity_mapping"), dict) else {}
                 d["control_state"] = {
                     "fsm_state": str(ctrl.get("fsm_state") or "IDLE_OFF"),
                     "last_reason": str(ctrl.get("last_reason") or ""),
@@ -369,6 +397,19 @@ def dispatch_http_request(
                     "auto_enabled": bool(rule.get("auto_enabled", True)),
                     "predictive_enabled": bool(rule.get("predictive_enabled", True)),
                     "hysteresis_c": rule.get("hysteresis_c"),
+                }
+                d["cal_season"] = cal_season
+                d["override_label"] = ov_label
+                d["log_health"] = get_daily_log_health(tz, device_id=did, room_alias=d.get("room_alias"))
+                d["components"] = {
+                    "remote_alias": rem_al,
+                    "remote_name": str(rem_obj.get("remote_name") or rem_al),
+                    "remote_entity": str(em.get("remote_entity") or rem_obj.get("remote_entity") or ""),
+                    "ac_alias": ac_al,
+                    "ac_name": str(ac_obj.get("ac_name") or ac_al),
+                    "ir_vendor": str(ac_obj.get("ir_vendor") or d.get("ir_vendor") or ""),
+                    "temperature_sensor": str(em.get("temperature_sensor") or rem_obj.get("temperature_sensor") or ""),
+                    "humidity_sensor": str(em.get("humidity_sensor") or rem_obj.get("humidity_sensor") or ""),
                 }
                 rooms.append(d)
             rooms_catalog = store.list_rooms()
@@ -746,4 +787,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/src/runner.py | extend /api/v1/rooms with control_state, rule, rooms_catalog and room_sensors
+# BUILD_END: bld-20270102T0940Z-3c9e1a7f | smart_ic_local_bridge/src/runner.py | include log_health, cal_season, override_label, components in /api/v1/rooms

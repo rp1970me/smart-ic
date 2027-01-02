@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0915Z-6b8e3d1a | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T0940Z-3c9e1a7f | tests/test_smoke.py
 import json
 import re
 import sys
@@ -2729,6 +2729,9 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(len(data["rooms"]), 1)
         self.assertEqual(data["rooms"][0]["control_state"]["fsm_state"], "ACTIVE_ON")
+        self.assertIn("cal_season", data["rooms"][0])
+        self.assertIn("log_health", data["rooms"][0])
+        self.assertEqual(data["rooms"][0]["components"]["remote_entity"], "remote.bed")
         self.assertEqual(data["rooms"][0]["rule"]["window_end"], "10:00")
         self.assertEqual(len(data["rooms_catalog"]), 1)
         self.assertEqual(data["rooms_catalog"][0]["room_alias"], "bedroom")
@@ -2738,4 +2741,4 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20270102T0915Z-6b8e3d1a | tests/test_smoke.py | add test_v277_api_rooms_includes_control_state_catalog_and_sensors
+# BUILD_END: bld-20270102T0940Z-3c9e1a7f | tests/test_smoke.py | verify components, cal_season, and log_health in /api/v1/rooms

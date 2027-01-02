@@ -1,11 +1,10 @@
 {
-  "build_id": "bld-20270102T0915Z-6b8e3d1a",
-  "version": "2.0.77",
+  "build_id": "bld-20270102T0940Z-3c9e1a7f",
+  "version": "2.0.78",
   "branch": "local",
-  "commit_message": "build(bld-20270102T0915Z-6b8e3d1a): extend /api/v1/rooms with control_state, rule, rooms_catalog and sensors (v2.0.77)",
+  "commit_message": "build(bld-20270102T0940Z-3c9e1a7f): include log_health, cal_season, override_label, components in /api/v1/rooms (v2.0.78)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/storage_rooms.py",
     "smart_ic_local_bridge/src/runner.py",
     "tests/test_smoke.py",
     "build_manifest.json"
