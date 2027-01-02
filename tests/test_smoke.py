@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T0915Z-6b8e3d1a | tests/test_smoke.py
 import json
 import re
 import sys
@@ -249,6 +249,7 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         import time as _t
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        import local_storage
 
         def _b64u(raw: bytes) -> str:
             return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -2671,7 +2672,70 @@ class SmartIcLocalSmokeTests(unittest.TestCase):
         self.assertIn("white-space:nowrap", css_txt)
 
 
+    def test_v277_api_rooms_includes_control_state_catalog_and_sensors(self) -> None:
+        import local_storage
+        import base64
+        import time as _t
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        self.store.upsert_room({"room_alias": "bedroom", "room_name": "Спальня", "ha_area_id": "area_bed", "ha_area_name": "Спальня"})
+        self.store.upsert_room_sensor({
+            "sensor_id": "sens_bed_co2",
+            "room_alias": "bedroom",
+            "sensor_type": "co2",
+            "entity_id": "sensor.bed_co2",
+            "ha_name": "CO2 Спальня",
+            "enabled": True,
+        })
+        now_dt = datetime.now(timezone.utc)
+        self.store.append_room_sensor_telemetry_batch([{
+            "sensor_id": "sens_bed_co2",
+            "room_alias": "bedroom",
+            "sensor_type": "co2",
+            "ts": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "value_num": 612.0,
+            "value_text": "612",
+            "status": "ok",
+            "expires_at": int(now_dt.timestamp()) + 3600,
+        }])
+        self.store.upsert_remote({"remote_alias": "rem_bed", "remote_name": "Пульт", "remote_entity": "remote.bed"})
+        self.store.upsert_air_conditioner({"ac_alias": "ac_bed", "ac_name": "Конд"})
+        self.store.upsert_device({
+            "device_id": "bed_ac",
+            "device_name": "Кондиционер Спальня",
+            "remote_alias": "rem_bed",
+            "ac_alias": "ac_bed",
+            "room_alias": "bedroom",
+            "assumed_is_on": True,
+            "target_temp_c": 21.0,
+        })
+        self.store.upsert_control_state("bed_ac", {"fsm_state": "ACTIVE_ON", "last_reason": "relay_winter_on"})
+        self.store.upsert_regulation_rule({"device_id": "bed_ac", "window_start": "21:00", "window_end": "10:00", "manual_run": False})
+
+        priv = Ed25519PrivateKey.generate()
+        pub_b64 = _b64u(priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+        self.store.upsert_trusted_controller(kid="kid-v277", pubkey_b64=pub_b64, allowed_cidrs=["127.0.0.1/32"], label="SA")
+        inst_uuid = local_storage.resolve_instance_uuid(self.store.db_path)
+        hdr = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": "kid-v277"}).encode("utf-8"))
+        pld = _b64u(json.dumps({"iss": "climate-superadmin", "aud": inst_uuid, "iat": int(_t.time()), "exp": int(_t.time()) + 60, "jti": "jti-v277-rooms"}).encode("utf-8"))
+        sig = _b64u(priv.sign(f"{hdr}.{pld}".encode("ascii")))
+        res = self._req("GET", "/api/v1/rooms", headers={"Authorization": f"Bearer {hdr}.{pld}.{sig}"}, client_ip="127.0.0.1")
+        self.assertEqual(res["statusCode"], 200)
+        data = json.loads(res["body"])
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["rooms"]), 1)
+        self.assertEqual(data["rooms"][0]["control_state"]["fsm_state"], "ACTIVE_ON")
+        self.assertEqual(data["rooms"][0]["rule"]["window_end"], "10:00")
+        self.assertEqual(len(data["rooms_catalog"]), 1)
+        self.assertEqual(data["rooms_catalog"][0]["room_alias"], "bedroom")
+        self.assertEqual(len(data["room_sensors"]), 1)
+        self.assertEqual(data["room_sensors"][0]["last_value_num"], 612.0)
+
 if __name__ == "__main__":
     unittest.main()
 
-# BUILD_END: bld-20270102T0655Z-4f8b2c9a | tests/test_smoke.py | test missed out-of-window recovery and (SB) header badge
+# BUILD_END: bld-20270102T0915Z-6b8e3d1a | tests/test_smoke.py | add test_v277_api_rooms_includes_control_state_catalog_and_sensors

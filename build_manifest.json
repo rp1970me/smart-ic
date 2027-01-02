@@ -1,16 +1,12 @@
 {
-  "build_id": "bld-20270102T0655Z-4f8b2c9a",
-  "version": "2.0.76",
+  "build_id": "bld-20270102T0915Z-6b8e3d1a",
+  "version": "2.0.77",
   "branch": "local",
-  "commit_message": "build(bld-20270102T0655Z-4f8b2c9a): reliable out-of-window recovery/logging and compact (SB) header badge (v2.0.76)",
+  "commit_message": "build(bld-20270102T0915Z-6b8e3d1a): extend /api/v1/rooms with control_state, rule, rooms_catalog and sensors (v2.0.77)",
   "files": [
     "smart_ic_local_bridge/config.yaml",
-    "smart_ic_local_bridge/src/storage_schema.py",
-    "smart_ic_local_bridge/src/storage_profiles.py",
-    "smart_ic_local_bridge/src/automation_exec.py",
-    "smart_ic_local_bridge/src/automation.py",
-    "smart_ic_local_bridge/src/settings_ui.py",
-    "smart_ic_local_bridge/src/assets/app.css",
+    "smart_ic_local_bridge/src/storage_rooms.py",
+    "smart_ic_local_bridge/src/runner.py",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],

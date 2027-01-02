@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/config.yaml
+# FILE_BUILD: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/config.yaml
 name: "Smart-IC Local Bridge"
-version: "2.0.76"
+version: "2.0.77"
 slug: "smart_ic_local_bridge"
 description: "Автономное предиктивное управление кондиционерами через ИК-пульты в Home Assistant"
 arch:
@@ -29,4 +29,4 @@ schema:
   instance_name: str?
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20270102T0655Z-4f8b2c9a | smart_ic_local_bridge/config.yaml | bump version to 2.0.76
+# BUILD_END: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/config.yaml | bump version to 2.0.77

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/src/runner.py
 import argparse
 import base64
 import contextlib
@@ -34,6 +34,7 @@ from local_auth import (
 from local_storage import (
     StateStore,
     append_log,
+    default_ic_regulation_rule,
     device_row_to_ui_dict,
     read_raw_log_text,
     read_recent_logs,
@@ -343,8 +344,57 @@ def dispatch_http_request(
         elif not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
-            rooms = [device_row_to_ui_dict(r) for r in store.list_device_states()]
-            return _json_response({"ok": True, "rooms": rooms})
+            rooms = []
+            for r in store.list_device_states():
+                d = device_row_to_ui_dict(r)
+                did = str(d.get("device_id") or "").strip()
+                dname = str(d.get("device_name") or did)
+                ctrl = store.get_control_state(did) or {}
+                rule = store.get_regulation_rule(did) or default_ic_regulation_rule(did, dname)
+                d["control_state"] = {
+                    "fsm_state": str(ctrl.get("fsm_state") or "IDLE_OFF"),
+                    "last_reason": str(ctrl.get("last_reason") or ""),
+                    "hold_until": ctrl.get("hold_until"),
+                    "pending_window_off": bool(ctrl.get("pending_window_off", False)),
+                    "last_slope_c_h": ctrl.get("last_slope_c_h"),
+                    "last_predicted_temp_c": ctrl.get("last_predicted_temp_c"),
+                    "window_end_reached_at": ctrl.get("window_end_reached_at"),
+                    "window_exit_handled_at": ctrl.get("window_exit_handled_at"),
+                    "window_exit_status": str(ctrl.get("window_exit_status") or ""),
+                }
+                d["rule"] = {
+                    "window_start": str(rule.get("window_start") or ""),
+                    "window_end": str(rule.get("window_end") or ""),
+                    "manual_run": bool(rule.get("manual_run", False)),
+                    "auto_enabled": bool(rule.get("auto_enabled", True)),
+                    "predictive_enabled": bool(rule.get("predictive_enabled", True)),
+                    "hysteresis_c": rule.get("hysteresis_c"),
+                }
+                rooms.append(d)
+            rooms_catalog = store.list_rooms()
+            types_by_key = {str(st.get("type_key") or ""): st for st in store.list_sensor_types()}
+            latest_tel = store.list_latest_room_sensor_telemetry()
+            room_sensors = []
+            for s in store.list_room_sensors():
+                sid = str(s.get("sensor_id") or "")
+                st_key = str(s.get("sensor_type") or "")
+                t_obj = types_by_key.get(st_key, {})
+                lat = latest_tel.get(sid) or {}
+                room_sensors.append({
+                    **s,
+                    "unit": str(t_obj.get("unit") or ""),
+                    "type_label": str(t_obj.get("label") or st_key),
+                    "last_ts": lat.get("ts"),
+                    "last_value_num": lat.get("value_num"),
+                    "last_value_text": lat.get("value_text"),
+                    "last_status": str(lat.get("status") or ""),
+                })
+            return _json_response({
+                "ok": True,
+                "rooms": rooms,
+                "rooms_catalog": rooms_catalog,
+                "room_sensors": room_sensors,
+            })
         if clean_path == "/api/v1/ha/devices" and m == "GET":
             try:
                 cat = gateway.list_available_devices()
@@ -696,4 +746,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20270101T1025Z-7a4e2c1b | smart_ic_local_bridge/src/runner.py | return ha_target and ha_error in /health using fast ping_status
+# BUILD_END: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/src/runner.py | extend /api/v1/rooms with control_state, rule, rooms_catalog and room_sensors

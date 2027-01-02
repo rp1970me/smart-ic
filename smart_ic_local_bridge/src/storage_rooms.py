@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/storage_rooms.py
+# FILE_BUILD: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/src/storage_rooms.py
 import hashlib
 import json
 import math
@@ -506,4 +506,18 @@ class _RoomsMixin:
                     (s_iso, e_iso),
                 ).fetchall()
             return [dict(r) for r in rows]
-# BUILD_END: bld-20261225T1232Z-7d4a2e8c | smart_ic_local_bridge/src/storage_rooms.py | add co2 and humidity rules (record_telemetry, log_unsafe, safe_min/safe_max)
+    def list_latest_room_sensor_telemetry(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.* FROM ic_room_sensor_telemetry t
+                INNER JOIN (
+                    SELECT sensor_id, MAX(ts) AS max_ts
+                    FROM ic_room_sensor_telemetry
+                    GROUP BY sensor_id
+                ) m ON t.sensor_id = m.sensor_id AND t.ts = m.max_ts
+                """
+            ).fetchall()
+            return {str(r["sensor_id"]): dict(r) for r in rows}
+
+# BUILD_END: bld-20270102T0915Z-6b8e3d1a | smart_ic_local_bridge/src/storage_rooms.py | add list_latest_room_sensor_telemetry
